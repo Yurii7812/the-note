@@ -40,7 +40,7 @@ down:
 
 ## 起動
 
-`the-note`（引数なしなら今日の日記から）。
+`the-note`（引数なしなら今日の日記から）。`~/.vimrc-the-note` があればそれで起動する（`vim -u ~/.vimrc-the-note` と同じ）。
 
 ## 試験
 

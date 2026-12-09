@@ -1,7 +1,8 @@
 #!/bin/sh
 # the-note を開く。引数が無ければ今日の日記から
 DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-if [ $# -eq 0 ]; then
-  exec vim --cmd "set rtp^=$DIR" -c TheNoteDiary
+[ $# -eq 0 ] && set -- -c TheNoteDiary
+if [ -f "$HOME/.vimrc-the-note" ]; then
+  exec vim -u "$HOME/.vimrc-the-note" "$@"
 fi
 exec vim --cmd "set rtp^=$DIR" "$@"
