@@ -200,6 +200,11 @@ function! s:render(lines, children) abort
   return empty(l:down) ? l:base : l:base + ['', 'down:'] + l:down
 endfunction
 
+function! s:is_diary_line(line) abort
+  let l:ids = s:links_in([a:line])
+  return !empty(l:ids) && s:title(l:ids[0]) ==# '日記'
+endfunction
+
 " down: の中身。並びは人が決める（勝手に並べ替えない）:
 "   ・今ある行と空行はそのまま。名前だけ相手の題に合わせる
 "   ・子でなくなったノートの行だけ消す
@@ -234,6 +239,10 @@ function! s:arrange_down(old, children) abort
     for l:i in range(len(l:tidy))
       if l:tidy[l:i] =~# '^\s*$' | let l:at = l:i + 1 | endif
     endfor
+    " 「日記」は特別扱い: 新しい子は日記より下に入れる（日記が埋もれないように）
+    while l:at < len(l:tidy) && s:is_diary_line(l:tidy[l:at])
+      let l:at += 1
+    endwhile
     call extend(l:tidy, l:new, l:at)
   endif
   " リンクが1つも無ければ down: ごと外す

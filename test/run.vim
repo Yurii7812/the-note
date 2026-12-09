@@ -251,6 +251,15 @@ let s:o = expand('%:t:r')
 call setline(line('.'), 'ふと思ったこと')
 silent update
 call Ok(empty(s:ups_in_test(Body(s:o))), '\o は up なし')
+" 8k. 日記は特別扱い: 新しい子は日記より下に入る
+call writefile(['# index', '', 'down:', '[日記](' . s:group . '.md)', '[G](' . s:g . '.md)'], g:the_note_dir . '/index.md')
+%bwipeout!
+TheNoteIndex
+call the_note#new_child(0, '新しいグループ')
+stopinsert
+let s:il = Body('index')
+call Ok(s:il[3:5] ==# ['[日記](' . s:group . '.md)', '[新しいグループ](' . expand('%:t:r') . '.md)', '[G](' . s:g . '.md)'], '日記の下に入る: ' . string(s:il))
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified
