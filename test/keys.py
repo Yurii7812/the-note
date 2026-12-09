@@ -30,7 +30,8 @@ def notes_by_title():
     d = {}
     for p in glob.glob(notes + '/*.md'):
         lines = open(p, encoding='utf-8').read().split('\n')
-        d[lines[0][2:]] = (os.path.basename(p)[:-3], lines)
+        t = next((l for l in lines if l.startswith('# ')), '# ')
+        d[t[2:]] = (os.path.basename(p)[:-3], lines)
     return d
 
 ESC, CR = '\x1b', '\r'
@@ -50,7 +51,7 @@ keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)
 keys('gg2')                         # 番号 2 で開く（日記ノートの2番目のリンク）
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../num")' + CR)
 keys('\x7f')
-keys('5G')                          # 本文のリンクで zl → 表示名を変える
+keys('8G')                          # 本文のリンクで zl → 表示名を変える
 keys('zl子' + CR + ':w' + CR)
 keys('\\o')                         # どこにも所属しないノート
 keys('ふと思ったこと' + ESC + ':w' + CR)
@@ -76,19 +77,19 @@ try:
     cid, child = n['新しい子']
     did, diary = n[day]
     gid, group = n['日記']
-    if child[1:3] != ['up:', f'[{day}]({did}.md)']: fail.append(f'子の up: {child}')
+    if child[1:3] != ['context:', f'[{day}]({did}.md)']: fail.append(f'子の up: {child}')
     if '子の本文' not in child: fail.append(f'子の本文: {child}')
     link = f'[新しい子]({cid}.md)'
     if diary[diary.index('本文') + 1] != link: fail.append(f'直下のリンク: {diary}')
     if diary[-3:] != ['down:', link, ''] and diary[-2:] != ['down:', link]:
         fail.append(f'日記の down: {diary}')
-    if group[1:3] != ['up:', '[index](index.md)']: fail.append(f'日記の up: {group}')
-    if group[4] != f'[子]({cid}.md)': fail.append(f'\\l のリンクと zl: {group}')
+    if group[0:6] != ['---', 'type: group', '---', '# 日記', 'group:', '[index](index.md)']: fail.append(f'日記はグループ: {group}')
+    if f'[子]({cid}.md)' not in group[:group.index('down:')]: fail.append(f'\\l のリンクと zl: {group}')
 except KeyError as e:
     fail.append(f'ノートがない: {e} {list(n)}')
 where = open(notes + '/../where').read().strip()
 orphan = open(notes + '/../orphan').read()
-if 'ふと思ったこと' not in orphan or 'up:' in orphan: fail.append(f'\\o と \\a: {orphan}')
+if 'ふと思ったこと' not in orphan or 'context:' in orphan or 'group:' in orphan: fail.append(f'\\o と \\a: {orphan}')
 num = open(notes + '/../num').read().strip()
 if num != cid: fail.append(f'番号 2: {num}')
 if open(notes + '/../gs').read().strip() in ('', '0'): fail.append('gs で見つからない')
@@ -98,11 +99,11 @@ try:
     rid, ringo = n['りんご']
     idx = open(notes + '/index.md', encoding='utf-8').read().split('\n')
     if f'[りんご]({rid}.md)の話' not in idx: fail.append(f'範囲選択の \\l: {idx}')
-    if ringo[1:3] != ['up:', '[index](index.md)']: fail.append(f'新しいノートの up: {ringo}')
+    if ringo[1:3] != ['group:', '[index](index.md)']: fail.append(f'新しいノートの up: {ringo}')
     up_id = [os.path.basename(p)[:-3] for p in glob.glob(notes + '/*.md')
              if '上の本文' in open(p, encoding='utf-8').read().split('\n')]
     if not up_id: fail.append('\\h u のノートがない')
-    elif idx[1:3] != ['up:', f'[{up_id[0]}]({up_id[0]}.md)']: fail.append(f'\\h u で index の up: {idx}')
+    elif idx[1:3] != ['context:', f'[{up_id[0]}]({up_id[0]}.md)']: fail.append(f'\\h u で index の up: {idx}')
     if f'[{up_id[0]}]({up_id[0]}.md)' not in idx[3:]: fail.append(f'\\h の本文のリンク: {idx}')
 except Exception as e:
     fail.append(f'範囲選択・\\h: {e!r}')

@@ -8,7 +8,7 @@ function! Ok(cond, msg) abort
   if !a:cond | call add(g:fail, a:msg) | endif
 endfunction
 function! s:ups_in_test(lines) abort
-  return filter(copy(a:lines), 'v:val ==# "up:"')
+  return filter(copy(a:lines), 'v:val =~# "^\\(up\\|context\\|group\\):$"')
 endfunction
 function! Body(id) abort
   return readfile(g:the_note_dir . '/' . a:id . '.md')
@@ -18,12 +18,12 @@ endfunction
 TheNoteDiary
 let s:day = expand('%:t:r')
 call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d'), '日記の題')
-call Ok(getline(2) ==# 'up:', '日記の up')
+call Ok(getline(2) ==# 'group:', '日記の親は group:')
 let s:group = matchstr(getline(3), '\d\{14}')
 call Ok(index(Body(s:group), '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)') >= 0, '日記の down')
 TheNoteDiary
 call Ok(expand('%:t:r') ==# s:day, '同じ日の日記を開く')
-call Ok(Body(s:group)[1:2] ==# ['up:', '[index](index.md)'], '日記の up は index: ' . string(Body(s:group)))
+call Ok(Body(s:group)[0:5] ==# ['---', 'type: group', '---', '# 日記', 'group:', '[index](index.md)'], '日記はグループで index の下: ' . string(Body(s:group)))
 call Ok(Body('index')[-2:] ==# ['down:', '[日記](' . s:group . '.md)'], 'index の down: ' . string(Body('index')))
 TheNoteIndex
 call Ok(expand('%:t') ==# 'index.md', 'index を開く')
@@ -119,7 +119,7 @@ call the_note#yank_link()
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:c . '.md')
 call the_note#paste_links('u')
 let s:cl = Body(s:c)
-call Ok(s:cl[1:3] ==# ['up:', '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)', '[子B](' . s:b . '.md)'], '\p u: ' . string(s:cl))
+call Ok(s:cl[1:3] ==# ['context:', '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)', '[子B](' . s:b . '.md)'], '\p u: ' . string(s:cl))
 call Ok(index(Body(s:b), '[あとで付けた題](' . s:c . '.md)') > index(Body(s:b), 'down:'), '\p u で相手の down に出る: ' . string(Body(s:b)))
 call the_note#paste_links('u')
 call Ok(len(filter(Body(s:c), 'v:val =~# s:b')) == 1, '同じ up は2回足さない: ' . string(Body(s:c)))
@@ -128,13 +128,13 @@ let s:gid = s:group
 call setreg('"', '[日記](' . s:gid . '.md)' . "\n", 'V')
 call the_note#paste_links('d')
 let s:gl = Body(s:gid)
-call Ok(s:gl[1:3] ==# ['up:', '[index](index.md)', '[あとで付けた題](' . s:c . '.md)'], '\p d で相手の up に: ' . string(s:gl))
+call Ok(s:gl[3:7] ==# ['# 日記', 'context:', '[あとで付けた題](' . s:c . '.md)', 'group:', '[index](index.md)'], '\p d で相手の up に: ' . string(s:gl))
 call Ok(getline(index(getline(1, '$'), 'down:') + 2) ==# '[日記](' . s:gid . '.md)', '\p d で自分の down に: ' . string(getline(1, '$')))
 " up が無いノートに u
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:b . '.md')
 call setreg('"', s:a . '.md', 'v')
 call the_note#paste_links('u')
-call Ok(Body(s:b)[0:3] ==# ['# 子B', 'up:', '[子A改](' . s:a . '.md)', ''], 'up: を作る: ' . string(Body(s:b)))
+call Ok(Body(s:b)[0:3] ==# ['# 子B', 'context:', '[子A改](' . s:a . '.md)', ''], 'up: を作る: ' . string(Body(s:b)))
 call setreg('"', '[x](' . s:a . '.md)', 'v')
 call the_note#paste_links('u')
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:c . '.md')
@@ -144,7 +144,7 @@ call writefile(['# 日記', '', 'down:', '[' . strftime('%Y-%m-%d') . '](' . s:d
 call writefile(['# index', ''], g:the_note_dir . '/index.md')
 %bwipeout!
 TheNoteDiary
-call Ok(Body(s:group)[1:2] ==# ['up:', '[index](index.md)'], '古い日記を index の下に: ' . string(Body(s:group)))
+call Ok(Body(s:group)[1:2] ==# ['group:', '[index](index.md)'], '古い日記を index の下に: ' . string(Body(s:group)))
 call Ok(index(Body('index'), '[日記](' . s:group . '.md)') > 0, 'index の down に日記: ' . string(Body('index')))
 
 " 8f. 番号・未所属・全文検索・zw・mx・Enter・zl・スワップなし
@@ -259,6 +259,61 @@ call the_note#new_child(0, '新しいグループ')
 stopinsert
 let s:il = Body('index')
 call Ok(s:il[3:5] ==# ['[日記](' . s:group . '.md)', '[新しいグループ](' . expand('%:t:r') . '.md)', '[G](' . s:g . '.md)'], '日記の下に入る: ' . string(s:il))
+
+" 8l. グループ: YAML・置き場所・context/group
+function! s:mkgroup(title) abort
+  call the_note#new_group()
+  stopinsert
+  call the_note#set_title(a:title)
+  silent update
+  return expand('%:t:r')
+endfunction
+silent! update
+%bwipeout!
+call writefile(['# index', '', 'down:', '[日記](' . s:group . '.md)'], g:the_note_dir . '/index.md')
+TheNoteIndex
+let s:g1 = s:mkgroup('G1')
+call Ok(Body(s:g1)[0:4] ==# ['---', 'type: group', '---', '# G1', 'group:'], '\g はグループ: ' . string(Body(s:g1)))
+call Ok(foldclosed(1) == 1 && foldclosedend(1) == 3, 'YAML は隠れる')
+call the_note#toggle_yaml()
+call Ok(foldclosed(1) == -1, '\y で YAML を出す')
+call the_note#toggle_yaml()
+TheNoteIndex
+let s:g2 = s:mkgroup('G2')
+TheNoteIndex
+call the_note#new_child(0, 'N1')
+stopinsert
+let s:n1 = expand('%:t:r')
+call Ok(Body('index')[3:8] ==# ['[日記](' . s:group . '.md)', '', '[G2](' . s:g2 . '.md)', '[G1](' . s:g1 . '.md)', '', '[N1](' . s:n1 . '.md)'], 'index: 日記・空行・グループ・ノート: ' . string(Body('index')))
+call Ok(Body(s:n1)[1:2] ==# ['group:', '[index](index.md)'], 'グループの親は group:')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
+let s:s1 = s:mkgroup('S1')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
+call the_note#new_child(0, 'N2')
+stopinsert
+let s:n2 = expand('%:t:r')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
+let s:s2 = s:mkgroup('S2')
+let s:gl = Body(s:g1)
+call Ok(s:gl[index(s:gl, 'down:') + 1 :] ==# ['[S2](' . s:s2 . '.md)', '[S1](' . s:s1 . '.md)', '', '[N2](' . s:n2 . '.md)'], '小グループはノートの上: ' . string(s:gl))
+" ふつうのノートの親は context:、グループの親は group:
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:n2 . '.md')
+call append(3, '[N1](' . s:n1 . '.md)')
+silent update
+call Ok(Body(s:n2)[1:4] ==# ['context:', '[N1](' . s:n1 . '.md)', 'group:', '[G1](' . s:g1 . '.md)'], 'context の下に group: ' . string(Body(s:n2)))
+" 古い up: は保存で書き換わる
+call writefile(['# 古い', 'up:', '[G1](' . s:g1 . '.md)', '', '本文'], g:the_note_dir . '/20000101000000.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000000.md')
+silent write
+call Ok(Body('20000101000000')[0:4] ==# ['# 古い', 'group:', '[G1](' . s:g1 . '.md)', '', '本文'], '古い up: → group: ' . string(Body('20000101000000')))
+" グループにする / やめる
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:n1 . '.md')
+TheNoteGroup
+call Ok(Body(s:n1)[0:2] ==# ['---', 'type: group', '---'], ':TheNoteGroup でグループに')
+call Ok(Body(s:n2)[1:3] ==# ['group:', '[N1](' . s:n1 . '.md)', '[G1](' . s:g1 . '.md)'], '子の親の分け直し: ' . string(Body(s:n2)))
+TheNoteGroup
+call Ok(Body(s:n1)[0] ==# '# N1', 'グループをやめる')
+%bwipeout!
 
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')

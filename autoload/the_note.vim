@@ -2,7 +2,7 @@
 "
 " ノートの形:
 "   # 題
-"   up:
+"   context:
 "   [親の題](20261201090000.md)
 "
 "   本文
@@ -10,7 +10,8 @@
 "   down:
 "   [子の題](20261210153012.md)
 "
-" up: は人が書く。down: から下（ファイルの最後）はプログラムが書く。
+" context:（ふつうのノートの親）と group:（所属するグループ）は人が書く（相手がグループかで自動で振り分ける）。
+" グループは先頭の YAML に type: group（ふだんは隠す。\\y で出す）。down: から下（ファイルの最後）はプログラムが書く。
 
 " ノートの id は14桁のタイムスタンプ。index だけは index.md
 let s:id_pat = '\(\d\{14}\|index\)'
@@ -93,12 +94,43 @@ function! s:down_start(lines) abort
   return -1
 endfunction
 
-" up: の範囲 [up: の行, 最後のリンク行]。題と空行の後にだけ置ける。無ければ []
+" 先頭の YAML（--- から --- まで）の行数。無ければ 0
+function! s:yaml_len(lines) abort
+  if empty(a:lines) || a:lines[0] !=# '---' | return 0 | endif
+  let l:i = 1
+  while l:i < len(a:lines) && l:i < 30
+    if a:lines[l:i] ==# '---' | return l:i + 1 | endif
+    let l:i += 1
+  endwhile
+  return 0
+endfunction
+
+" グループか（YAML に type: group）。index もグループとして扱う
+function! s:is_group(id) abort
+  if a:id ==# 'index' | return 1 | endif
+  let l:lines = s:read_head(a:id)
+  let l:n = s:yaml_len(l:lines)
+  return l:n > 0 && index(map(l:lines[1 : l:n - 2], 'trim(v:val)'), 'type: group') >= 0
+endfunction
+
+function! s:read_head(id) abort
+  let l:p = s:path(a:id)
+  let l:b = bufnr(l:p)
+  if l:b > 0 && bufloaded(l:b)
+    return getbufline(l:b, 1, 30)
+  endif
+  return filereadable(l:p) ? readfile(l:p, '', 30) : []
+endfunction
+
+let s:head_pat = '^\(context\|group\|up\):\s*$'
+
+" 親の見出しの範囲 [最初の見出しの行, 最後の行]（context: / group: / 旧 up: が続くかたまり）。
+" 題（と YAML・空行）の後にだけ置ける。無ければ []
 function! s:up_range(lines) abort
-  let l:i = 0
+  let l:i = s:yaml_len(a:lines)
   while l:i < len(a:lines)
     let l:line = a:lines[l:i]
-    if l:line =~# '^up:\s*$'
+    if l:line =~# s:head_pat
       let l:j = l:i
       while l:j + 1 < len(a:lines) && a:lines[l:j + 1] !~# '^\s*$'
             \ && a:lines[l:j + 1] !~# '^down:\s*$'
@@ -112,6 +144,39 @@ function! s:up_range(lines) abort
     let l:i += 1
   endwhile
   return []
+endfunction
+
+" 親の見出しの行を作る: context:（ふつうのノート）→ group:（グループ）
+function! s:head_lines(ups) abort
+  let l:ctx = filter(copy(a:ups), '!s:is_group(v:val)')
+  let l:grp = filter(copy(a:ups), 's:is_group(v:val)')
+  let l:out = []
+  if !empty(l:ctx) | let l:out += ['context:'] + map(l:ctx, 's:link(v:val)') | endif
+  if !empty(l:grp) | let l:out += ['group:'] + map(l:grp, 's:link(v:val)') | endif
+  return l:out
+endfunction
+
+" 親を ups にした中身を返す（見出しを作り直す。無ければ題の下に作る）
+function! s:with_ups(lines, ups) abort
+  let l:lines = copy(a:lines)
+  let l:head = s:head_lines(a:ups)
+  let l:r = s:up_range(l:lines)
+  if !empty(l:r)
+    call remove(l:lines, l:r[0], l:r[1])
+    if empty(l:head)
+      \" 見出しが無くなったら、続く空行も1つ外す
+      if l:r[0] < len(l:lines) && l:lines[l:r[0]] =~# '^\s*$' | call remove(l:lines, l:r[0]) | endif
+      return l:lines
+    endif
+    return extend(l:lines, l:head, l:r[0])
+  endif
+  if empty(l:head) | return l:lines | endif
+  let l:t = match(l:lines[: 40], '^#\( \|$\)')
+  let l:at = l:t < 0 ? s:yaml_len(l:lines) : l:t + 1
+  if l:at >= len(l:lines) || l:lines[l:at] !~# '^\s*$'
+    call add(l:head, '')
+  endif
+  return extend(l:lines, l:head, l:at)
 endfunction
 
 function! s:ups_in(lines) abort
@@ -181,12 +246,12 @@ endfunction
 " up のリンクの名前を親の今の題に合わせ、down: を作り直した中身を返す
 function! s:render(lines, children) abort
   let l:lines = copy(a:lines)
-  let l:r = s:up_range(l:lines)
-  if !empty(l:r)
-    for l:i in range(l:r[0] + 1, l:r[1])
-      let l:lines[l:i] = substitute(l:lines[l:i], s:link_pat,
-            \ '\=s:link(submatch(2))', 'g')
+  if !empty(s:up_range(l:lines))
+    let l:ups = []
+    for l:u in s:ups_in(l:lines)
+      if index(l:ups, l:u) < 0 | call add(l:ups, l:u) | endif
     endfor
+    let l:lines = s:with_ups(l:lines, l:ups)
   endif
   let l:d = s:down_start(l:lines)
   if l:d < 0 && empty(a:children)
@@ -198,6 +263,52 @@ function! s:render(lines, children) abort
   endwhile
   let l:down = s:arrange_down(l:d < 0 ? [] : l:lines[l:d + 1 :], a:children)
   return empty(l:down) ? l:base : l:base + ['', 'down:'] + l:down
+endfunction
+
+" 新しい子を down のどこに入れるか（空行で区切ったかたまりで考える）:
+"   グループ → グループだけのかたまり（「まとめ一覧」「日記」だけのかたまりは除く）の先頭。
+"             無ければ、ノートのかたまりの上に新しいかたまりを作る
+"   ノート   → ノートのあるかたまり（最後のもの）の先頭。無ければ一番下に新しいかたまり
+function! s:place_new(tidy, id) abort
+  let l:link = s:link(a:id)
+  let l:blocks = []
+  let l:i = 0
+  while l:i < len(a:tidy)
+    if a:tidy[l:i] =~# '^\s*$' | let l:i += 1 | continue | endif
+    let l:j = l:i
+    while l:j + 1 < len(a:tidy) && a:tidy[l:j + 1] !~# '^\s*$' | let l:j += 1 | endwhile
+    let l:ids = s:links_in(a:tidy[l:i : l:j])
+    call add(l:blocks, {'start': l:i, 'ids': l:ids,
+          \ 'special': !empty(l:ids) && empty(filter(copy(l:ids), '!s:is_special(v:val)')),
+          \ 'notes': !empty(filter(copy(l:ids), '!s:is_group(v:val) && !s:is_special(v:val)'))})
+    let l:i = l:j + 1
+  endwhile
+  let l:notes = filter(copy(l:blocks), 'v:val.notes')
+  if s:is_group(a:id)
+    " グループを含むかたまり（まとめ一覧・日記だけのものは除く）の先頭。index ではマニュアルと同じかたまりでよい
+    let l:gb = filter(copy(l:blocks), '!v:val.special && len(filter(copy(v:val.ids), "s:is_group(v:val)")) > 0')
+    if !empty(l:gb)
+      call insert(a:tidy, l:link, l:gb[0].start)
+    elseif !empty(l:notes)
+      call extend(a:tidy, [l:link, ''], l:notes[-1].start)
+    else
+      call extend(a:tidy, (empty(a:tidy) ? [] : ['']) + [l:link])
+    endif
+  else
+    if !empty(l:notes)
+      let l:at = l:notes[-1].start
+      while l:at < len(a:tidy) && s:is_diary_line(a:tidy[l:at]) | let l:at += 1 | endwhile
+      call insert(a:tidy, l:link, l:at)
+    else
+      call extend(a:tidy, (empty(a:tidy) ? [] : ['']) + [l:link])
+    endif
+  endif
+endfunction
+
+" 「まとめ一覧」と「日記」は、かたまりを決めるときに特別扱い
+function! s:is_special(id) abort
+  let l:t = s:title(a:id)
+  return l:t ==# '日記' || l:t =~# 'まとめ一覧$'
 endfunction
 
 function! s:is_diary_line(line) abort
@@ -233,18 +344,10 @@ function! s:arrange_down(old, children) abort
   while !empty(l:tidy) && l:tidy[-1] =~# '^\s*$'
     call remove(l:tidy, -1)
   endwhile
-  let l:new = map(filter(copy(a:children), 'index(l:have, v:val) < 0'), 's:link(v:val)')
-  if !empty(l:new)
-    let l:at = 0
-    for l:i in range(len(l:tidy))
-      if l:tidy[l:i] =~# '^\s*$' | let l:at = l:i + 1 | endif
-    endfor
-    " 「日記」は特別扱い: 新しい子は日記より下に入れる（日記が埋もれないように）
-    while l:at < len(l:tidy) && s:is_diary_line(l:tidy[l:at])
-      let l:at += 1
-    endwhile
-    call extend(l:tidy, l:new, l:at)
-  endif
+  " 古いものから順に入れる（どれも、かたまりの先頭に入るので、新しいものが上になる）
+  for l:c in reverse(filter(copy(a:children), 'index(l:have, v:val) < 0'))
+    call s:place_new(l:tidy, l:c)
+  endfor
   " リンクが1つも無ければ down: ごと外す
   return empty(filter(copy(l:tidy), '!empty(s:links_in([v:val]))')) ? [] : l:tidy
 endfunction
@@ -331,6 +434,8 @@ function! the_note#setup() abort
     execute printf('nnoremap <buffer><silent> %d :<C-u>call the_note#number_key(%d)<CR>', l:n, l:n)
   endfor
   nnoremap <buffer><silent> <Leader>a :call the_note#orphans()<CR>
+  nnoremap <buffer><silent> <Leader>g :call the_note#new_group()<CR>
+  nnoremap <buffer><silent> <Leader>y :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> gs        :call the_note#grep_body()<CR>
   nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
@@ -352,10 +457,12 @@ function! the_note#setup() abort
     autocmd BufLeave,FocusLost,CursorHold <buffer> call s:autosave()
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
     autocmd BufEnter,BufWritePost,InsertLeave <buffer> call s:refresh_numbers()
+    autocmd BufWinEnter,BufWritePost <buffer> call s:fold_yaml()
     autocmd TextChanged <buffer> call s:refresh_numbers_later()
   augroup END
   call s:refresh_numbers()
   call the_note#syntax()
+  call s:fold_yaml()
 endfunction
 
 function! s:before_write() abort
@@ -451,14 +558,14 @@ function! s:new_id() abort
   return strftime('%Y%m%d%H%M%S', l:t)
 endfunction
 
-function! s:create(title, parent) abort
+function! s:create(title, parent, ...) abort
   if !isdirectory(s:dir())
     call mkdir(s:dir(), 'p')
   endif
   let l:id = s:new_id()
-  let l:lines = ['# ' . a:title]
+  let l:lines = (a:0 && a:1 ? ['---', 'type: group', '---'] : []) + ['# ' . a:title]
   if a:parent !=# ''
-    let l:lines += ['up:', s:link(a:parent)]
+    let l:lines += s:head_lines([a:parent])
   endif
   call writefile(l:lines + ['', ''], s:path(l:id))
   if a:parent !=# ''
@@ -526,6 +633,62 @@ endfunction
 
 " with_link = 1 なら、カーソル行の直下にリンクも入れる（\h）
 " 題は聞かない（あとで nt / nT で付ける）。題を渡せばそれを使う（試験用）
+" \g  今のノートの下にグループ（本文を書かないノート）を作る
+function! the_note#new_group() abort
+  let l:self = expand('%:t:r')
+  let l:id = s:create('', l:self, 1)
+  call s:open(l:id)
+  call s:goto_body_end()
+  echo 'グループを作りました。題は nt で'
+endfunction
+
+" :TheNoteGroup  今のノートをグループにする / やめる
+function! the_note#toggle_group() abort
+  let l:id = expand('%:t:r')
+  let l:lines = getline(1, '$')
+  let l:n = s:yaml_len(l:lines)
+  if s:is_group(l:id) && l:id !=# 'index'
+    let l:yaml = filter(l:lines[1 : l:n - 2], 'trim(v:val) !=# "type: group"')
+    let l:new = (empty(l:yaml) ? [] : ['---'] + l:yaml + ['---']) + l:lines[l:n :]
+    let l:msg = 'グループをやめました'
+  elseif l:n > 0
+    let l:new = l:lines[: l:n - 2] + ['type: group'] + l:lines[l:n - 1 :]
+    let l:msg = 'グループにしました'
+  else
+    let l:new = ['---', 'type: group', '---'] + l:lines
+    let l:msg = 'グループにしました'
+  endif
+  call s:set_buffer(bufnr('%'), l:new)
+  silent write
+  " 子の context: / group: を振り分け直す
+  for l:c in s:children(l:id)
+    call s:update(l:c)
+  endfor
+  call s:fold_yaml()
+  echo l:msg
+endfunction
+
+" 先頭の YAML を折りたたんで隠す。\y で出す・隠す
+function! s:fold_yaml() abort
+  if !s:is_note(expand('%:p')) | return | endif
+  let l:n = s:yaml_len(getline(1, 30))
+  setlocal foldmethod=manual foldtext=the_note#foldtext() fillchars+=fold:\ 
+  silent! normal! zE
+  if l:n > 0 && !get(b:, 'the_note_show_yaml', 0)
+    execute '1,' . l:n . 'fold'
+  endif
+endfunction
+
+function! the_note#foldtext() abort
+  return ''
+endfunction
+
+function! the_note#toggle_yaml() abort
+  let b:the_note_show_yaml = !get(b:, 'the_note_show_yaml', 0)
+  call s:fold_yaml()
+  echo b:the_note_show_yaml ? 'YAML を表示' : 'YAML を隠す'
+endfunction
+
 " \o  どこにも所属しないノートを作る（あとで \a から、または AI がつなぐ）
 function! the_note#new_orphan() abort
   let l:id = s:create('', '')
@@ -582,7 +745,7 @@ function! the_note#diary() abort
     let l:group = s:find_by_title('日記')
     if l:group ==# ''
       call s:ensure_index()
-      let l:group = s:create('日記', 'index')
+      let l:group = s:create('日記', 'index', 1)
     endif
     call s:diary_under_index(l:group)
     let l:id = s:create(l:today, l:group)
@@ -606,6 +769,13 @@ function! s:link_anchor() abort
   while l:n > 1 && l:all[l:n - 1] =~# '^\s*$'
     let l:n -= 1
   endwhile
+  " 本文が空なら、見出し（題・context/group）の下に空行を1つ入れて、その下に置く
+  let l:t = match(l:all, '^#\( \|$\)')
+  let l:head_end = !empty(l:r) ? l:r[1] + 1 : (l:t < 0 ? s:yaml_len(l:all) : l:t + 1)
+  if l:n <= l:head_end
+    call append(l:head_end, '')
+    return l:head_end + 1
+  endif
   return l:n
 endfunction
 
@@ -879,21 +1049,10 @@ endfunction
 
 " up: にリンクを足した中身を返す（すでにあるものは足さない。up: が無ければ題の下に作る）
 function! s:add_ups(lines, ids) abort
-  let l:lines = copy(a:lines)
-  let l:have = s:ups_in(l:lines)
-  let l:add = map(filter(copy(a:ids), 'index(l:have, v:val) < 0'), 's:link(v:val)')
-  if empty(l:add) | return l:lines | endif
-  let l:r = s:up_range(l:lines)
-  if !empty(l:r)
-    return extend(l:lines, l:add, l:r[1] + 1)
-  endif
-  let l:t = match(l:lines[: 19], '^#\( \|$\)')
-  let l:at = l:t < 0 ? 0 : l:t + 1
-  let l:block = ['up:'] + l:add
-  if l:at >= len(l:lines) || l:lines[l:at] !~# '^\s*$'
-    call add(l:block, '')
-  endif
-  return extend(l:lines, l:block, l:at)
+  let l:have = s:ups_in(a:lines)
+  let l:add = filter(copy(a:ids), 'index(l:have, v:val) < 0')
+  if empty(l:add) | return copy(a:lines) | endif
+  return s:with_ups(a:lines, l:have + l:add)
 endfunction
 
 function! the_note#find() abort
@@ -933,7 +1092,7 @@ function! the_note#panel_refresh() abort
   let l:text = []
   let l:ids = []
   for l:u in s:ups_in(l:lines)
-    call add(l:text, '↑ ' . s:title(l:u)) | call add(l:ids, l:u)
+    call add(l:text, (s:is_group(l:u) ? '▣ ' : '↑ ') . s:title(l:u)) | call add(l:ids, l:u)
   endfor
   call add(l:text, '◎ ' . s:title_in(l:lines, l:id)) | call add(l:ids, '')
   for l:d in s:downs_in(l:lines)
