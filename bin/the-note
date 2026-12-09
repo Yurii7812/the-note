@@ -4,7 +4,7 @@
 #   the-note --here     この端末の中で開く
 #   the-note --update   GitHub から最新にする
 #   the-note --vault フォルダ   その vault で開く（覚えて、次からもそれ）
-# 大きさの設定: ~/.config/the-note/settings（font_size / columns / rows）
+# 大きさの設定: ~/.config/the-note/settings（font_size / maximized / columns / rows）
 DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 SELF="$DIR/bin/the-note"
 SET="${XDG_CONFIG_HOME:-$HOME/.config}/the-note/settings"
@@ -38,6 +38,20 @@ case "${1:-}" in
     [ $# -eq 0 ] && set -- -c TheNoteIndex
     exec vim -u "$DIR/vimrc" "$@" ;;
 esac
+
+# KWin のスクリプトで、これから開く the-note の窓だけを最大化する（10 秒後に外す）
+maximize() {
+  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || return 0
+  q=""
+  for t in qdbus6 qdbus; do command -v "$t" >/dev/null 2>&1 && { q=$t; break; }; done
+  [ -n "$q" ] || return 0
+  name=the-note-konsole-maximize
+  "$q" org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "$name" >/dev/null 2>&1 || true
+  "$q" org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$DIR/bin/the-note-kwin-maximize.js" "$name" >/dev/null 2>&1 || return 0
+  "$q" org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null 2>&1 || true
+  ( sleep 10; "$q" org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "$name" >/dev/null 2>&1 || true ) \
+    </dev/null >/dev/null 2>&1 &
+}
 
 # 画面があって Konsole があれば、the-note 専用の窓で開く
 if [ -z "${THE_NOTE_WINDOW:-}" ] && command -v konsole >/dev/null 2>&1 \
@@ -73,6 +87,7 @@ PROF
   rm -f "$XDG_STATE_HOME/konsolestaterc"
   THE_NOTE_WINDOW=1
   export XDG_DATA_DIRS XDG_STATE_HOME THE_NOTE_WINDOW
+  [ "$(get maximized 1)" = 1 ] && maximize
   exec konsole --separate --hide-menubar --hide-tabbar \
     --profile "$pdir/TheNote-$size.profile" \
     -p "LocalTabTitleFormat=the-note" \

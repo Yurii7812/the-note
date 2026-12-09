@@ -26,6 +26,10 @@ nnoremap <silent> <Leader>d :TheNoteDiary<CR>
 command! -nargs=? TheNoteFontSize call the_note#size#font(<q-args>)
 command! -nargs=* TheNoteWindow   call the_note#size#window(<f-args>)
 command! -nargs=0 TheNoteWindowNow call the_note#size#window_now()
+command! -nargs=? -complete=customlist,s:onoff TheNoteMaximize call the_note#size#maximize(<q-args>)
+function! s:onoff(...) abort
+  return ['on', 'off']
+endfunction
 nnoremap <silent> <Leader>+ :call the_note#size#font('+1')<CR>
 nnoremap <silent> <Leader>- :call the_note#size#font('-1')<CR>
 nnoremap <silent> <Leader>= :call the_note#size#font('reset')<CR>

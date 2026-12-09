@@ -70,7 +70,8 @@ sh ~/the-note/install/install.sh
 - `\+` / `\-` … 文字を大きく・小さく（保存する。the-note の窓ならその場で変わる）
 - `\=` … 文字の大きさを最初（13）に戻す
 - `:TheNoteFontSize 16` … 文字の大きさを数で決める
-- `:TheNoteWindow 100 35` … 窓の大きさ（横・縦の文字数）。次に開いたときから
+- 最初は大画面（最大化）で開く。`:TheNoteMaximize off` で次から決まった大きさで開く（`on` で戻す）
+- `:TheNoteWindow 100 35` … 大画面でないときの窓の大きさ（横・縦の文字数）。次に開いたときから
 - `:TheNoteWindowNow` … 今の窓の大きさを覚える
 - 設定は `~/.config/the-note/settings`。the-note の窓は Konsole（専用のプロファイルを使うので、ふだんの Konsole の設定は変えない）。Konsole が無ければ今の端末で開く。
 

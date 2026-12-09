@@ -1,6 +1,7 @@
 " the-note の大きさ（文字の大きさ・窓の大きさ）
 " 保存先: ~/.config/the-note/settings（起動コマンドが読む）
 "   font_size=13
+"   maximized=1     （1 = 大画面で開く・0 = columns × rows で開く）
 "   columns=100
 "   rows=35
 " 文字の大きさは、the-note の窓（Konsole）ならその場で変わる。
@@ -8,7 +9,7 @@
 
 let s:min = 6
 let s:max = 48
-let s:defaults = {'font_size': 13, 'columns': 100, 'rows': 35}
+let s:defaults = {'font_size': 13, 'maximized': 1, 'columns': 100, 'rows': 35}
 
 function! s:file() abort
   let l:base = empty($XDG_CONFIG_HOME) ? expand('~/.config') : $XDG_CONFIG_HOME
@@ -30,7 +31,7 @@ endfunction
 
 function! s:write(d) abort
   call mkdir(fnamemodify(s:file(), ':h'), 'p')
-  call writefile(map(['font_size', 'columns', 'rows'], 'v:val . "=" . a:d[v:val]'), s:file())
+  call writefile(map(['font_size', 'maximized', 'columns', 'rows'], 'v:val . "=" . a:d[v:val]'), s:file())
 endfunction
 
 function! s:dbus(method, ...) abort
@@ -99,4 +100,18 @@ endfunction
 " 今の窓の大きさをそのまま覚える
 function! the_note#size#window_now() abort
   call the_note#size#window(string(&columns), string(&lines))
+endfunction
+
+" 大画面で開くか: on / off（引数なしは今の設定を出す）
+function! the_note#size#maximize(arg) abort
+  let l:d = the_note#size#read()
+  if a:arg ==# 'on' || a:arg ==# 'off'
+    let l:d.maximized = a:arg ==# 'on'
+    call s:write(l:d)
+  elseif a:arg !=# ''
+    echohl WarningMsg | echo '使い方: :TheNoteMaximize on / off' | echohl None
+    return
+  endif
+  echo '大画面で開く: ' . (l:d.maximized ? 'on' : 'off（横 ' . l:d.columns . ' × 縦 ' . l:d.rows . '）')
+        \ . (a:arg ==# '' ? '' : '（次に the-note の窓を開いたときから）')
 endfunction
