@@ -259,6 +259,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <Leader>n :call the_note#new_child(0)<CR>
   nnoremap <buffer><silent> <Leader>h :call the_note#new_child(1)<CR>
   nnoremap <buffer><silent> <Leader>l :call the_note#insert_link()<CR>
+  xnoremap <buffer><silent> <Leader>l :<C-u>call the_note#link_selection()<CR>
   nnoremap <buffer><silent> <Leader>b :call the_note#backlinks()<CR>
   nnoremap <buffer><silent> <Leader>f :call the_note#find()<CR>
   nnoremap <buffer><silent> <Leader>t :call the_note#panel_toggle()<CR>
@@ -299,6 +300,7 @@ function! the_note#setup() abort
     autocmd TextChanged <buffer> call s:refresh_numbers_later()
   augroup END
   call s:refresh_numbers()
+  call the_note#syntax()
 endfunction
 
 function! s:before_write() abort
@@ -459,15 +461,20 @@ endfunction
 
 " with_link = 1 なら、カーソル行の直下にリンクも入れる（\h）
 " 題は聞かない（あとで nt / nT で付ける）。題を渡せばそれを使う（試験用）
+" \h は関係も聞く（d: 子 / u: 親 / o: 本文のリンクだけ。Enter は d）。a:2 で関係を渡せば聞かない
 function! the_note#new_child(with_link, ...) abort
-  let l:parent = expand('%:t:r')
-  let l:id = s:create(a:0 ? a:1 : '', l:parent)
+  let l:self = expand('%:t:r')
+  let l:rel = a:0 >= 2 ? a:2 : (a:with_link && !a:0 ? s:ask_rel('d') : 'd')
+  let l:id = s:create(a:0 ? a:1 : '', l:rel ==# 'd' ? l:self : '')
   if a:with_link
     call append(line('.'), s:link(l:id))
   endif
+  if l:rel ==# 'u'
+    call s:relate(l:id, 'u')
+  endif
   call s:open(l:id)
-  normal! G
-  startinsert
+  " down の中に書かないよう、本文の終わりから書き始める
+  call the_note#write_at_end()
 endfunction
 
 function! s:ensure_index() abort
@@ -509,7 +516,17 @@ function! the_note#diary() abort
     let l:id = s:create(l:today, l:group)
   endif
   call s:open(l:id)
-  normal! G
+  call s:goto_body_end()
+endfunction
+
+" 本文の最後の行へ（down: より上）
+function! s:goto_body_end() abort
+  let l:d = s:down_start(getline(1, '$'))
+  let l:n = l:d < 0 ? line('$') : l:d
+  while l:n > 1 && getline(l:n) =~# '^\s*$'
+    let l:n -= 1
+  endwhile
+  call cursor(l:n, 1)
 endfunction
 
 " カーソルの下のリンク（無ければその行の最初のリンク）を開く
@@ -564,10 +581,12 @@ endfunction
 
 " ---------------------------------------------------------------- 選ぶ（\l と :TheNoteFind）
 
+" a:1 = 候補の id（v:none なら全部）・a:2 = {'query': 最初の文字, 'create': 1 なら「＋ 新しく作る」}
 function! s:pick(prompt, callback, ...) abort
-  let s:pk = {'all': [], 'shown': [], 'query': '', 'cur': 0, 'cb': a:callback,
-        \ 'prompt': a:prompt}
-  for l:id in (a:0 ? a:1 : reverse(s:all_ids()))
+  let l:opts = a:0 >= 2 ? a:2 : {}
+  let s:pk = {'all': [], 'shown': [], 'query': get(l:opts, 'query', ''), 'cur': 0,
+        \ 'cb': a:callback, 'prompt': a:prompt, 'create': get(l:opts, 'create', 0)}
+  for l:id in (a:0 && type(a:1) == v:t_list ? a:1 : reverse(s:all_ids()))
     call add(s:pk.all, [l:id, s:title(l:id)])
   endfor
   let s:pk.win = popup_create([], {
@@ -581,6 +600,9 @@ function! s:pick_draw() abort
   let l:words = split(tolower(s:pk.query))
   let s:pk.shown = filter(copy(s:pk.all),
         \ {_, v -> empty(filter(copy(l:words), {_, w -> stridx(tolower(v[1]), w) < 0}))})
+  if s:pk.create && trim(s:pk.query) !=# ''
+    call add(s:pk.shown, ['+', '＋ 新しく作る: ' . trim(s:pk.query)])
+  endif
   let s:pk.cur = min([s:pk.cur, max([len(s:pk.shown) - 1, 0])])
   let l:text = empty(s:pk.shown) ? ['（なし）'] : map(copy(s:pk.shown), 'v:val[1]')
   call popup_settext(s:pk.win, l:text)
@@ -623,13 +645,82 @@ endfunction
 function! the_note#insert_link() abort
   let s:link_buf = bufnr('%')
   let s:link_lnum = line('.')
-  call s:pick('リンク: ', function('s:insert_link_done'))
+  call s:pick('リンク: ', function('s:insert_link_done'), v:none, {'create': 1})
 endfunction
 
 function! s:insert_link_done(id) abort
   if bufnr('%') != s:link_buf | return | endif
   call cursor(s:link_lnum, col('.'))
-  call s:place([a:id], s:ask_where())
+  let l:id = a:id ==# '+' ? s:create(trim(s:pk.query), '') : a:id
+  call s:place([l:id], s:ask_where())
+endfunction
+
+" ---------------------------------------------------------------- 範囲選択して \l
+" 選んだ文字で探す。既存のノートを選べばリンクに、「＋ 新しく作る」なら
+" 選んだ文字を題にしたノートを作ってリンクに。そのあと関係を聞く
+
+function! the_note#link_selection() abort
+  let [l:l1, l:c1] = getpos("'<")[1:2]
+  let [l:l2, l:c2] = getpos("'>")[1:2]
+  if l:l1 != l:l2
+    echohl WarningMsg | echo '1行の中だけ選んでください' | echohl None
+    return
+  endif
+  let l:line = getline(l:l1)
+  let l:end = l:c2 - 1 + len(matchstr(l:line[l:c2 - 1 :], '.'))
+  let s:sel = {'buf': bufnr('%'), 'lnum': l:l1, 'start': l:c1 - 1, 'end': l:end,
+        \ 'text': l:line[l:c1 - 1 : l:end - 1]}
+  if trim(s:sel.text) ==# '' | return | endif
+  call s:pick('リンクにする: ', function('s:link_selection_done'), v:none,
+        \ {'query': trim(s:sel.text), 'create': 1})
+endfunction
+
+function! s:link_selection_done(id) abort
+  if bufnr('%') != s:sel.buf | return | endif
+  let l:new = a:id ==# '+'
+  let l:rel = s:ask_rel(l:new ? 'd' : 'o')
+  call the_note#link_selection_apply(a:id, l:new ? trim(s:pk.query) : '', l:rel)
+endfunction
+
+" 試験からも呼べるように分けてある。id が '+' なら title で作る
+function! the_note#link_selection_apply(id, title, rel) abort
+  let l:self = expand('%:t:r')
+  if a:id ==# '+'
+    let l:id = s:create(a:title, a:rel ==# 'd' ? l:self : '')
+  else
+    let l:id = a:id
+    if a:rel ==# 'd' | call s:relate(l:id, 'd') | endif
+  endif
+  let l:line = getline(s:sel.lnum)
+  call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start)
+        \ . '[' . s:sel.text . '](' . l:id . '.md)' . strpart(l:line, s:sel.end))
+  if a:rel ==# 'u' | call s:relate(l:id, 'u') | endif
+  silent write
+endfunction
+
+" 関係を聞く: d = down（相手が子）/ u = up（相手が親）/ o = 本文のリンクだけ
+function! s:ask_rel(default) abort
+  let l:names = {'d': 'd', 'u': 'u', 'o': 'o'}
+  echo '関係  d: down（子）  u: up（親）  o: 本文のリンクだけ  （Enter: ' . a:default . '）'
+  let l:c = getcharstr()
+  redraw
+  if l:c ==# "\<CR>" || l:c ==# "\r" | return a:default | endif
+  return get(l:names, l:c, 'o')
+endfunction
+
+" 今のノートと相手の関係を書く（d: 相手の up に自分・u: 自分の up に相手）
+function! s:relate(id, rel) abort
+  let l:self = expand('%:t:r')
+  if a:id ==# l:self | return | endif
+  if a:rel ==# 'd'
+    let l:old = s:read(a:id)
+    let l:new = s:add_ups(l:old, [l:self])
+    if l:new !=# l:old | call s:store(a:id, l:new) | endif
+  elseif a:rel ==# 'u'
+    let l:view = winsaveview()
+    call s:set_buffer(bufnr('%'), s:add_ups(getline(1, '$'), [a:id]))
+    call winrestview(l:view)
+  endif
 endfunction
 
 " \p  ヤンク（コピー）したリンクを全部、置き場所を選んで足す
@@ -819,10 +910,30 @@ augroup END
 " ---------------------------------------------------------------- 番号で開く（1〜9・0）
 " ノートの上から順に、リンクの前に番号を小さく出す。1〜9 と 0（10番目）まで
 
+highlight default TheNoteNumber ctermfg=16 ctermbg=179 cterm=bold guifg=#1e1e1e guibg=#d7af5f gui=bold
+highlight default TheNoteLink ctermfg=75 guifg=#5fafff
 if empty(prop_type_get('the_note_num'))
   call prop_type_add('the_note_num', {'highlight': 'TheNoteNumber'})
 endif
-highlight default link TheNoteNumber Comment
+
+" リンクは [題](ID.md) の「題」だけを青く見せる。カーソルのある行だけは全部見せる
+function! the_note#syntax() abort
+  if !s:is_note(expand('%:p')) | return | endif
+  for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail']
+    if hlexists(l:g) | silent! execute 'syntax clear' l:g | endif
+  endfor
+  execute 'syntax match TheNoteLink /\[[^\]]*\](' . s:id_pat . '\.md)/'
+        \ . ' contains=TheNoteLinkOpen,TheNoteLinkTail containedin=ALL'
+  syntax match TheNoteLinkOpen /\[/ contained conceal
+  execute 'syntax match TheNoteLinkTail /\](' . s:id_pat . '\.md)/ contained conceal'
+  setlocal conceallevel=2 concealcursor=
+endfunction
+
+augroup the_note_syntax
+  autocmd!
+  autocmd FileType,Syntax * call the_note#syntax()
+  autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor= | endif
+augroup END
 
 function! s:refresh_numbers() abort
   if !s:is_note(expand('%:p')) | return | endif
@@ -836,7 +947,7 @@ function! s:refresh_numbers() abort
       if l:m[1] < 0 | break | endif
       call add(l:ids, matchlist(l:m[0], s:link_pat)[2])
       call prop_add(l:lnum, l:m[1] + 1, {'type': 'the_note_num',
-            \ 'text': (len(l:ids) % 10) . ' '})
+            \ 'text': ' ' . (len(l:ids) % 10) . ' '})
       let l:start = l:m[2]
     endwhile
     if len(l:ids) >= 10 | break | endif

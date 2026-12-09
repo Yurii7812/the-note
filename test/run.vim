@@ -99,7 +99,7 @@ call Ok(line('.') == 3, 'Shift+Tab: ' . line('.'))
 " 8c. 題なしで作り、あとで付ける
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call cursor(5, 1)
-call the_note#new_child(1)
+call the_note#new_child(1, '', 'd')
 stopinsert
 let s:c = expand('%:t:r')
 call Ok(getline(1) ==# '# ', '題なしで作る: ' . getline(1))
@@ -180,6 +180,22 @@ call Ok(the_note#insert_cr() ==# "\<C-u>", '空の項目で Enter はやめる')
 set virtualedit=
 call setline('.', '')
 write
+
+" 8g. 見た目: リンクは隠す・番号の色
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
+call Ok(&l:conceallevel == 2, 'conceallevel: ' . &l:conceallevel)
+call Ok(synIDattr(synID(3, 1, 0), 'name') ==# 'TheNoteLinkOpen', 'リンクの [ を隠す: ' . synIDattr(synID(3, 1, 0), 'name'))
+call Ok(synIDattr(synID(3, 2, 0), 'name') ==# 'TheNoteLink', 'リンクの題: ' . synIDattr(synID(3, 2, 0), 'name'))
+call Ok(hlexists('TheNoteNumber') && synIDattr(hlID('TheNoteNumber'), 'bg', 'cterm') !=# '', '番号の色')
+
+" 8h. \h で関係 u（作ったノートが親）
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:a . '.md')
+call the_note#new_child(1, '親になる', 'u')
+stopinsert
+let s:p = expand('%:t:r')
+call Ok(Body(s:p)[0:1] ==# ['# 親になる', ''], '\h u の新しいノートに up は無い: ' . string(Body(s:p)))
+call Ok(index(Body(s:a), '[親になる](' . s:p . '.md)') >= 0 && index(Body(s:a), '[親になる](' . s:p . '.md)') < index(Body(s:a), ''), '\h u で自分の up に: ' . string(Body(s:a)))
+call Ok(Body(s:p)[-2:] ==# ['down:', '[子A改](' . s:a . '.md)'], '\h u で新しいノートの down に自分: ' . string(Body(s:p)))
 
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')

@@ -37,7 +37,7 @@ ESC, CR = '\x1b', '\r'
 fail = []
 drain(1.5)
 keys('Go本文' + ESC)                # 日記に本文を書く
-keys('\\h')                         # 子を作り、直下にリンク（題はまだ）
+keys('\\h' + CR)                    # 子を作り、直下にリンク（関係は Enter = down・題はまだ）
 keys('子の本文' + ESC + ':w' + CR)
 keys('nt新しい子' + CR)              # あとで題を付ける
 keys(':TheNoteFind' + CR + '日記', 0.8)
@@ -56,6 +56,15 @@ keys('\\a', 0.8)                   # 未所属の一覧（日記ノートと ind
 keys(ESC)
 keys('gs新しい' + CR, 0.8)          # 全文検索 → 場所の一覧
 keys(':call writefile([len(getloclist(0))], "' + notes + '/../gs")' + CR)
+keys(':lclose' + CR)
+keys('\\i')                         # index で
+keys('zwりんごの話' + ESC)           # zw で本文の一番下に書く
+keys('0v2l\\l', 0.8)               # 「りんご」を選んで \l → 一致なし → ＋ 新しく作る
+keys(CR)
+keys(CR)                            # 関係: Enter = d（子）
+keys('\\h')                         # \h → 関係 u（親）
+keys('u')
+keys('上の本文' + ESC + ':w' + CR)
 keys(':qa!' + CR, 1)
 
 n = notes_by_title()
@@ -79,5 +88,17 @@ num = open(notes + '/../num').read().strip()
 if num != cid: fail.append(f'番号 2: {num}')
 if open(notes + '/../gs').read().strip() in ('', '0'): fail.append('gs で見つからない')
 if where != gid: fail.append(f'Tab→Enter→⌫ で日記ノートに戻らない: {where}')
+try:
+    n = notes_by_title()
+    rid, ringo = n['りんご']
+    idx = open(notes + '/index.md', encoding='utf-8').read().split('\n')
+    if f'[りんご]({rid}.md)の話' not in idx: fail.append(f'範囲選択の \\l: {idx}')
+    if ringo[1:3] != ['up:', '[index](index.md)']: fail.append(f'新しいノートの up: {ringo}')
+    up_id = [i for i, l in n.values() if '上の本文' in l]
+    if not up_id: fail.append('\\h u のノートがない')
+    elif idx[1:3] != ['up:', f'[{up_id[0]}]({up_id[0]}.md)']: fail.append(f'\\h u で index の up: {idx}')
+    if f'[{up_id[0]}]({up_id[0]}.md)' not in idx[3:]: fail.append(f'\\h の本文のリンク: {idx}')
+except Exception as e:
+    fail.append(f'範囲選択・\\h: {e!r}')
 print('\n'.join(fail) if fail else 'ok')
 sys.exit(1 if fail else 0)
