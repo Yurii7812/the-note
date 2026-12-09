@@ -144,6 +144,43 @@ TheNoteDiary
 call Ok(Body(s:group)[1:2] ==# ['up:', '[index](index.md)'], '古い日記を index の下に: ' . string(Body(s:group)))
 call Ok(index(Body('index'), '[日記](' . s:group . '.md)') > 0, 'index の down に日記: ' . string(Body('index')))
 
+" 8f. 番号・未所属・全文検索・zw・mx・Enter・zl・スワップなし
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
+call Ok(!&swapfile, 'スワップを作らない')
+let s:nums = get(b:, 'the_note_numbers', [])
+call Ok(get(s:nums, 0, '') ==# s:group, '番号1は up の日記: ' . string(s:nums))
+call Ok(len(prop_list(3)) == 1, '番号の表示: ' . string(prop_list(3)))
+call the_note#number_key(1)
+call Ok(expand('%:t:r') ==# s:group, '1 で開く')
+call the_note#go_back()
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
+call setline(5, '本文の行 りんご')
+write
+" 全文検索は input を使うので -es では読めない。中の rg だけ確かめる
+let s:rg = systemlist('rg -l -F りんご ' . shellescape(g:the_note_dir))
+call Ok(len(s:rg) == 1, '全文検索の rg: ' . string(s:rg))
+call the_note#write_at_end()
+stopinsert
+let s:dl = getline(1, '$')
+let s:dd = index(s:dl, 'down:')
+call Ok(line('.') == s:dd - 1 && s:dl[s:dd - 2] ==# '' && s:dl[s:dd - 4] !=# '', 'zw: ' . line('.') . ' ' . string(s:dl))
+call setline('.', 'やること')
+call the_note#toggle_check()
+call Ok(getline('.') ==# '- [ ] やること', 'mx 1: ' . getline('.'))
+call the_note#toggle_check()
+call Ok(getline('.') ==# '- [x] やること', 'mx 2: ' . getline('.'))
+call the_note#toggle_check()
+call Ok(getline('.') ==# '- [ ] やること', 'mx 3: ' . getline('.'))
+set virtualedit=onemore
+call cursor(line('.'), len(getline('.')) + 1)
+call Ok(the_note#insert_cr() ==# "\<CR>- [ ] ", 'Enter で次の項目')
+call setline('.', '- [ ] ')
+call cursor(line('.'), 7)
+call Ok(the_note#insert_cr() ==# "\<C-u>", '空の項目で Enter はやめる')
+set virtualedit=
+call setline('.', '')
+write
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified

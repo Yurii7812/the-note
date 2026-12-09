@@ -47,6 +47,15 @@ keys(CR + 'h' + ':w' + CR)               # 日記ノートの1行目の下にリ
 keys('gg\t' + CR)                # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                       # ⌫ で戻る
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)
+keys('gg2')                         # 番号 2 で開く（日記ノートの2番目のリンク）
+keys(':call writefile([expand("%:t:r")], "' + notes + '/../num")' + CR)
+keys('\x7f')
+keys('5G')                          # 本文のリンクで zl → 表示名を変える
+keys('zl子' + CR + ':w' + CR)
+keys('\\a', 0.8)                   # 未所属の一覧（日記ノートと index には up がある）
+keys(ESC)
+keys('gs新しい' + CR, 0.8)          # 全文検索 → 場所の一覧
+keys(':call writefile([len(getloclist(0))], "' + notes + '/../gs")' + CR)
 keys(':qa!' + CR, 1)
 
 n = notes_by_title()
@@ -62,10 +71,13 @@ try:
     if diary[-3:] != ['down:', link, ''] and diary[-2:] != ['down:', link]:
         fail.append(f'日記の down: {diary}')
     if group[1:3] != ['up:', '[index](index.md)']: fail.append(f'日記の up: {group}')
-    if group[4] != link: fail.append(f'\\l のリンク: {group}')
+    if group[4] != f'[子]({cid}.md)': fail.append(f'\\l のリンクと zl: {group}')
 except KeyError as e:
     fail.append(f'ノートがない: {e} {list(n)}')
 where = open(notes + '/../where').read().strip()
+num = open(notes + '/../num').read().strip()
+if num != cid: fail.append(f'番号 2: {num}')
+if open(notes + '/../gs').read().strip() in ('', '0'): fail.append('gs で見つからない')
 if where != gid: fail.append(f'Tab→Enter→⌫ で日記ノートに戻らない: {where}')
 print('\n'.join(fail) if fail else 'ok')
 sys.exit(1 if fail else 0)

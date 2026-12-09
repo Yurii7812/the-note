@@ -272,11 +272,33 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <Leader>. :call the_note#go_forward()<CR>
   nnoremap <buffer><silent> _         :call the_note#go_previous()<CR>
   nnoremap <buffer><silent> <CR>      :call the_note#follow()<CR>
+  " 番号で開く（リンクが無い番号は、ふつうの数字として働く）
+  for l:n in range(10)
+    execute printf('nnoremap <buffer><silent> %d :<C-u>call the_note#number_key(%d)<CR>', l:n, l:n)
+  endfor
+  nnoremap <buffer><silent> <Leader>a :call the_note#orphans()<CR>
+  nnoremap <buffer><silent> gs        :call the_note#grep_body()<CR>
+  nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
+  inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
+  nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
+  nnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
+  xnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
+  inoremap <buffer><expr>   <CR>      the_note#insert_cr()
+  nnoremap <buffer><silent> <Leader>v :call the_note#paste_clipboard('p')<CR>
+  nnoremap <buffer><silent> <Leader>V :call the_note#paste_clipboard('P')<CR>
+  nnoremap <buffer><silent> zl        :call the_note#rename_link(0)<CR>
+  nnoremap <buffer><silent> zL        :call the_note#rename_link(1)<CR>
+  " スワップは作らず、こまめに自動で保存する
+  setlocal noswapfile
   augroup the_note_buffer
     autocmd! * <buffer>
     autocmd BufWritePre  <buffer> call s:before_write()
     autocmd BufWritePost <buffer> call s:after_write()
+    autocmd BufLeave,FocusLost,CursorHold <buffer> call s:autosave()
+    autocmd BufEnter,BufWritePost,InsertLeave <buffer> call s:refresh_numbers()
+    autocmd TextChanged <buffer> call s:refresh_numbers_later()
   augroup END
+  call s:refresh_numbers()
 endfunction
 
 function! s:before_write() abort
@@ -542,10 +564,10 @@ endfunction
 
 " ---------------------------------------------------------------- 選ぶ（\l と :TheNoteFind）
 
-function! s:pick(prompt, callback) abort
+function! s:pick(prompt, callback, ...) abort
   let s:pk = {'all': [], 'shown': [], 'query': '', 'cur': 0, 'cb': a:callback,
         \ 'prompt': a:prompt}
-  for l:id in reverse(s:all_ids())
+  for l:id in (a:0 ? a:1 : reverse(s:all_ids()))
     call add(s:pk.all, [l:id, s:title(l:id)])
   endfor
   let s:pk.win = popup_create([], {
@@ -769,4 +791,222 @@ function! the_note#rebuild() abort
     endif
   endfor
   echo '作り直したノート: ' . l:n
+endfunction
+
+
+" ---------------------------------------------------------------- 自動で保存
+
+function! s:autosave() abort
+  if &modified && !&readonly && expand('%:p') !=# '' && mode() ==# 'n'
+    silent! update
+  endif
+endfunction
+
+function! s:save_all_notes() abort
+  for l:b in getbufinfo({'bufmodified': 1})
+    if s:is_note(l:b.name)
+      silent! execute 'buffer' l:b.bufnr
+      silent! update
+    endif
+  endfor
+endfunction
+
+augroup the_note_autosave
+  autocmd!
+  autocmd VimLeavePre * call s:save_all_notes()
+augroup END
+
+" ---------------------------------------------------------------- 番号で開く（1〜9・0）
+" ノートの上から順に、リンクの前に番号を小さく出す。1〜9 と 0（10番目）まで
+
+if empty(prop_type_get('the_note_num'))
+  call prop_type_add('the_note_num', {'highlight': 'TheNoteNumber'})
+endif
+highlight default link TheNoteNumber Comment
+
+function! s:refresh_numbers() abort
+  if !s:is_note(expand('%:p')) | return | endif
+  silent! call prop_remove({'type': 'the_note_num', 'all': 1, 'bufnr': bufnr('%')})
+  let l:ids = []
+  let l:lnum = 1
+  for l:line in getline(1, '$')
+    let l:start = 0
+    while len(l:ids) < 10
+      let l:m = matchstrpos(l:line, s:link_pat, l:start)
+      if l:m[1] < 0 | break | endif
+      call add(l:ids, matchlist(l:m[0], s:link_pat)[2])
+      call prop_add(l:lnum, l:m[1] + 1, {'type': 'the_note_num',
+            \ 'text': (len(l:ids) % 10) . ' '})
+      let l:start = l:m[2]
+    endwhile
+    if len(l:ids) >= 10 | break | endif
+    let l:lnum += 1
+  endfor
+  let b:the_note_numbers = l:ids
+endfunction
+
+function! s:refresh_numbers_later() abort
+  if exists('s:num_timer') | call timer_stop(s:num_timer) | endif
+  let s:num_timer = timer_start(300, {-> s:refresh_numbers()})
+endfunction
+
+function! the_note#number_key(n) abort
+  let l:ids = get(b:, 'the_note_numbers', [])
+  let l:i = a:n == 0 ? 9 : a:n - 1
+  if v:count == 0 && l:i < len(l:ids) && filereadable(s:path(l:ids[l:i]))
+    call s:open(l:ids[l:i])
+    return
+  endif
+  " リンクが無い番号・前に数を打ったときは、ふつうの数字として
+  call feedkeys((v:count > 0 ? v:count : '') . a:n, 'n')
+endfunction
+
+" ---------------------------------------------------------------- \a 未所属（up の無いノート）
+
+function! the_note#orphans() abort
+  let l:ids = filter(reverse(s:all_ids()),
+        \ {_, id -> id !=# 'index' && empty(s:ups_in(s:read(id)))})
+  if empty(l:ids)
+    echo '未所属のノートはありません'
+    return
+  endif
+  call s:pick('未所属（' . len(l:ids) . '）: ', {id -> s:open(id)}, l:ids)
+endfunction
+
+" ---------------------------------------------------------------- gs 本文の全文検索
+
+function! the_note#grep_body() abort
+  let l:q = trim(input('全文検索: '))
+  redraw
+  if l:q ==# '' | return | endif
+  let l:items = []
+  if executable('rg')
+    let l:out = systemlist('rg --vimgrep -F -S --no-messages -g "*.md" -- '
+          \ . shellescape(l:q) . ' ' . shellescape(s:dir()))
+    for l:o in l:out
+      let l:m = matchlist(l:o, '^\(.\{-}\):\(\d\+\):\(\d\+\):\(.*\)$')
+      if empty(l:m) || !s:is_note(l:m[1]) | continue | endif
+      call add(l:items, {'filename': l:m[1], 'lnum': str2nr(l:m[2]),
+            \ 'col': str2nr(l:m[3]), 'text': s:title(fnamemodify(l:m[1], ':t:r')) . ' | ' . trim(l:m[4])})
+    endfor
+  else
+    for l:id in s:all_ids()
+      let l:n = 0
+      for l:line in readfile(s:path(l:id))
+        let l:n += 1
+        if stridx(tolower(l:line), tolower(l:q)) >= 0
+          call add(l:items, {'filename': s:path(l:id), 'lnum': l:n,
+                \ 'text': s:title(l:id) . ' | ' . trim(l:line)})
+        endif
+      endfor
+    endfor
+  endif
+  if empty(l:items)
+    echo '見つかりません: ' . l:q
+    return
+  endif
+  call setloclist(0, l:items, 'r')
+  call setloclist(0, [], 'a', {'title': '全文検索: ' . l:q})
+  lopen
+endfunction
+
+" ---------------------------------------------------------------- zw 本文の一番下から書く
+
+function! the_note#write_at_end() abort
+  let l:lines = getline(1, '$')
+  let l:d = s:down_start(l:lines)
+  let l:end = l:d < 0 ? len(l:lines) : l:d     " 本文の終わり（1 から数えた行。down: の前）
+  let l:last = l:end
+  while l:last > 1 && getline(l:last) =~# '^\s*$'
+    let l:last -= 1
+  endwhile
+  if l:last < l:end
+    silent execute (l:last + 1) . ',' . l:end . 'delete _'
+  endif
+  call append(l:last, l:d < 0 ? ['', ''] : ['', '', ''])
+  call cursor(l:last + 2, 1)
+  startinsert
+endfunction
+
+" ---------------------------------------------------------------- mx チェックボックス
+
+function! the_note#toggle_check() range abort
+  for l:n in range(a:firstline, a:lastline)
+    let l:line = getline(l:n)
+    if l:line =~# '^\s*[-*] \[ \]'
+      let l:line = substitute(l:line, '\[ \]', '[x]', '')
+    elseif l:line =~# '^\s*[-*] \[[xX]\]'
+      let l:line = substitute(l:line, '\[[xX]\]', '[ ]', '')
+    elseif l:line =~# '^\s*[-*] '
+      let l:line = substitute(l:line, '^\(\s*[-*]\) ', '\1 [ ] ', '')
+    else
+      let l:line = substitute(l:line, '^\(\s*\)', '\1- [ ] ', '')
+    endif
+    call setline(l:n, l:line)
+  endfor
+endfunction
+
+" 挿入モードの Enter: - [ ] の行なら次の行にも - [ ] 。空の項目なら消してやめる
+function! the_note#insert_cr() abort
+  let l:line = getline('.')
+  let l:m = matchlist(l:line, '^\(\s*[-*] \)\[[ xX]\] \?\(.*\)$')
+  " 行の途中で押したときは、ふつうの Enter
+  if empty(l:m) || col('.') <= len(l:line)
+    return "\<CR>"
+  endif
+  if trim(l:m[2]) ==# ''
+    return "\<C-u>"
+  endif
+  return "\<CR>" . l:m[1] . '[ ] '
+endfunction
+
+" ---------------------------------------------------------------- \v \V PC のクリップボードを貼る
+
+function! the_note#paste_clipboard(how) abort
+  if executable('wl-paste')
+    let l:text = system('wl-paste --no-newline 2>/dev/null')
+  elseif executable('xclip')
+    let l:text = system('xclip -selection clipboard -o 2>/dev/null')
+  else
+    let l:text = getreg('+')
+  endif
+  if l:text ==# ''
+    echo 'クリップボードが空です'
+    return
+  endif
+  let l:save = [getreg('z'), getregtype('z')]
+  call setreg('z', l:text, l:text =~# '\n' ? 'V' : 'v')
+  execute 'normal! "z' . a:how
+  call setreg('z', l:save[0], l:save[1])
+endfunction
+
+" ---------------------------------------------------------------- zl / zL リンクの表示名を変える
+
+function! the_note#rename_link(keep) abort
+  let l:all = getline(1, '$')
+  let l:r = s:up_range(l:all)
+  let l:d = s:down_start(l:all)
+  let l:i = line('.') - 1
+  if (!empty(l:r) && l:i >= l:r[0] && l:i <= l:r[1]) || (l:d >= 0 && l:i >= l:d)
+    echo 'up と down の名前は、相手の題で決まります（題は相手のノートで nt / nT）'
+    return
+  endif
+  let l:line = getline('.')
+  let l:col = col('.') - 1
+  let l:start = 0
+  while 1
+    let l:m = matchstrpos(l:line, s:link_pat, l:start)
+    if l:m[1] < 0
+      echo 'カーソルの所にリンクがありません'
+      return
+    endif
+    if l:col >= l:m[1] && l:col < l:m[2] | break | endif
+    let l:start = l:m[2]
+  endwhile
+  let l:parts = matchlist(l:m[0], s:link_pat)
+  let l:name = trim(input('表示名: ', a:keep ? l:parts[1] : ''))
+  redraw
+  if l:name ==# '' | return | endif
+  call setline('.', strpart(l:line, 0, l:m[1]) . '[' . l:name . '](' . l:parts[2] . '.md)'
+        \ . strpart(l:line, l:m[2]))
 endfunction
