@@ -517,6 +517,13 @@ endfunction
 
 " with_link = 1 なら、カーソル行の直下にリンクも入れる（\h）
 " 題は聞かない（あとで nt / nT で付ける）。題を渡せばそれを使う（試験用）
+" \o  どこにも所属しないノートを作る（あとで \a から、または AI がつなぐ）
+function! the_note#new_orphan() abort
+  let l:id = s:create('', '')
+  call s:open(l:id)
+  call the_note#write_at_end()
+endfunction
+
 " \h は関係も聞く（d: 子 / u: 親 / o: 本文のリンクだけ。Enter は d）。a:2 で関係を渡せば聞かない
 function! the_note#new_child(with_link, ...) abort
   let l:self = expand('%:t:r')
@@ -661,7 +668,7 @@ function! s:pick(prompt, callback, ...) abort
   let s:pk = {'all': [], 'shown': [], 'query': get(l:opts, 'query', ''), 'cur': 0,
         \ 'cb': a:callback, 'prompt': a:prompt, 'create': get(l:opts, 'create', 0)}
   for l:id in (a:0 && type(a:1) == v:t_list ? a:1 : reverse(s:all_ids()))
-    call add(s:pk.all, [l:id, s:title(l:id)])
+    call add(s:pk.all, type(l:id) == v:t_list ? l:id : [l:id, s:title(l:id)])
   endfor
   let s:pk.win = popup_create([], {
         \ 'minwidth': 50, 'maxwidth': 80, 'minheight': 1, 'maxheight': 15,
@@ -991,7 +998,7 @@ if empty(prop_type_get('the_note_num'))
   call prop_type_add('the_note_num', {'highlight': 'TheNoteNumber'})
 endif
 
-" リンクは [題](ID.md) の「題」だけを青く見せる。カーソルのある行だけは全部見せる
+" リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax() abort
   if !s:is_note(expand('%:p')) | return | endif
   for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail']
@@ -1001,13 +1008,13 @@ function! the_note#syntax() abort
         \ . ' contains=TheNoteLinkOpen,TheNoteLinkTail containedin=ALL'
   syntax match TheNoteLinkOpen /\[/ contained conceal
   execute 'syntax match TheNoteLinkTail /\](' . s:id_pat . '\.md)/ contained conceal'
-  setlocal conceallevel=2 concealcursor=
+  setlocal conceallevel=2 concealcursor=nvc
 endfunction
 
 augroup the_note_syntax
   autocmd!
   autocmd FileType,Syntax * call the_note#syntax()
-  autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor= | endif
+  autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor=nvc | endif
 augroup END
 
 function! s:refresh_numbers() abort
@@ -1056,7 +1063,15 @@ function! the_note#orphans() abort
     echo '未所属のノートはありません'
     return
   endif
-  call s:pick('未所属（' . len(l:ids) . '）: ', {id -> s:open(id)}, l:ids)
+  let l:items = []
+  for l:id in l:ids
+    let l:lines = s:read(l:id)
+    let l:body = filter(s:body_in(l:lines), 'v:val !~# "^\\s*$" && v:val !~# "^#\\( \\|$\\)"')
+    let l:t = s:title_in(l:lines, l:id)
+    call add(l:items, [l:id, (l:t ==# l:id ? '（題なし）' : l:t)
+          \ . (empty(l:body) ? '' : '  ' . strcharpart(trim(l:body[0]), 0, 40))])
+  endfor
+  call s:pick('未所属（' . len(l:ids) . '）: ', {id -> s:open(id)}, l:items)
 endfunction
 
 " ---------------------------------------------------------------- gs 本文の全文検索

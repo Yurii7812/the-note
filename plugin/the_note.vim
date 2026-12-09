@@ -21,6 +21,8 @@ augroup END
 " \i と \d はどこからでも
 nnoremap <silent> <Leader>i :TheNoteIndex<CR>
 nnoremap <silent> <Leader>d :TheNoteDiary<CR>
+nnoremap <silent> <Leader>o :call the_note#new_orphan()<CR>
+nnoremap <silent> <Leader>a :call the_note#orphans()<CR>
 
 " 大きさ（Gnosis と同じ \+ \- \=）
 command! -nargs=? TheNoteFontSize call the_note#size#font(<q-args>)

@@ -7,6 +7,9 @@ let g:fail = []
 function! Ok(cond, msg) abort
   if !a:cond | call add(g:fail, a:msg) | endif
 endfunction
+function! s:ups_in_test(lines) abort
+  return filter(copy(a:lines), 'v:val ==# "up:"')
+endfunction
 function! Body(id) abort
   return readfile(g:the_note_dir . '/' . a:id . '.md')
 endfunction
@@ -183,7 +186,7 @@ write
 
 " 8g. 見た目: リンクは隠す・番号の色
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
-call Ok(&l:conceallevel == 2, 'conceallevel: ' . &l:conceallevel)
+call Ok(&l:conceallevel == 2 && &l:concealcursor ==# 'nvc', 'conceal: ' . &l:conceallevel . &l:concealcursor)
 call Ok(synIDattr(synID(3, 1, 0), 'name') ==# 'TheNoteLinkOpen', 'リンクの [ を隠す: ' . synIDattr(synID(3, 1, 0), 'name'))
 call Ok(synIDattr(synID(3, 2, 0), 'name') ==# 'TheNoteLink', 'リンクの題: ' . synIDattr(synID(3, 2, 0), 'name'))
 call Ok(hlexists('TheNoteNumber') && synIDattr(hlID('TheNoteNumber'), 'bg', 'cterm') !=# '', '番号の色')
@@ -240,6 +243,14 @@ write
 call Ok(index(Body(s:idsn[1]), '[G](' . s:g . '.md)') >= 0, '手で足した down → 相手の up: ' . string(Body(s:idsn[1])))
 call Ok(getline(s:d0 + 2) ==# L(1), '手で足した行はその場所に: ' . string(getline(1, '$')))
 
+" 8j. \o は未所属・\a の一覧に本文の書き出し
+silent update
+call the_note#new_orphan()
+stopinsert
+let s:o = expand('%:t:r')
+call setline(line('.'), 'ふと思ったこと')
+silent update
+call Ok(empty(s:ups_in_test(Body(s:o))), '\o は up なし')
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified

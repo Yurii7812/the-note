@@ -52,8 +52,11 @@ keys(':call writefile([expand("%:t:r")], "' + notes + '/../num")' + CR)
 keys('\x7f')
 keys('5G')                          # 本文のリンクで zl → 表示名を変える
 keys('zl子' + CR + ':w' + CR)
-keys('\\a', 0.8)                   # 未所属の一覧（日記ノートと index には up がある）
-keys(ESC)
+keys('\\o')                         # どこにも所属しないノート
+keys('ふと思ったこと' + ESC + ':w' + CR)
+keys('\\a', 0.8)                   # 未所属の一覧 → 一番上を開く
+keys(CR)
+keys(':call writefile([join(getline(1, "$"), "|")], "' + notes + '/../orphan")' + CR)
 keys('gs新しい' + CR, 0.8)          # 全文検索 → 場所の一覧
 keys(':call writefile([len(getloclist(0))], "' + notes + '/../gs")' + CR)
 keys(':lclose' + CR)
@@ -84,6 +87,8 @@ try:
 except KeyError as e:
     fail.append(f'ノートがない: {e} {list(n)}')
 where = open(notes + '/../where').read().strip()
+orphan = open(notes + '/../orphan').read()
+if 'ふと思ったこと' not in orphan or 'up:' in orphan: fail.append(f'\\o と \\a: {orphan}')
 num = open(notes + '/../num').read().strip()
 if num != cid: fail.append(f'番号 2: {num}')
 if open(notes + '/../gs').read().strip() in ('', '0'): fail.append('gs で見つからない')
@@ -94,7 +99,8 @@ try:
     idx = open(notes + '/index.md', encoding='utf-8').read().split('\n')
     if f'[りんご]({rid}.md)の話' not in idx: fail.append(f'範囲選択の \\l: {idx}')
     if ringo[1:3] != ['up:', '[index](index.md)']: fail.append(f'新しいノートの up: {ringo}')
-    up_id = [i for i, l in n.values() if '上の本文' in l]
+    up_id = [os.path.basename(p)[:-3] for p in glob.glob(notes + '/*.md')
+             if '上の本文' in open(p, encoding='utf-8').read().split('\n')]
     if not up_id: fail.append('\\h u のノートがない')
     elif idx[1:3] != ['up:', f'[{up_id[0]}]({up_id[0]}.md)']: fail.append(f'\\h u で index の up: {idx}')
     if f'[{up_id[0]}]({up_id[0]}.md)' not in idx[3:]: fail.append(f'\\h の本文のリンク: {idx}')
