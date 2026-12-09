@@ -461,15 +461,29 @@ function! the_note#index() abort
   call s:open('index')
 endfunction
 
+" 「日記」のノートに親が無ければ index の下に置く（index ができる前に作った日記のため）
+function! s:diary_under_index(group) abort
+  let l:lines = s:read(a:group)
+  if !empty(s:ups_in(l:lines)) | return | endif
+  call s:ensure_index()
+  call s:store(a:group, s:add_ups(l:lines, ['index']))
+  call s:update('index')
+endfunction
+
 function! the_note#diary() abort
   let l:today = strftime('%Y-%m-%d')
   let l:id = s:find_by_title(l:today)
+  let l:group = s:find_by_title('日記')
+  if l:group !=# ''
+    call s:diary_under_index(l:group)
+  endif
   if l:id ==# ''
     let l:group = s:find_by_title('日記')
     if l:group ==# ''
       call s:ensure_index()
       let l:group = s:create('日記', 'index')
     endif
+    call s:diary_under_index(l:group)
     let l:id = s:create(l:today, l:group)
   endif
   call s:open(l:id)

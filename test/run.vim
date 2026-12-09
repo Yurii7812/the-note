@@ -136,6 +136,14 @@ call setreg('"', '[x](' . s:a . '.md)', 'v')
 call the_note#paste_links('u')
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:c . '.md')
 
+" 8e. index より前に作った「日記」は \d で index の下に入る
+call writefile(['# 日記', '', 'down:', '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)'], g:the_note_dir . '/' . s:group . '.md')
+call writefile(['# index', ''], g:the_note_dir . '/index.md')
+%bwipeout!
+TheNoteDiary
+call Ok(Body(s:group)[1:2] ==# ['up:', '[index](index.md)'], '古い日記を index の下に: ' . string(Body(s:group)))
+call Ok(index(Body('index'), '[日記](' . s:group . '.md)') > 0, 'index の down に日記: ' . string(Body('index')))
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified
