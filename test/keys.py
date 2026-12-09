@@ -37,12 +37,13 @@ ESC, CR = '\x1b', '\r'
 fail = []
 drain(1.5)
 keys('Go本文' + ESC)                # 日記に本文を書く
-keys('\\h新しい子' + CR)            # 子を作り、直下にリンク
+keys('\\h')                         # 子を作り、直下にリンク（題はまだ）
 keys('子の本文' + ESC + ':w' + CR)
+keys('nt新しい子' + CR)              # あとで題を付ける
 keys(':TheNoteFind' + CR + '日記', 0.8)
 keys(CR)                           # 検索で「日記」を開く
 keys('4G\\l新しい', 0.8)
-keys(CR + ':w' + CR)               # 日記ノートの1行目の下にリンク
+keys(CR + 'h' + ':w' + CR)               # 日記ノートの1行目の下にリンク
 keys('gg\t' + CR)                # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                       # ⌫ で戻る
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)

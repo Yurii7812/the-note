@@ -42,13 +42,14 @@ call Ok(s:dl[-2:] ==# ['down:', '[子A](' . s:a . '.md)'], '親の down: ' . str
 call setline(1, '# 子A改')
 write
 call Ok(Body(s:day)[-1] ==# '[子A改](' . s:a . '.md)', '題の追従: ' . string(Body(s:day)))
+call Ok(Body(s:day)[5] ==# '[子A改](' . s:a . '.md)', '本文のリンクも追従: ' . string(Body(s:day)))
 
 " 4. up を外す → 親の down から消える
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call the_note#new_child(0, '子B')
 stopinsert
 let s:b = expand('%:t:r')
-call Ok(Body(s:day)[-2:] ==# ['[子A改](' . s:a . '.md)', '[子B](' . s:b . '.md)'], '\n の down: ' . string(Body(s:day)))
+call Ok(Body(s:day)[-2:] ==# ['[子B](' . s:b . '.md)', '[子A改](' . s:a . '.md)'], '\n の down は新しい順: ' . string(Body(s:day)))
 call deletebufline('%', 2, 3)
 write
 call Ok(Body(s:day)[-1] ==# '[子A改](' . s:a . '.md)', 'up を外す: ' . string(Body(s:day)))
@@ -94,6 +95,46 @@ call the_note#jump_link(1)
 call Ok(getline('.') =~# s:a, 'Tab 2: ' . getline('.'))
 call the_note#jump_link(0)
 call Ok(line('.') == 3, 'Shift+Tab: ' . line('.'))
+
+" 8c. 題なしで作り、あとで付ける
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
+call cursor(5, 1)
+call the_note#new_child(1)
+stopinsert
+let s:c = expand('%:t:r')
+call Ok(getline(1) ==# '# ', '題なしで作る: ' . getline(1))
+call Ok(Body(s:day)[5] ==# '[' . s:c . '](' . s:c . '.md)', '題なしのリンクは id: ' . string(Body(s:day)))
+call the_note#set_title('あとで付けた題')
+call Ok(getline(1) ==# '# あとで付けた題', 'set_title')
+let s:dl = Body(s:day)
+call Ok(s:dl[5] ==# '[あとで付けた題](' . s:c . '.md)', '本文のリンクの名前: ' . string(s:dl))
+call Ok(s:dl[index(s:dl, 'down:') + 1] ==# '[あとで付けた題](' . s:c . '.md)', 'down の名前と順: ' . string(s:dl))
+
+" 8d. \y でヤンク → \p で up / down / 本文に足す
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:b . '.md')
+call the_note#yank_link()
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:c . '.md')
+call the_note#paste_links('u')
+let s:cl = Body(s:c)
+call Ok(s:cl[1:3] ==# ['up:', '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)', '[子B](' . s:b . '.md)'], '\p u: ' . string(s:cl))
+call Ok(index(Body(s:b), '[あとで付けた題](' . s:c . '.md)') > index(Body(s:b), 'down:'), '\p u で相手の down に出る: ' . string(Body(s:b)))
+call the_note#paste_links('u')
+call Ok(len(filter(Body(s:c), 'v:val =~# s:b')) == 1, '同じ up は2回足さない: ' . string(Body(s:c)))
+" d: 日記（index の下）に、今のノート c を down として足す → 日記ノートの up に c
+let s:gid = s:group
+call setreg('"', '[日記](' . s:gid . '.md)' . "\n", 'V')
+call the_note#paste_links('d')
+let s:gl = Body(s:gid)
+call Ok(s:gl[1:3] ==# ['up:', '[index](index.md)', '[あとで付けた題](' . s:c . '.md)'], '\p d で相手の up に: ' . string(s:gl))
+call Ok(getline(index(getline(1, '$'), 'down:') + 2) ==# '[日記](' . s:gid . '.md)', '\p d で自分の down に: ' . string(getline(1, '$')))
+" up が無いノートに u
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:b . '.md')
+call setreg('"', s:a . '.md', 'v')
+call the_note#paste_links('u')
+call Ok(Body(s:b)[0:3] ==# ['# 子B', 'up:', '[子A改](' . s:a . '.md)', ''], 'up: を作る: ' . string(Body(s:b)))
+call setreg('"', '[x](' . s:a . '.md)', 'v')
+call the_note#paste_links('u')
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:c . '.md')
 
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')

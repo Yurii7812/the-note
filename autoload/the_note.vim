@@ -64,8 +64,9 @@ endfunction
 
 function! s:title_in(lines, id) abort
   for l:line in a:lines
-    if l:line =~# '^# '
-      return trim(l:line[2:])
+    if l:line =~# '^#\( \|$\)'
+      let l:t = trim(l:line[1:])
+      return l:t ==# '' ? a:id : l:t
     endif
   endfor
   return a:id
@@ -158,8 +159,8 @@ endfunction
 
 " up に id を書いているノート（作った順）
 function! s:children(id) abort
-  return filter(s:grep('(' . a:id . '.md)', 0),
-        \ {_, c -> c !=# a:id && index(s:ups_in(s:read(c)), a:id) >= 0})
+  return reverse(filter(s:grep('(' . a:id . '.md)', 0),
+        \ {_, c -> c !=# a:id && index(s:ups_in(s:read(c)), a:id) >= 0}))
 endfunction
 
 function! s:find_by_title(title) abort
@@ -240,8 +241,10 @@ function! s:store(id, new) abort
   else
     call writefile(l:new, l:p)
     if l:b > 0 && bufloaded(l:b)
-      call s:set_buffer(l:b, l:new)
-      call setbufvar(l:b, '&modified', 0)
+      " 書いたファイルを Vim に読み直させる。しないと次の保存で
+      " 「読み込んだあとにファイルが変わりました。上書きしますか (y/n)?」と聞かれる
+      call setbufvar(l:b, '&autoread', 1)
+      silent execute 'checktime' l:b
     endif
   endif
 endfunction
@@ -252,12 +255,17 @@ function! the_note#setup() abort
   let l:p = expand('<afile>:p')
   if !s:is_note(l:p) | return | endif
   let b:the_note_ups = s:ups_in(getline(1, '$'))
+  let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
   nnoremap <buffer><silent> <Leader>n :call the_note#new_child(0)<CR>
   nnoremap <buffer><silent> <Leader>h :call the_note#new_child(1)<CR>
   nnoremap <buffer><silent> <Leader>l :call the_note#insert_link()<CR>
   nnoremap <buffer><silent> <Leader>b :call the_note#backlinks()<CR>
   nnoremap <buffer><silent> <Leader>f :call the_note#find()<CR>
   nnoremap <buffer><silent> <Leader>t :call the_note#panel_toggle()<CR>
+  nnoremap <buffer><silent> nt        :call the_note#retitle(0)<CR>
+  nnoremap <buffer><silent> <Leader>p :call the_note#paste_links()<CR>
+  nnoremap <buffer><silent> yn        :call the_note#yank_link()<CR>
+  nnoremap <buffer><silent> nT        :call the_note#retitle(1)<CR>
   nnoremap <buffer><silent> <Tab>     :call the_note#jump_link(1)<CR>
   nnoremap <buffer><silent> <S-Tab>   :call the_note#jump_link(0)<CR>
   nnoremap <buffer><silent> <BS>      :call the_note#go_back()<CR>
@@ -293,7 +301,55 @@ function! s:after_write() abort
     endif
   endfor
   let b:the_note_ups = l:new_ups
+  let l:title = s:title_in(getline(1, 20), l:id)
+  let l:old_title = get(b:, 'the_note_title', l:title)
+  if l:title !=# l:old_title
+    call s:retitle_links(l:id, l:old_title, l:title)
+  endif
+  let b:the_note_title = l:title
   call the_note#panel_refresh()
+endfunction
+
+" 題が変わったとき: ほかのノートの [古い題](id.md) を [新しい題](id.md) に。
+" 自分で別の名前を付けたリンクはそのまま。up と down は名前ごと作り直す
+function! s:retitle_links(id, old, new) abort
+  let l:from = '\V[' . escape(a:old, '\') . '](' . a:id . '.md)'
+  let l:to = escape('[' . a:new . '](' . a:id . '.md)', '\&~')
+  for l:c in s:grep('(' . a:id . '.md)', 0)
+    if l:c ==# a:id | continue | endif
+    let l:old = s:read(l:c)
+    let l:new = map(copy(l:old), {_, v -> substitute(v, l:from, l:to, 'g')})
+    let l:new = s:render(l:new, s:downs_in(l:new))
+    if l:new !=# l:old
+      call s:store(l:c, l:new)
+    endif
+  endfor
+endfunction
+
+" nt: 空から題を入れる / nT: 今の題を残して直す
+function! the_note#retitle(keep) abort
+  let l:id = expand('%:t:r')
+  let l:cur = s:title_in(getline(1, 20), l:id)
+  let l:t = trim(input('題: ', a:keep && l:cur !=# l:id ? l:cur : ''))
+  redraw
+  if l:t ==# '' || l:t ==# l:cur | return | endif
+  call the_note#set_title(l:t)
+endfunction
+
+function! the_note#set_title(title) abort
+  let l:lnum = 0
+  for l:i in range(1, min([line('$'), 20]))
+    if getline(l:i) =~# '^#\( \|$\)'
+      let l:lnum = l:i
+      break
+    endif
+  endfor
+  if l:lnum
+    call setline(l:lnum, '# ' . a:title)
+  else
+    call append(0, '# ' . a:title)
+  endif
+  silent write
 endfunction
 
 " ---------------------------------------------------------------- 作る・開く
@@ -379,18 +435,11 @@ function! the_note#jump_link(forward) abort
   endif
 endfunction
 
-function! s:ask_title() abort
-  let l:t = trim(input('題: '))
-  redraw
-  return l:t
-endfunction
-
 " with_link = 1 なら、カーソル行の直下にリンクも入れる（\h）
+" 題は聞かない（あとで nt / nT で付ける）。題を渡せばそれを使う（試験用）
 function! the_note#new_child(with_link, ...) abort
-  let l:title = a:0 ? a:1 : s:ask_title()
-  if l:title ==# '' | return | endif
   let l:parent = expand('%:t:r')
-  let l:id = s:create(l:title, l:parent)
+  let l:id = s:create(a:0 ? a:1 : '', l:parent)
   if a:with_link
     call append(line('.'), s:link(l:id))
   endif
@@ -529,6 +578,12 @@ function! s:pick_filter(win, key) abort
   return 1
 endfunction
 
+" ---------------------------------------------------------------- 置く（\l・\p）
+"   h  本文のカーソル行の直下にリンクを入れる
+"   u  今のノートの up: に足す
+"   d  相手の up: に今のノートを足す（今のノートの down に出る）
+
+" \l  題で探して、置き場所を選ぶ
 function! the_note#insert_link() abort
   let s:link_buf = bufnr('%')
   let s:link_lnum = line('.')
@@ -537,8 +592,90 @@ endfunction
 
 function! s:insert_link_done(id) abort
   if bufnr('%') != s:link_buf | return | endif
-  call append(s:link_lnum, s:link(a:id))
-  call cursor(s:link_lnum + 1, 1)
+  call cursor(s:link_lnum, col('.'))
+  call s:place([a:id], s:ask_where())
+endfunction
+
+" \p  ヤンク（コピー）したリンクを全部、置き場所を選んで足す
+" 置き場所を渡せば聞かない（試験用）
+function! the_note#paste_links(...) abort
+  let l:ids = []
+  let l:text = getreg('"')
+  let l:found = s:links_in(split(l:text, "\n"))
+  call substitute(l:text, '\<' . s:id_pat . '\.md\>', '\=add(l:found, submatch(1))', 'g')
+  for l:id in l:found
+    if index(l:ids, l:id) < 0 && filereadable(s:path(l:id))
+      call add(l:ids, l:id)
+    endif
+  endfor
+  if empty(l:ids)
+    echohl WarningMsg | echo 'ヤンクしたものにノートのリンクがありません（yn で今のノートのリンクをヤンクできます）' | echohl None
+    return
+  endif
+  call s:place(l:ids, a:0 ? a:1 : s:ask_where(len(l:ids)))
+endfunction
+
+" yn  今のノートのリンクをヤンクする
+function! the_note#yank_link() abort
+  let l:link = s:link(expand('%:t:r'))
+  call setreg('"', l:link . "\n", 'V')
+  if executable('wl-copy')
+    call system('wl-copy', l:link)
+  endif
+  echo 'ヤンク: ' . l:link
+endfunction
+
+function! s:ask_where(...) abort
+  let l:n = a:0 ? '（' . a:1 . ' 件）' : ''
+  echo '置き場所' . l:n . '  h: 本文のこの下  u: up  d: down  （Esc でやめる）'
+  let l:c = getcharstr()
+  redraw
+  return index(['h', 'u', 'd'], l:c) >= 0 ? l:c : ''
+endfunction
+
+function! s:place(ids, where) abort
+  let l:self = expand('%:t:r')
+  let l:ids = filter(copy(a:ids), 'v:val !=# l:self')
+  if a:where ==# '' || empty(l:ids) | return | endif
+  if a:where ==# 'h'
+    call append(line('.'), map(copy(l:ids), 's:link(v:val)'))
+    call cursor(line('.') + len(l:ids), 1)
+  elseif a:where ==# 'u'
+    let l:new = s:add_ups(getline(1, '$'), l:ids)
+    let l:view = winsaveview()
+    call s:set_buffer(bufnr('%'), l:new)
+    call winrestview(l:view)
+    silent write
+  else
+    for l:t in l:ids
+      let l:old = s:read(l:t)
+      let l:new = s:add_ups(l:old, [l:self])
+      if l:new !=# l:old
+        call s:store(l:t, l:new)
+      endif
+    endfor
+    silent write
+  endif
+  echo {'h': '本文に', 'u': 'up に', 'd': 'down に'}[a:where] . ' ' . len(l:ids) . ' 件足しました'
+endfunction
+
+" up: にリンクを足した中身を返す（すでにあるものは足さない。up: が無ければ題の下に作る）
+function! s:add_ups(lines, ids) abort
+  let l:lines = copy(a:lines)
+  let l:have = s:ups_in(l:lines)
+  let l:add = map(filter(copy(a:ids), 'index(l:have, v:val) < 0'), 's:link(v:val)')
+  if empty(l:add) | return l:lines | endif
+  let l:r = s:up_range(l:lines)
+  if !empty(l:r)
+    return extend(l:lines, l:add, l:r[1] + 1)
+  endif
+  let l:t = match(l:lines[: 19], '^#\( \|$\)')
+  let l:at = l:t < 0 ? 0 : l:t + 1
+  let l:block = ['up:'] + l:add
+  if l:at >= len(l:lines) || l:lines[l:at] !~# '^\s*$'
+    call add(l:block, '')
+  endif
+  return extend(l:lines, l:block, l:at)
 endfunction
 
 function! the_note#find() abort
@@ -611,7 +748,7 @@ function! the_note#rebuild() abort
   endfor
   let l:n = 0
   for [l:id, l:old] in items(l:lines)
-    let l:new = s:render(l:old, sort(get(l:children, l:id, [])))
+    let l:new = s:render(l:old, reverse(sort(get(l:children, l:id, []))))
     if l:new !=# l:old
       call s:store(l:id, l:new)
       let l:n += 1
