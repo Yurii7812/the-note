@@ -38,9 +38,21 @@ down:
 
 `:TheNoteRebuild` で全ノートの down を作り直す（Vim の外でファイルをいじったとき）。
 
-## 起動
+## 入れ方（Linux）
 
-`the-note`（引数なしなら今日の日記から）。`~/.vimrc-the-note` があればそれで起動する（`vim -u ~/.vimrc-the-note` と同じ）。
+```sh
+git clone https://github.com/Yurii7812/the-note.git ~/the-note
+sh ~/the-note/install/install.sh
+```
+
+- 起動コマンド `the-note`（`~/.local/bin`）・`~/.vimrc-the-note`・アプリのメニューを作る。
+- 必要なのは Vim（8.2 以上）だけ。ripgrep（`rg`）があると速い。
+- ふだんの `~/.vimrc` は読むが、変えない。この PC だけの追加設定は `~/.config/the-note/vimrc` に書く。
+
+## 起動・更新
+
+- `the-note` … 今日の日記から開く（`vim -u ~/.vimrc-the-note` でも同じ設定で起動する）
+- `the-note --update` … GitHub から最新にする
 
 ## 試験
 
