@@ -20,6 +20,11 @@ let s:group = matchstr(getline(3), '\d\{14}')
 call Ok(index(Body(s:group), '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)') >= 0, '日記の down')
 TheNoteDiary
 call Ok(expand('%:t:r') ==# s:day, '同じ日の日記を開く')
+call Ok(Body(s:group)[1:2] ==# ['up:', '[index](index.md)'], '日記の up は index: ' . string(Body(s:group)))
+call Ok(Body('index')[-2:] ==# ['down:', '[日記](' . s:group . '.md)'], 'index の down: ' . string(Body('index')))
+TheNoteIndex
+call Ok(expand('%:t') ==# 'index.md', 'index を開く')
+TheNoteDiary
 
 " 2. \h: 子を作り、直下にリンク
 call setline(5, '本文の行')

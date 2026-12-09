@@ -41,7 +41,7 @@ keys('\\h新しい子' + CR)            # 子を作り、直下にリンク
 keys('子の本文' + ESC + ':w' + CR)
 keys(':TheNoteFind' + CR + '日記', 0.8)
 keys(CR)                           # 検索で「日記」を開く
-keys('gg\\l新しい', 0.8)
+keys('4G\\l新しい', 0.8)
 keys(CR + ':w' + CR)               # 日記ノートの1行目の下にリンク
 keys('gg\t' + CR)                # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                       # ⌫ で戻る
@@ -60,7 +60,8 @@ try:
     if diary[diary.index('本文') + 1] != link: fail.append(f'直下のリンク: {diary}')
     if diary[-3:] != ['down:', link, ''] and diary[-2:] != ['down:', link]:
         fail.append(f'日記の down: {diary}')
-    if group[1] != link: fail.append(f'\\l のリンク: {group}')
+    if group[1:3] != ['up:', '[index](index.md)']: fail.append(f'日記の up: {group}')
+    if group[4] != link: fail.append(f'\\l のリンク: {group}')
 except KeyError as e:
     fail.append(f'ノートがない: {e} {list(n)}')
 where = open(notes + '/../where').read().strip()

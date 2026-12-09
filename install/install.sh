@@ -33,7 +33,7 @@ Icon=accessories-text-editor
 Categories=Office;
 DESK
 
-echo "入れました。起動: the-note（今日の日記から）・更新: the-note --update"
+echo "入れました。起動: the-note（index から）・更新: the-note --update"
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *) echo "~/.local/bin が PATH にありません。~/.profile に追加してください" ;;

@@ -1,9 +1,9 @@
 #!/bin/sh
-# the-note を開く。引数が無ければ今日の日記から
+# the-note を開く。引数が無ければ index から
 #   the-note --update   GitHub から最新にする
 DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 if [ "$1" = "--update" ]; then
   exec git -C "$DIR" pull --ff-only
 fi
-[ $# -eq 0 ] && set -- -c TheNoteDiary
+[ $# -eq 0 ] && set -- -c TheNoteIndex
 exec vim -u "$DIR/vimrc" "$@"

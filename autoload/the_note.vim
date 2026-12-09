@@ -12,7 +12,9 @@
 "
 " up: は人が書く。down: から下（ファイルの最後）はプログラムが書く。
 
-let s:link_pat = '\[\([^\]]*\)\](\(\d\{14}\)\.md)'
+" ノートの id は14桁のタイムスタンプ。index だけは index.md
+let s:id_pat = '\(\d\{14}\|index\)'
+let s:link_pat = '\[\([^\]]*\)\](' . s:id_pat . '\.md)'
 
 " ---------------------------------------------------------------- 場所
 
@@ -26,12 +28,12 @@ endfunction
 
 function! s:is_note(path) abort
   return fnamemodify(a:path, ':p:h') ==# s:dir()
-        \ && fnamemodify(a:path, ':t') =~# '^\d\{14}\.md$'
+        \ && fnamemodify(a:path, ':t') =~# '^' . s:id_pat . '\.md$'
 endfunction
 
 function! s:all_ids() abort
   let l:ids = map(glob(s:dir() . '/*.md', 0, 1), 'fnamemodify(v:val, ":t:r")')
-  return sort(filter(l:ids, 'v:val =~# "^\\d\\{14}$"'))
+  return sort(filter(l:ids, {_, v -> v =~# '^' . s:id_pat . '$'}))
 endfunction
 
 " 開いているバッファがあればその中身、無ければファイル
@@ -151,7 +153,7 @@ function! s:grep(text, whole_line) abort
       endfor
     endfor
   endif
-  return sort(filter(l:ids, 'v:val =~# "^\\d\\{14}$"'))
+  return sort(filter(l:ids, {_, v -> v =~# '^' . s:id_pat . '$'}))
 endfunction
 
 " up に id を書いているノート（作った順）
@@ -397,13 +399,27 @@ function! the_note#new_child(with_link, ...) abort
   startinsert
 endfunction
 
+function! s:ensure_index() abort
+  if !filereadable(s:path('index'))
+    if !isdirectory(s:dir()) | call mkdir(s:dir(), 'p') | endif
+    call writefile(['# index', '', ''], s:path('index'))
+  endif
+endfunction
+
+" \i  index を開く（無ければ作る）
+function! the_note#index() abort
+  call s:ensure_index()
+  call s:open('index')
+endfunction
+
 function! the_note#diary() abort
   let l:today = strftime('%Y-%m-%d')
   let l:id = s:find_by_title(l:today)
   if l:id ==# ''
     let l:group = s:find_by_title('日記')
     if l:group ==# ''
-      let l:group = s:create('日記', '')
+      call s:ensure_index()
+      let l:group = s:create('日記', 'index')
     endif
     let l:id = s:create(l:today, l:group)
   endif

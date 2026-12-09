@@ -55,7 +55,7 @@ sh ~/the-note/install/install.sh
 
 ## 起動・更新
 
-- `the-note` … 今日の日記から開く（`vim -u ~/.vimrc-the-note` でも同じ設定で起動する）
+- `the-note` … index から開く（`vim -u ~/.vimrc-the-note` でも同じ設定で起動する）
 - `the-note --update` … GitHub から最新にする
 
 ## 試験
