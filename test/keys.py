@@ -43,6 +43,9 @@ keys(':TheNoteFind' + CR + '日記', 0.8)
 keys(CR)                           # 検索で「日記」を開く
 keys('gg\\l新しい', 0.8)
 keys(CR + ':w' + CR)               # 日記ノートの1行目の下にリンク
+keys('gg\t' + CR)                # Tab で最初のリンクへ → Enter で開く
+keys('\x7f')                       # ⌫ で戻る
+keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)
 keys(':qa!' + CR, 1)
 
 n = notes_by_title()
@@ -60,5 +63,7 @@ try:
     if group[1] != link: fail.append(f'\\l のリンク: {group}')
 except KeyError as e:
     fail.append(f'ノートがない: {e} {list(n)}')
+where = open(notes + '/../where').read().strip()
+if where != gid: fail.append(f'Tab→Enter→⌫ で日記ノートに戻らない: {where}')
 print('\n'.join(fail) if fail else 'ok')
 sys.exit(1 if fail else 0)

@@ -72,6 +72,24 @@ call cursor(3, 2)
 call the_note#follow()
 call Ok(expand('%:t:r') ==# s:b, 'Enter で開く')
 
+" 8b. ⌫ 戻る・\. 戻るを戻す・_ 往復・Tab で次のリンク
+call the_note#go_back()
+call Ok(expand('%:t:r') ==# s:a, '⌫ で戻る: ' . expand('%:t:r'))
+call the_note#go_forward()
+call Ok(expand('%:t:r') ==# s:b, '\. で進む: ' . expand('%:t:r'))
+call the_note#go_previous()
+call Ok(expand('%:t:r') ==# s:a, '_ で往復 1')
+call the_note#go_previous()
+call Ok(expand('%:t:r') ==# s:b, '_ で往復 2')
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
+call cursor(1, 1)
+call the_note#jump_link(1)
+call Ok(line('.') == 3 && col('.') == 1, 'Tab 1: ' . line('.'))
+call the_note#jump_link(1)
+call Ok(getline('.') =~# s:a, 'Tab 2: ' . getline('.'))
+call the_note#jump_link(0)
+call Ok(line('.') == 3, 'Shift+Tab: ' . line('.'))
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified

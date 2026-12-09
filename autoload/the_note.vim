@@ -256,6 +256,11 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <Leader>b :call the_note#backlinks()<CR>
   nnoremap <buffer><silent> <Leader>f :call the_note#find()<CR>
   nnoremap <buffer><silent> <Leader>t :call the_note#panel_toggle()<CR>
+  nnoremap <buffer><silent> <Tab>     :call the_note#jump_link(1)<CR>
+  nnoremap <buffer><silent> <S-Tab>   :call the_note#jump_link(0)<CR>
+  nnoremap <buffer><silent> <BS>      :call the_note#go_back()<CR>
+  nnoremap <buffer><silent> <Leader>. :call the_note#go_forward()<CR>
+  nnoremap <buffer><silent> _         :call the_note#go_previous()<CR>
   nnoremap <buffer><silent> <CR>      :call the_note#follow()<CR>
   augroup the_note_buffer
     autocmd! * <buffer>
@@ -315,11 +320,61 @@ function! s:create(title, parent) abort
   return l:id
 endfunction
 
-function! s:open(id) abort
+" 開く。今のノートを「戻る」の履歴に積む（how='back'/'forward' は履歴を辿るとき）
+function! s:open(id, ...) abort
+  let l:how = a:0 ? a:1 : ''
   if &modified && expand('%:p') !=# ''
     silent update
   endif
+  let l:cur = s:is_note(expand('%:p')) ? expand('%:t:r') : ''
   execute 'edit' fnameescape(s:path(a:id))
+  if l:cur ==# '' || l:cur ==# a:id | return | endif
+  let w:the_note_back = get(w:, 'the_note_back', [])
+  let w:the_note_fwd = get(w:, 'the_note_fwd', [])
+  if l:how ==# 'back'
+    call add(w:the_note_fwd, l:cur)
+  else
+    call add(w:the_note_back, l:cur)
+    if l:how ==# '' | let w:the_note_fwd = [] | endif
+  endif
+endfunction
+
+" ⌫ 戻る / \. 戻るを戻す
+function! the_note#go_back() abort
+  call s:walk('the_note_back', 'back')
+endfunction
+
+function! the_note#go_forward() abort
+  call s:walk('the_note_fwd', 'forward')
+endfunction
+
+function! s:walk(var, how) abort
+  let l:list = get(w:, a:var, [])
+  while !empty(l:list) && !filereadable(s:path(l:list[-1]))
+    call remove(l:list, -1)
+  endwhile
+  if empty(l:list)
+    echo a:how ==# 'back' ? 'これより前はありません' : 'これより先はありません'
+    return
+  endif
+  call s:open(remove(l:list, -1), a:how)
+endfunction
+
+" _ 直前のノートと往復
+function! the_note#go_previous() abort
+  let l:list = get(w:, 'the_note_back', [])
+  if empty(l:list)
+    echo '直前のノートはありません'
+    return
+  endif
+  call s:open(l:list[-1])
+endfunction
+
+" Tab / Shift+Tab 次の / 前のリンクへ
+function! the_note#jump_link(forward) abort
+  if search(s:link_pat, a:forward ? 'w' : 'bw') == 0
+    echo 'リンクがありません'
+  endif
 endfunction
 
 function! s:ask_title() abort
