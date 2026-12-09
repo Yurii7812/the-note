@@ -22,6 +22,7 @@ augroup END
 nnoremap <silent> <Leader>i :TheNoteIndex<CR>
 nnoremap <silent> <Leader>d :TheNoteDiary<CR>
 nnoremap <silent> <Leader>o :call the_note#new_orphan()<CR>
+nnoremap <silent> <Leader>? :call the_note#help()<CR>
 nnoremap <silent> <Leader>a :call the_note#orphans()<CR>
 
 " 大きさ（Gnosis と同じ \+ \- \=）
@@ -44,3 +45,8 @@ command! -nargs=? TheNoteOpenApp call the_note#open#set(<q-args>)
 
 " 今のノートをグループにする / やめる
 command! TheNoteGroup call the_note#toggle_group()
+
+" ほかの AI がノートを読み書きできる入口（MCP）。the-note として起動したときだけ動く
+command! TheNoteMcp call the_note#mcp#info()
+command! TheNoteMcpStart call the_note#mcp#start()
+command! TheNoteMcpStop call the_note#mcp#stop()

@@ -1,0 +1,209 @@
+"""the-note のノートを読む・書くための核（the-note-ai と the-note-mcp が使う）"""
+import datetime
+import hashlib
+import os
+import re
+import sys
+
+LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md\)')
+HEAD = re.compile(r'^(context|group|up):\s*$')
+
+
+def vault():
+    if '--vault' in sys.argv:
+        i = sys.argv.index('--vault')
+        d = sys.argv[i + 1]
+        del sys.argv[i:i + 2]
+        return os.path.expanduser(d)
+    try:
+        with open(os.path.expanduser('~/.config/the-note/vaults'), encoding='utf-8') as f:
+            first = f.readline().strip()
+            if first:
+                return os.path.expanduser(first)
+    except OSError:
+        pass
+    return os.path.expanduser('~/notes')
+
+
+class Note:
+    def __init__(self, path):
+        self.path = path
+        self.id = os.path.basename(path)[:-3]
+        with open(path, encoding='utf-8') as f:
+            self.lines = f.read().split('\n')
+        self.yaml = {}
+        self.ylen = 0
+        if self.lines and self.lines[0] == '---':
+            for i in range(1, min(len(self.lines), 40)):
+                if self.lines[i] == '---':
+                    self.ylen = i + 1
+                    break
+                k, _, v = self.lines[i].partition(':')
+                self.yaml[k.strip()] = v.strip()
+        rest = self.lines[self.ylen:]
+        self.title = next((l[2:].strip() for l in rest if l.startswith('# ')), '') or self.id
+        # 親の見出し
+        self.parents = []
+        i = self.ylen
+        while i < len(self.lines) and (self.lines[i].startswith('#') or not self.lines[i].strip()):
+            i += 1
+        self.head = (0, 0)
+        if i < len(self.lines) and HEAD.match(self.lines[i]):
+            j = i
+            while j + 1 < len(self.lines) and self.lines[j + 1].strip() and self.lines[j + 1] != 'down:':
+                j += 1
+            self.parents = [m.group(2) for l in self.lines[i:j + 1] for m in LINK.finditer(l)]
+            self.head = (i, j + 1)
+        # 本文（YAML・題・親・down を除く）
+        downs = [k for k, l in enumerate(self.lines) if l == 'down:']
+        end = downs[-1] if downs else len(self.lines)
+        self.body = [l for k, l in enumerate(self.lines[:end])
+                     if k >= self.ylen and not (self.head[0] <= k < self.head[1])
+                     and not (k < (self.head[0] or end) and l.startswith('# '))]
+        while self.body and not self.body[-1].strip():
+            self.body.pop()
+        while self.body and not self.body[0].strip():
+            self.body.pop(0)
+
+    @property
+    def is_group(self):
+        return self.id == 'index' or self.yaml.get('type') == 'group'
+
+    @property
+    def is_ai(self):
+        return 'ai' in self.yaml or self.title.endswith(' AI') or self.title == 'AI向けマニュアル'
+
+    def hash(self):
+        return hashlib.sha1('\n'.join(self.body).encode()).hexdigest()[:12]
+
+    def new_part(self):
+        """まだ処理していない本文。(行の一覧, 説明)"""
+        if 'ai_done' not in self.yaml:
+            return self.body, 'まだ一度も処理していない'
+        if self.yaml.get('ai_hash') == self.hash():
+            return [], ''
+        until = self.yaml.get('ai_until', '')
+        idx = [k for k, l in enumerate(self.body) if l.strip() == until] if until else []
+        if idx:
+            new = self.body[idx[-1] + 1:]
+            while new and not new[0].strip():
+                new.pop(0)
+            if new:
+                return new, f'「{until[:20]}」より下に書き足された'
+        return self.body, '処理のあとに途中が書き換えられた（全体を見直す）'
+
+    def set_yaml(self, updates):
+        y = dict(self.yaml)
+        y.update(updates)
+        block = ['---'] + [f'{k}: {v}' for k, v in y.items()] + ['---']
+        lines = block + self.lines[self.ylen:]
+        with open(self.path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines))
+
+
+def load(v):
+    return {n.id: n for n in (Note(os.path.join(v, f)) for f in sorted(os.listdir(v))
+                              if re.fullmatch(r'(\d{14}|index)\.md', f))}
+
+
+def status(notes):
+    todo, orphans = [], []
+    for n in notes.values():
+        if n.id != 'index' and not n.parents:
+            orphans.append(n)
+        if n.is_group or n.is_ai or not n.body:
+            continue
+        new, why = n.new_part()
+        if new:
+            todo.append((n, len(new), why))
+    print(f'処理が要るもの: {len(todo)}')
+    for n, k, why in todo:
+        print(f'  {n.id}  {n.title}  … {why}（{k} 行）')
+    print(f'未所属: {len(orphans)}')
+    for n in orphans:
+        print(f'  {n.id}  {n.title}  … {(n.body[0][:30] if n.body else "（本文なし）")}')
+    if not todo and not orphans:
+        print('全部処理済み')
+
+
+
+
+# ---------------------------------------------------------------- 書く（AI 用）
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def link(notes, i):
+    t = notes[i].title if i in notes else i
+    return f'[{t}]({i}.md)'
+
+
+def new_id(v):
+    t = datetime.datetime.now()
+    while True:
+        i = t.strftime('%Y%m%d%H%M%S')
+        if not os.path.exists(os.path.join(v, i + '.md')):
+            return i
+        t += datetime.timedelta(seconds=1)
+
+
+def head_lines(notes, parents):
+    ctx = [p for p in parents if not (p in notes and notes[p].is_group)]
+    grp = [p for p in parents if p in notes and notes[p].is_group]
+    out = []
+    if ctx:
+        out += ['context:'] + [link(notes, p) for p in ctx]
+    if grp:
+        out += ['group:'] + [link(notes, p) for p in grp]
+    return out
+
+
+def write_lines(path, lines):
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines))
+    os.replace(tmp, path)
+
+
+def create(v, notes, title, body, parents, yaml):
+    i = new_id(v)
+    y = ['---'] + [f'{k}: {val}' for k, val in yaml.items()] + ['---'] if yaml else []
+    head = head_lines(notes, [p for p in parents if p in notes])
+    lines = y + [f'# {title}'] + head + [''] + (body.rstrip('\n').split('\n') if body.strip() else []) + ['']
+    write_lines(os.path.join(v, i + '.md'), lines)
+    return i
+
+
+def set_parents(notes, n, parents):
+    head = head_lines(notes, [p for p in parents if p in notes and p != n.id])
+    lines = list(n.lines)
+    if n.head != (0, 0):
+        lines[n.head[0]:n.head[1]] = head
+    else:
+        t = next(k for k in range(n.ylen, len(lines)) if lines[k].startswith('#')) if any(
+            l.startswith('#') for l in lines[n.ylen:]) else n.ylen - 1
+        add = head + ([''] if t + 1 >= len(lines) or lines[t + 1].strip() else [])
+        lines[t + 1:t + 1] = add
+    write_lines(n.path, lines)
+
+
+def insert_before_down(n, new_lines):
+    """本文の最後（down: の前）に行を足す"""
+    lines = list(n.lines)
+    downs = [k for k, l in enumerate(lines) if l == 'down:']
+    end = downs[-1] if downs else len(lines)
+    k = end
+    while k > 0 and not lines[k - 1].strip():
+        k -= 1
+    lines[k:k] = [''] + new_lines if k > 0 and lines[k - 1].strip() and not lines[k - 1].startswith('関連 AI:') else new_lines
+    write_lines(n.path, lines)
+
+
+def rebuild(v):
+    """the-note 本体で down をそろえ、無いリンクを消す"""
+    import subprocess
+    env = dict(os.environ, THE_NOTE_VAULT=v)
+    subprocess.run(['vim', '-Nu', 'NONE', '-i', 'NONE', '-n', '-es', '--cmd', 'set rtp^=' + ROOT.replace(' ', '\\ '),
+                    '--cmd', 'let g:the_note_dir=$THE_NOTE_VAULT', '-c', 'runtime plugin/the_note.vim',
+                    '-c', 'TheNoteRebuild', '-c', 'qa!'], env=env, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)

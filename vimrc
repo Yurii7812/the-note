@@ -19,3 +19,8 @@ execute 'set runtimepath^=' . fnameescape(s:root)
 if filereadable(expand('~/.config/the-note/vimrc'))
   source ~/.config/the-note/vimrc
 endif
+
+" the-note として起動したときは、AI の入口（MCP）も開く（Vim を閉じると止まる）
+if get(g:, 'the_note_mcp', 1)
+  autocmd VimEnter * call the_note#mcp#start()
+endif

@@ -245,9 +245,37 @@ function! s:link(id) abort
   return '[' . s:title(a:id) . '](' . a:id . '.md)'
 endfunction
 
+function! s:exists(id) abort
+  return a:id ==# 'index' || filereadable(s:path(a:id))
+endfunction
+
+" 無いノートへのリンクを消す（down: より上）。リンクだけの行は行ごと、文の中のリンクは文字だけ残す
+function! s:drop_dead(lines) abort
+  let l:d = s:down_start(a:lines)
+  let l:end = l:d < 0 ? len(a:lines) : l:d
+  let l:out = []
+  for l:i in range(len(a:lines))
+    let l:line = a:lines[l:i]
+    if l:i < l:end && l:line =~# s:link_pat
+      let l:dead = filter(s:links_in([l:line]), '!s:exists(v:val)')
+      if !empty(l:dead)
+        let l:rest = substitute(l:line, s:link_pat, '\=s:exists(submatch(2)) ? submatch(0) : ""', 'g')
+        if l:rest =~# '^\s*\([-*+]\|\d\+\.\)\=\s*$' | continue | endif
+        let l:line = substitute(l:line, s:link_pat, '\=s:exists(submatch(2)) ? submatch(0) : submatch(1)', 'g')
+      endif
+    endif
+    call add(l:out, l:line)
+  endfor
+  return l:out
+endfunction
+
+function! s:has_dead(lines) abort
+  return !empty(filter(s:links_in(a:lines), '!s:exists(v:val)'))
+endfunction
+
 " up のリンクの名前を親の今の題に合わせ、down: を作り直した中身を返す
 function! s:render(lines, children) abort
-  let l:lines = copy(a:lines)
+  let l:lines = s:has_dead(a:lines) ? s:drop_dead(a:lines) : copy(a:lines)
   if !empty(s:up_range(l:lines))
     let l:ups = []
     for l:u in s:ups_in(l:lines)
@@ -441,10 +469,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <Leader>. :call the_note#go_forward()<CR>
   nnoremap <buffer><silent> _         :call the_note#go_previous()<CR>
   nnoremap <buffer><silent> <CR>      :call the_note#follow()<CR>
-  " 番号で開く（リンクが無い番号は、ふつうの数字として働く）
-  for l:n in range(10)
-    execute printf('nnoremap <buffer><silent> %d :<C-u>call the_note#number_key(%d)<CR>', l:n, l:n)
-  endfor
+  nnoremap <buffer><silent> <Leader>? :call the_note#help()<CR>
   nnoremap <buffer><silent> <Leader>a :call the_note#orphans()<CR>
   nnoremap <buffer><silent> <Leader>g :call the_note#new_group()<CR>
   nnoremap <buffer><silent> <Leader>y :call the_note#toggle_yaml()<CR>
@@ -470,12 +495,57 @@ function! the_note#setup() abort
     autocmd BufWritePost <buffer> call s:yaml_take_out() | call s:after_write()
     autocmd BufLeave,FocusLost,CursorHold <buffer> call s:autosave()
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
-    autocmd BufEnter,BufWritePost,InsertLeave <buffer> call s:refresh_numbers()
-    autocmd TextChanged <buffer> call s:refresh_numbers_later()
   augroup END
-  call s:refresh_numbers()
   call the_note#syntax()
   call s:hide_yaml()
+  " 無いノートへのリンクは、開いたときに消す（あとで自動で保存される）
+  if s:has_dead(getline(1, '$'))
+    let l:new = s:render(s:full_lines(bufnr('%')), s:children(expand('<afile>:t:r')))
+    call writefile(l:new, expand('<afile>:p'))
+    call s:set_buffer(bufnr('%'), l:new)
+    setlocal nomodified
+  endif
+endfunction
+
+" \?  ショートカットの一覧（README の表から作る）
+let s:root = expand('<sfile>:p:h:h')
+function! the_note#help() abort
+  let l:lines = []
+  for l:l in readfile(s:root . '/README.md')
+    if l:l =~# '^## '
+      call add(l:lines, '') | call add(l:lines, l:l[3:])
+    elseif l:l =~# '^| `'
+      let l:c = map(split(l:l, '\s*|\s*'), 'v:val')
+      if len(l:c) >= 2
+        call add(l:lines, printf('  %-18s %s', substitute(l:c[0], '`', '', 'g'), substitute(l:c[1], '`', '', 'g')))
+      endif
+    endif
+  endfor
+  " 表の無い見出しは除く
+  let l:out = []
+  for l:i in range(len(l:lines))
+    if l:lines[l:i] !~# '^  ' && l:lines[l:i] !=# ''
+      if l:i + 1 < len(l:lines) && l:lines[l:i + 1] =~# '^  '
+        call extend(l:out, ['', l:lines[l:i]])
+      endif
+    elseif l:lines[l:i] =~# '^  '
+      call add(l:out, l:lines[l:i])
+    endif
+  endfor
+  call popup_create(l:out[1:], {'title': ' ショートカット（j/k で動く・ほかのキーで閉じる） ',
+        \ 'border': [], 'padding': [0, 1, 0, 1], 'maxheight': &lines - 4, 'minwidth': 50,
+        \ 'scrollbar': 1, 'mapping': 0, 'filter': function('s:help_filter')})
+endfunction
+
+function! s:help_filter(win, key) abort
+  if a:key ==# 'j' || a:key ==# "\<Down>"
+    call win_execute(a:win, "normal! \<C-e>")
+  elseif a:key ==# 'k' || a:key ==# "\<Up>"
+    call win_execute(a:win, "normal! \<C-y>")
+  else
+    call popup_close(a:win)
+  endif
+  return 1
 endfunction
 
 function! s:before_write() abort
@@ -752,6 +822,7 @@ endfunction
 function! the_note#new_child(with_link, ...) abort
   let l:self = expand('%:t:r')
   let l:rel = a:0 >= 2 ? a:2 : (a:with_link && !a:0 ? s:ask_rel('d') : 'd')
+  if l:rel ==# '' | return | endif
   let l:id = s:create(a:0 ? a:1 : '', l:rel ==# 'd' ? l:self : '')
   if a:with_link
     call append(s:link_anchor(), s:link(l:id))
@@ -991,6 +1062,7 @@ function! s:link_selection_done(id) abort
   if bufnr('%') != s:sel.buf | return | endif
   let l:new = a:id ==# '+'
   let l:rel = s:ask_rel(l:new ? 'd' : 'o')
+  if l:rel ==# '' | return | endif
   call the_note#link_selection_apply(a:id, l:new ? trim(s:pk.query) : '', l:rel)
 endfunction
 
@@ -1013,11 +1085,12 @@ endfunction
 " 関係を聞く: d = down（相手が子）/ u = up（相手が親）/ o = 本文のリンクだけ
 function! s:ask_rel(default) abort
   let l:names = {'d': 'd', 'u': 'u', 'o': 'o'}
-  echo '関係  d: down（子）  u: up（親）  o: 本文のリンクだけ  （Enter: ' . a:default . '）'
+  echo '関係  d: down（子）  u: 親  o: 本文のリンクだけ  （Enter: ' . a:default . '  q / Esc: やめる）'
   let l:c = getcharstr()
   redraw
   if l:c ==# "\<CR>" || l:c ==# "\r" | return a:default | endif
-  return get(l:names, l:c, 'o')
+  if !has_key(l:names, l:c) | echo 'やめました' | endif
+  return get(l:names, l:c, '')
 endfunction
 
 " 今のノートと相手の関係を書く（d: 相手の up に自分・u: 自分の up に相手）
@@ -1066,10 +1139,11 @@ endfunction
 
 function! s:ask_where(...) abort
   let l:n = a:0 ? '（' . a:1 . ' 件）' : ''
-  echo '置き場所' . l:n . '  h: 本文のこの下  u: up  d: down  （Esc でやめる）'
+  echo '置き場所' . l:n . '  h: 本文のこの下  u: 親  d: down  （q / Esc: やめる）'
   let l:c = getcharstr()
   redraw
-  return index(['h', 'u', 'd'], l:c) >= 0 ? l:c : ''
+  if index(['h', 'u', 'd'], l:c) < 0 | echo 'やめました' | return '' | endif
+  return l:c
 endfunction
 
 function! s:place(ids, where) abort
@@ -1209,14 +1283,9 @@ augroup the_note_autosave
   autocmd VimLeavePre * call s:save_all_notes()
 augroup END
 
-" ---------------------------------------------------------------- 番号で開く（1〜9・0）
-" ノートの上から順に、リンクの前に番号を小さく出す。1〜9 と 0（10番目）まで
+" ---------------------------------------------------------------- リンクの見た目
 
-highlight default TheNoteNumber ctermfg=16 ctermbg=179 cterm=bold guifg=#1e1e1e guibg=#d7af5f gui=bold
 highlight default TheNoteLink ctermfg=75 guifg=#5fafff
-if empty(prop_type_get('the_note_num'))
-  call prop_type_add('the_note_num', {'highlight': 'TheNoteNumber'})
-endif
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax() abort
@@ -1236,43 +1305,6 @@ augroup the_note_syntax
   autocmd FileType,Syntax * call the_note#syntax()
   autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor=nvc | endif
 augroup END
-
-function! s:refresh_numbers() abort
-  if !s:is_note(expand('%:p')) | return | endif
-  silent! call prop_remove({'type': 'the_note_num', 'all': 1, 'bufnr': bufnr('%')})
-  let l:ids = []
-  let l:lnum = 1
-  for l:line in getline(1, '$')
-    let l:start = 0
-    while len(l:ids) < 10
-      let l:m = matchstrpos(l:line, s:link_pat, l:start)
-      if l:m[1] < 0 | break | endif
-      call add(l:ids, matchlist(l:m[0], s:link_pat)[2])
-      call prop_add(l:lnum, l:m[1] + 1, {'type': 'the_note_num',
-            \ 'text': ' ' . (len(l:ids) % 10) . ' '})
-      let l:start = l:m[2]
-    endwhile
-    if len(l:ids) >= 10 | break | endif
-    let l:lnum += 1
-  endfor
-  let b:the_note_numbers = l:ids
-endfunction
-
-function! s:refresh_numbers_later() abort
-  if exists('s:num_timer') | call timer_stop(s:num_timer) | endif
-  let s:num_timer = timer_start(300, {-> s:refresh_numbers()})
-endfunction
-
-function! the_note#number_key(n) abort
-  let l:ids = get(b:, 'the_note_numbers', [])
-  let l:i = a:n == 0 ? 9 : a:n - 1
-  if v:count == 0 && l:i < len(l:ids) && filereadable(s:path(l:ids[l:i]))
-    call s:open(l:ids[l:i])
-    return
-  endif
-  " リンクが無い番号・前に数を打ったときは、ふつうの数字として
-  call feedkeys((v:count > 0 ? v:count : '') . a:n, 'n')
-endfunction
 
 " ---------------------------------------------------------------- \a 未所属（up の無いノート）
 

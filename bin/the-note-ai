@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""the-note を AI が整理するための道具。どこまで処理したかをノートの YAML に残し、残りを一覧する。
+
+  the-note-ai status           まだ処理していないもの・処理のあとに書き足されたもの・未所属を一覧
+  the-note-ai done ID [...]    ID のノートを「ここまで処理した」にする（今の本文の最後まで）
+  the-note-ai done ID --until 行の文   その行までを処理済みにする
+  the-note-ai show ID          ID のノートの、まだ処理していない所だけを出す
+
+印（利用者のノートの YAML。the-note では画面に出ない。本文には触らない）:
+  ai_done: 2026-12-10 08:50     処理した日時
+  ai_until: 最後に処理した行の文  この行より下が、新しく書かれた所
+  ai_hash: 本文の指紋           本文が変わったか（途中の書き換えも分かる）
+
+AI が作ったノートの YAML（処理の対象にならない）:
+  ai: 切り抜き / まとめ / 補足
+  source: 元のノートの ID       lines: 元のノートの行（そのときの行番号）
+vault は ~/.config/the-note/vaults の1行目（無ければ ~/notes）。--vault DIR でも選べる。
+"""
+import datetime
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from thenote import load, status, vault  # noqa: E402
+
+
+def main():
+    v = vault()
+    args = sys.argv[1:]
+    if not args or args[0] in ('-h', '--help'):
+        print(__doc__)
+        return
+    notes = load(v)
+    if args[0] == 'status':
+        status(notes)
+    elif args[0] == 'show':
+        for i in args[1:]:
+            new, why = notes[i].new_part()
+            print(f'== {i} {notes[i].title}（{why or "処理済み"}）')
+            print('\n'.join(new))
+    elif args[0] == 'done':
+        now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+        until = None
+        if '--until' in args:
+            k = args.index('--until')
+            until = args[k + 1]
+            del args[k:k + 2]
+        for i in args[1:]:
+            n = notes[i]
+            last = next((l.strip() for l in reversed(n.body) if l.strip()), '')
+            if until and until.strip() != last:
+                if until.strip() not in [l.strip() for l in n.body]:
+                    sys.exit(f'{i}: 「{until}」という行が無い')
+                # 途中まで: 指紋は付けない（下に残りがあると分かるように）
+                n.set_yaml({'ai_done': now, 'ai_until': until.strip(), 'ai_hash': '-'})
+                last = until.strip()
+            else:
+                n.set_yaml({'ai_done': now, 'ai_until': last, 'ai_hash': n.hash()})
+            print(f'処理済みにした: {i} {n.title}（「{last[:20]}」まで）')
+    else:
+        sys.exit(f'知らないコマンド: {args[0]}')
+
+
+if __name__ == '__main__':
+    main()

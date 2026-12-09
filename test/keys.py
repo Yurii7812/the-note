@@ -48,9 +48,12 @@ keys(CR + 'h' + ':w' + CR)               # 日記ノートの1行目の下にリ
 keys('gg\t' + CR)                # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                       # ⌫ で戻る
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)
-keys('gg2')                         # 番号 2 で開く（日記ノートの2番目のリンク）
-keys(':call writefile([expand("%:t:r")], "' + notes + '/../num")' + CR)
-keys('\x7f')
+keys('\\h')                         # \h を押しまちがえ → q でやめる（ノートは作られない）
+keys('q')
+keys(':call writefile([len(glob("' + notes + '/*.md", 0, 1))], "' + notes + '/../count1")' + CR)
+keys('\\h')
+keys(ESC)
+keys(':call writefile([len(glob("' + notes + '/*.md", 0, 1))], "' + notes + '/../count2")' + CR)
 keys('5G')                          # 本文のリンクで zl → 表示名を変える
 keys('zl子' + CR + ':w' + CR)
 keys('\\o')                         # どこにも所属しないノート
@@ -90,8 +93,9 @@ except KeyError as e:
 where = open(notes + '/../where').read().strip()
 orphan = open(notes + '/../orphan').read()
 if 'ふと思ったこと' not in orphan or 'context:' in orphan or 'group:' in orphan: fail.append(f'\\o と \\a: {orphan}')
-num = open(notes + '/../num').read().strip()
-if num != cid: fail.append(f'番号 2: {num}')
+c1, c2 = (open(notes + f'/../count{k}').read().strip() for k in (1, 2))
+before = len(glob.glob(notes + '/*.md'))
+if c1 != c2: fail.append(f'\\h を q / Esc でやめる: {c1} {c2}')
 if open(notes + '/../gs').read().strip() in ('', '0'): fail.append('gs で見つからない')
 if where != gid: fail.append(f'Tab→Enter→⌫ で日記ノートに戻らない: {where}')
 try:

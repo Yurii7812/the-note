@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""the-note の MCP サーバー。the-note（Vim）が起動している間だけ動き、ほかの AI がノートを読み書きできる。
+
+  このPCの中: http://127.0.0.1:<port>/mcp/<鍵>
+  外:         https://<ngrok のドメイン>/mcp/<鍵>（ngrok の設定があるとき）
+
+設定は ~/.config/the-note/mcp.json（{"token", "port", "ngrok": {"authtoken", "domain"}}。600）。
+親（Vim）がいなくなったら、ngrok ごと止まる。状態は ~/.local/state/the-note/mcp.json に書く。
+"""
+import contextlib
+import hmac
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import thenote as tn  # noqa: E402
+
+CONF = os.environ.get('THE_NOTE_MCP_CONF') or os.path.expanduser('~/.config/the-note/mcp.json')
+STATE = os.environ.get('THE_NOTE_MCP_STATE') or os.path.expanduser('~/.local/state/the-note/mcp.json')
+NGROK = [os.path.expanduser('~/.local/share/the-note/bin/ngrok'), os.path.expanduser('~/.local/bin/ngrok'),
+         '/usr/local/bin/ngrok', '/usr/bin/ngrok']
+VERSION = '1.0'
+lock = threading.Lock()
+state = {'local': None, 'public': None, 'error': None, 'pid': os.getpid()}
+ngrok_proc = None
+stopping = False
+
+INSTRUCTIONS = """the-note は利用者のメインのノート（Vim の小さなノート。1ファイル1ノート・Markdown）。
+- 何かする前に、必ず read_manual で「AI向けマニュアル」を読み、その決まりに従う。
+- 整理するのは、利用者が「整理して」と言ったときだけ。まず status で、処理が要るノートと未所属を見る。
+- 利用者が書いた本文は書き換えない・消さない。AI ができるのは、ノートを作る・親（context/group）を足す・「関連 AI:」の1行を足す・AI が作ったノートを直す/消す・処理済みの印を付けること。
+- 作ったノートや変えた所は、題とグループの一覧で利用者に報告する。
+- 利用者は日本語で書く。新しく書くものも日本語で。"""
+
+
+def save_state():
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tn.write_lines(STATE, [json.dumps(state, ensure_ascii=False)])
+
+
+def vault():
+    return os.environ.get('THE_NOTE_VAULT') or tn.vault()
+
+
+def load():
+    return tn.load(vault())
+
+
+def need(notes, i):
+    if i not in notes:
+        raise ValueError(f'ノートがありません: {i}')
+    return notes[i]
+
+
+def is_ai_note(n):
+    return 'ai' in n.yaml
+
+
+# ---------------------------------------------------------------- 道具
+
+def t_read_manual(a):
+    v = vault()
+    notes = tn.load(v)
+    m = next((n for n in notes.values() if n.title == 'AI向けマニュアル'), None)
+    out = []
+    p = os.path.join(v, 'AGENTS.md')
+    if os.path.exists(p):
+        out.append(open(p, encoding='utf-8').read())
+    out.append('\n'.join(m.lines) if m else '（AI向けマニュアルのノートがまだありません）')
+    return '\n\n'.join(out)
+
+
+def t_status(a):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        tn.status(load())
+    return buf.getvalue()
+
+
+def t_list_notes(a):
+    notes = load()
+    q = (a.get('query') or '').strip()
+    rows = []
+    for n in sorted(notes.values(), key=lambda n: n.id, reverse=True):
+        if q and q not in n.title:
+            continue
+        kind = 'グループ' if n.is_group else ('AI' if is_ai_note(n) else 'ノート')
+        ps = ' '.join(notes[p].title if p in notes else p for p in n.parents)
+        rows.append(f'{n.id}\t{kind}\t{n.title}\t親: {ps or "（なし）"}')
+    lim = int(a.get('limit') or 200)
+    return f'{len(rows)} 件\n' + '\n'.join(rows[:lim])
+
+
+def t_read_note(a):
+    notes = load()
+    n = need(notes, a['id'])
+    new, why = n.new_part()
+    tail = '' if n.is_group or is_ai_note(n) or not n.body else f'\n\n---- 処理の状態: {why or "処理済み"}（未処理 {len(new)} 行）'
+    return f'ファイル: {n.id}.md\n\n' + '\n'.join(n.lines) + tail
+
+
+def t_search(a):
+    text = a['text']
+    r = subprocess.run(['rg', '-n', '-F', '--no-heading', '-g', '*.md', '--', text, vault()],
+                       capture_output=True, text=True, timeout=30)
+    lines = [l.replace(vault() + '/', '') for l in r.stdout.splitlines()]
+    return f'{len(lines)} 件\n' + '\n'.join(lines[:int(a.get('limit') or 100)])
+
+
+def t_create_note(a):
+    v = vault()
+    with lock:
+        notes = tn.load(v)
+        title = a['title'].strip()
+        kind = a.get('ai_kind') or 'まとめ'
+        if kind in ('まとめ', '補足') and not a.get('is_group') and not title.endswith(' AI'):
+            title += ' AI'
+        yaml = {}
+        if a.get('is_group'):
+            yaml['type'] = 'group'
+        yaml['ai'] = 'グループ' if a.get('is_group') else kind
+        if a.get('source'):
+            need(notes, a['source'])
+            yaml['source'] = a['source']
+        if a.get('lines'):
+            yaml['lines'] = a['lines']
+        parents = list(a.get('parents') or [])
+        for p in parents:
+            need(notes, p)
+        i = tn.create(v, notes, title, '' if a.get('is_group') else (a.get('body') or ''), parents, yaml)
+        tn.rebuild(v)
+    return f'作りました: {i} {title}'
+
+
+def t_add_parents(a):
+    v = vault()
+    with lock:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        add = [p for p in a['parents'] if p not in n.parents]
+        for p in add:
+            need(notes, p)
+        tn.set_parents(notes, n, n.parents + add)
+        tn.rebuild(v)
+    return f'親を足しました: {n.title} ← ' + ', '.join(notes[p].title for p in add) if add else 'もう親になっています'
+
+
+def t_add_related(a):
+    v = vault()
+    with lock:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        ids = [i for i in a['links'] if need(notes, i) and f'({i}.md)' not in '\n'.join(n.lines)]
+        if not ids:
+            return '足すリンクはありません'
+        tn.insert_before_down(n, ['関連 AI: ' + ' '.join(tn.link(notes, i) for i in ids)])
+        tn.rebuild(v)
+    return f'関連 AI を足しました: {n.title}'
+
+
+def t_edit_ai_note(a):
+    v = vault()
+    with lock:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        if not is_ai_note(n):
+            raise ValueError('利用者のノートは書き換えられません（AI が作ったノートだけ）')
+        lines = list(n.lines)
+        if a.get('title'):
+            t = a['title'].strip()
+            if n.yaml.get('ai') in ('まとめ', '補足') and not t.endswith(' AI'):
+                t += ' AI'
+            k = next(k for k in range(n.ylen, len(lines)) if lines[k].startswith('# '))
+            lines[k] = '# ' + t
+        if 'body' in a:
+            downs = [k for k, l in enumerate(lines) if l == 'down:']
+            end = downs[-1] if downs else len(lines)
+            start = n.head[1] if n.head != (0, 0) else next(k for k in range(n.ylen, len(lines)) if lines[k].startswith('#')) + 1
+            body = a['body'].rstrip('\n').split('\n') if a['body'].strip() else []
+            lines[start:end] = [''] + body + ([''] if downs else [''])
+        tn.write_lines(n.path, lines)
+        tn.rebuild(v)
+    return f'直しました: {n.id}'
+
+
+def t_delete_ai_note(a):
+    v = vault()
+    with lock:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        if not is_ai_note(n):
+            raise ValueError('利用者のノートは消せません（AI が作ったノートだけ）')
+        os.remove(n.path)
+        tn.rebuild(v)
+    return f'消しました: {n.title}'
+
+
+def t_mark_done(a):
+    v = vault()
+    with lock:
+        args = ['done', a['id']] + (['--until', a['until']] if a.get('until') else [])
+        r = subprocess.run([sys.executable, '-I', os.path.join(tn.ROOT, 'bin', 'the-note-ai'), '--vault', v] + args,
+                           capture_output=True, text=True, timeout=30)
+    if r.returncode:
+        raise ValueError(r.stderr.strip() or r.stdout.strip())
+    return r.stdout.strip()
+
+
+S = lambda d: {'type': 'string', 'description': d}  # noqa: E731
+L = lambda d: {'type': 'array', 'items': {'type': 'string'}, 'description': d}  # noqa: E731
+TOOLS = [
+    ('read_manual', '最初に必ず読む: AI向けマニュアル（the-note の決まり）を返す', {}, [], t_read_manual, True),
+    ('status', '処理が要るノート（まだ処理していない・処理のあとに書き足された）と、未所属のノートの一覧', {}, [], t_status, True),
+    ('list_notes', 'ノートの一覧（ID・種類・題・親）。query で題を絞る', {'query': S('題に含まれる文字'), 'limit': {'type': 'integer'}}, [], t_list_notes, True),
+    ('read_note', 'ノートを1つ読む（ファイルの中身そのまま＋処理の状態）', {'id': S('ノートの ID（14桁）か index')}, ['id'], t_read_note, True),
+    ('search', '全文検索（ファイル:行:中身）', {'text': S('探す文字'), 'limit': {'type': 'integer'}}, ['text'], t_search, True),
+    ('create_note', 'ノートを作る。切り抜きは ai_kind=切り抜き（本文は利用者の文そのまま・source と lines を付ける）。まとめ・補足は題の最後に「 AI」が付く。is_group=true でグループ（本文なし）。parents は親の ID（相手がグループなら group:、それ以外は context: に入る）',
+     {'title': S('題'), 'body': S('本文（Markdown）'), 'parents': L('親の ID'), 'is_group': {'type': 'boolean'},
+      'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
+     ['title', 'parents'], t_create_note, False),
+    ('add_parents', 'ノートに親を足す（利用者のノートにもしてよい。本文は変えない）', {'id': S('ノートの ID'), 'parents': L('足す親の ID')}, ['id', 'parents'], t_add_parents, False),
+    ('add_related', 'ノートの本文の最後に「関連 AI: [題](ID.md) …」の1行を足す（利用者のノートに AI がリンクを足す唯一の方法）', {'id': S('ノートの ID'), 'links': L('リンク先の ID')}, ['id', 'links'], t_add_related, False),
+    ('edit_ai_note', 'AI が作ったノート（YAML に ai:）の題・本文を直す。利用者のノートは直せない', {'id': S('ノートの ID'), 'title': S('新しい題'), 'body': S('新しい本文（親と down は変わらない）')}, ['id'], t_edit_ai_note, False),
+    ('delete_ai_note', 'AI が作ったノート（YAML に ai:）を消す。利用者のノートは消せない', {'id': S('ノートの ID')}, ['id'], t_delete_ai_note, False),
+    ('mark_done', 'ノートを処理済みにする（until を渡すと、その行まで）。整理し終えたノートに必ず付ける', {'id': S('ノートの ID'), 'until': S('最後に処理した行の文（省くと本文の最後まで）')}, ['id'], t_mark_done, False),
+]
+BY = {t[0]: t for t in TOOLS}
+
+
+def tool_list():
+    return [{'name': n, 'description': d, 'inputSchema': {'type': 'object', 'properties': p, 'required': r},
+             'annotations': {'readOnlyHint': ro, 'destructiveHint': n == 'delete_ai_note'}}
+            for n, d, p, r, _, ro in TOOLS]
+
+
+def rpc(msg):
+    m = msg.get('method')
+    if 'id' not in msg:
+        return None  # 知らせ
+    res = None
+    if m == 'initialize':
+        res = {'protocolVersion': (msg.get('params') or {}).get('protocolVersion') or '2025-06-18',
+               'capabilities': {'tools': {'listChanged': False}},
+               'serverInfo': {'name': 'the-note', 'version': VERSION}, 'instructions': INSTRUCTIONS}
+    elif m == 'ping':
+        res = {}
+    elif m == 'tools/list':
+        res = {'tools': tool_list()}
+    elif m == 'tools/call':
+        p = msg.get('params') or {}
+        t = BY.get(p.get('name'))
+        if not t:
+            return {'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32602, 'message': '知らない道具'}}
+        try:
+            res = {'content': [{'type': 'text', 'text': t[4](p.get('arguments') or {})}]}
+        except Exception as e:  # noqa: BLE001
+            res = {'content': [{'type': 'text', 'text': f'できませんでした: {e}'}], 'isError': True}
+    else:
+        return {'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32601, 'message': 'method not found'}}
+    return {'jsonrpc': '2.0', 'id': msg['id'], 'result': res}
+
+
+class H(BaseHTTPRequestHandler):
+    token = ''
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *a):  # 鍵が URL に入るので、記録しない
+        pass
+
+    def ok_path(self):
+        path = self.path.split('?')[0]
+        auth = self.headers.get('authorization', '')
+        good = hmac.compare_digest(path, '/mcp/' + self.token) or (
+            path == '/mcp' and hmac.compare_digest(auth, 'Bearer ' + self.token))
+        origin = self.headers.get('origin')
+        if origin and origin not in ('https://claude.ai', 'https://chatgpt.com', 'https://chat.openai.com'):
+            return False
+        return good
+
+    def send(self, code, body=b'', ctype='application/json'):
+        self.send_response(code)
+        self.send_header('content-type', ctype)
+        self.send_header('content-length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if not self.ok_path():
+            return self.send(404)
+        try:
+            n = int(self.headers.get('content-length') or 0)
+            if n > 8 * 1024 * 1024:
+                return self.send(413)
+            msg = json.loads(self.rfile.read(n) or b'null')
+        except (ValueError, OSError):
+            return self.send(400)
+        out = [r for r in (rpc(x) for x in msg) if r] if isinstance(msg, list) else rpc(msg or {})
+        if not out:
+            return self.send(202)
+        self.send(200, json.dumps(out, ensure_ascii=False).encode())
+
+    def do_GET(self):
+        self.send(405 if self.ok_path() else 404)
+
+    def do_DELETE(self):
+        self.send(200 if self.ok_path() else 404)
+
+
+def run_ngrok(port, ng):
+    global ngrok_proc
+    exe = next((f for f in NGROK if os.path.exists(f)), None)
+    if not exe:
+        state['error'] = 'ngrok がありません'
+        return save_state()
+    domain = ng['domain'].replace('https://', '').strip('/')
+    while not stopping:
+        p = subprocess.Popen([exe, 'http', f'http://127.0.0.1:{port}', f'--url=https://{domain}',
+                              f'--authtoken={ng["authtoken"]}', '--log=stdout', '--log-format=json'],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
+        ngrok_proc = p
+        last = ''
+        for line in p.stdout:
+            try:
+                j = json.loads(line)
+            except ValueError:
+                continue
+            if j.get('msg') == 'started tunnel' and j.get('url'):
+                state['public'] = j['url'].rstrip('/') + '/mcp/' + H.token
+                state['error'] = None
+                save_state()
+            elif j.get('err') and j['err'] != '<nil>':
+                last = str(j['err']).split('\n')[0][:200]
+        p.wait()
+        state['public'] = None
+        state['error'] = 'ngrok が止まりました' + (f': {last}' if last else '')
+        save_state()
+        for _ in range(30):
+            if stopping:
+                return
+            time.sleep(1)
+
+
+def stop(*_):
+    global stopping
+    stopping = True
+    if ngrok_proc and ngrok_proc.poll() is None:
+        ngrok_proc.terminate()
+    with contextlib.suppress(OSError):
+        os.remove(STATE)
+    os._exit(0)
+
+
+def main():
+    conf = json.load(open(CONF, encoding='utf-8'))
+    H.token = conf['token']
+    port = int(conf.get('port') or 47733)
+    try:
+        srv = ThreadingHTTPServer(('127.0.0.1', port), H)
+    except OSError:
+        print('もう動いています（ほかの the-note）', file=sys.stderr)
+        return
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGHUP, stop)
+    state['local'] = f'http://127.0.0.1:{port}/mcp/{H.token}'
+    save_state()
+    if conf.get('ngrok', {}).get('domain') and conf['ngrok'].get('authtoken') and '--local' not in sys.argv:
+        threading.Thread(target=run_ngrok, args=(port, conf['ngrok']), daemon=True).start()
+    parent = os.getppid()
+
+    def watch():  # 親（Vim）がいなくなったら止まる
+        while True:
+            time.sleep(2)
+            if os.getppid() != parent:
+                stop()
+    threading.Thread(target=watch, daemon=True).start()
+    srv.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

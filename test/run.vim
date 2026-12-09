@@ -150,12 +150,6 @@ call Ok(index(Body('index'), '[日記](' . s:group . '.md)') > 0, 'index の dow
 " 8f. 番号・未所属・全文検索・zw・mx・Enter・zl・スワップなし
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call Ok(!&swapfile, 'スワップを作らない')
-let s:nums = get(b:, 'the_note_numbers', [])
-call Ok(get(s:nums, 0, '') ==# s:group, '番号1は up の日記: ' . string(s:nums))
-call Ok(len(prop_list(3)) == 1, '番号の表示: ' . string(prop_list(3)))
-call the_note#number_key(1)
-call Ok(expand('%:t:r') ==# s:group, '1 で開く')
-call the_note#go_back()
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call setline(5, '本文の行 りんご')
 write
@@ -184,12 +178,11 @@ set virtualedit=
 call setline('.', '')
 write
 
-" 8g. 見た目: リンクは隠す・番号の色
+" 8g. 見た目: リンクは隠す
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call Ok(&l:conceallevel == 2 && &l:concealcursor ==# 'nvc', 'conceal: ' . &l:conceallevel . &l:concealcursor)
 call Ok(synIDattr(synID(3, 1, 0), 'name') ==# 'TheNoteLinkOpen', 'リンクの [ を隠す: ' . synIDattr(synID(3, 1, 0), 'name'))
 call Ok(synIDattr(synID(3, 2, 0), 'name') ==# 'TheNoteLink', 'リンクの題: ' . synIDattr(synID(3, 2, 0), 'name'))
-call Ok(hlexists('TheNoteNumber') && synIDattr(hlID('TheNoteNumber'), 'bg', 'cterm') !=# '', '番号の色')
 
 " 8h. \h で関係 u（作ったノートが親）
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:a . '.md')
@@ -324,6 +317,16 @@ call Ok(Body(s:n1)[0:2] ==# ['---', 'type: group', '---'], ':TheNoteGroup でグ
 call Ok(Body(s:n2)[1:3] ==# ['group:', '[N1](' . s:n1 . '.md)', '[G1](' . s:g1 . '.md)'], '子の親の分け直し: ' . string(Body(s:n2)))
 TheNoteGroup
 call Ok(Body(s:n1)[0] ==# '# N1', 'グループをやめる')
+%bwipeout!
+
+" 8m. 無いノートへのリンクは消える・一覧
+call writefile(['# 死', '', '[消えた](19990101000000.md)', '- [消えた](19990101000001.md)', 'ここに [消えた](19990101000002.md) がある', '[index](index.md)'], g:the_note_dir . '/20000101000009.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000009.md')
+silent update
+call Ok(Body('20000101000009') ==# ['# 死', '', 'ここに 消えた がある', '[index](index.md)'], '無いリンクを消す: ' . string(Body('20000101000009')))
+call the_note#help()
+call Ok(len(popup_list()) == 1 && len(getbufline(winbufnr(popup_list()[0]), 1, '$')) > 20, 'ショートカットの一覧')
+call popup_clear()
 %bwipeout!
 
 " 9. 作り直し: 壊した down を直す
