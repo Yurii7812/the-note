@@ -196,10 +196,48 @@ function! s:render(lines, children) abort
   while !empty(l:base) && l:base[-1] =~# '^\s*$'
     call remove(l:base, -1)
   endwhile
-  if empty(a:children)
-    return l:base
+  let l:down = s:arrange_down(l:d < 0 ? [] : l:lines[l:d + 1 :], a:children)
+  return empty(l:down) ? l:base : l:base + ['', 'down:'] + l:down
+endfunction
+
+" down: の中身。並びは人が決める（勝手に並べ替えない）:
+"   ・今ある行と空行はそのまま。名前だけ相手の題に合わせる
+"   ・子でなくなったノートの行だけ消す
+"   ・新しい子は、一番下のかたまり（空行で区切った最後のかたまり）の先頭に入れる
+"   ・リンクの無い行（見出しなど）も残す
+function! s:arrange_down(old, children) abort
+  let l:kept = []
+  let l:have = []
+  for l:line in a:old
+    let l:ids = s:links_in([l:line])
+    if empty(l:ids)
+      call add(l:kept, l:line)
+    elseif index(a:children, l:ids[0]) >= 0 && index(l:have, l:ids[0]) < 0
+      call add(l:kept, substitute(l:line, s:link_pat, '\=s:link(submatch(2))', 'g'))
+      call add(l:have, l:ids[0])
+    endif
+  endfor
+  " 空行を整える（先頭と最後の空行を外し、続く空行は1つに）
+  let l:tidy = []
+  for l:line in l:kept
+    if l:line =~# '^\s*$' && (empty(l:tidy) || l:tidy[-1] =~# '^\s*$')
+      continue
+    endif
+    call add(l:tidy, l:line)
+  endfor
+  while !empty(l:tidy) && l:tidy[-1] =~# '^\s*$'
+    call remove(l:tidy, -1)
+  endwhile
+  let l:new = map(filter(copy(a:children), 'index(l:have, v:val) < 0'), 's:link(v:val)')
+  if !empty(l:new)
+    let l:at = 0
+    for l:i in range(len(l:tidy))
+      if l:tidy[l:i] =~# '^\s*$' | let l:at = l:i + 1 | endif
+    endfor
+    call extend(l:tidy, l:new, l:at)
   endif
-  return l:base + ['', 'down:'] + map(copy(a:children), 's:link(v:val)')
+  " リンクが1つも無ければ down: ごと外す
+  return empty(filter(copy(l:tidy), '!empty(s:links_in([v:val]))')) ? [] : l:tidy
 endfunction
 
 " バッファの中身を、違う所だけ置き換える
@@ -241,6 +279,11 @@ function! s:store(id, new) abort
   else
     call writefile(l:new, l:p)
     if l:b > 0 && bufloaded(l:b)
+      " Vim の中の中身もそろえる（隠れているノートは、すぐには読み直されないため）
+      call s:set_buffer(l:b, l:new)
+      call setbufvar(l:b, '&modified', 0)
+      call setbufvar(l:b, 'the_note_ups', s:ups_in(l:new))
+      call setbufvar(l:b, 'the_note_downs', s:downs_in(l:new))
       " 書いたファイルを Vim に読み直させる。しないと次の保存で
       " 「読み込んだあとにファイルが変わりました。上書きしますか (y/n)?」と聞かれる
       call setbufvar(l:b, '&autoread', 1)
@@ -255,6 +298,7 @@ function! the_note#setup() abort
   let l:p = expand('<afile>:p')
   if !s:is_note(l:p) | return | endif
   let b:the_note_ups = s:ups_in(getline(1, '$'))
+  let b:the_note_downs = s:downs_in(getline(1, '$'))
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
   nnoremap <buffer><silent> <Leader>n :call the_note#new_child(0)<CR>
   nnoremap <buffer><silent> <Leader>h :call the_note#new_child(1)<CR>
@@ -287,15 +331,17 @@ function! the_note#setup() abort
   inoremap <buffer><expr>   <CR>      the_note#insert_cr()
   nnoremap <buffer><silent> <Leader>v :call the_note#paste_clipboard('p')<CR>
   nnoremap <buffer><silent> <Leader>V :call the_note#paste_clipboard('P')<CR>
+  nnoremap <buffer><silent> gm        :call the_note#open#current()<CR>
   nnoremap <buffer><silent> zl        :call the_note#rename_link(0)<CR>
   nnoremap <buffer><silent> zL        :call the_note#rename_link(1)<CR>
-  " スワップは作らず、こまめに自動で保存する
-  setlocal noswapfile
+  " スワップは作らず、こまめに自動で保存する。外（AI など）で書き換えられたら黙って読み直す
+  setlocal noswapfile autoread
   augroup the_note_buffer
     autocmd! * <buffer>
     autocmd BufWritePre  <buffer> call s:before_write()
     autocmd BufWritePost <buffer> call s:after_write()
     autocmd BufLeave,FocusLost,CursorHold <buffer> call s:autosave()
+    autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
     autocmd BufEnter,BufWritePost,InsertLeave <buffer> call s:refresh_numbers()
     autocmd TextChanged <buffer> call s:refresh_numbers_later()
   augroup END
@@ -306,6 +352,15 @@ endfunction
 function! s:before_write() abort
   let l:id = expand('<afile>:t:r')
   let l:old = getline(1, '$')
+  " down に手で書き足したリンクは、相手の up に自分を書いて本当の子にする
+  let l:known = get(b:, 'the_note_downs', [])
+  for l:c in s:downs_in(l:old)
+    if index(l:known, l:c) < 0 && l:c !=# l:id && filereadable(s:path(l:c))
+      let l:cl = s:read(l:c)
+      let l:cn = s:add_ups(l:cl, [l:id])
+      if l:cn !=# l:cl | call s:store(l:c, l:cn) | endif
+    endif
+  endfor
   let l:new = s:render(l:old, s:children(l:id))
   if l:new !=# l:old
     let l:view = winsaveview()
@@ -325,6 +380,7 @@ function! s:after_write() abort
     endif
   endfor
   let b:the_note_ups = l:new_ups
+  let b:the_note_downs = s:downs_in(getline(1, '$'))
   let l:title = s:title_in(getline(1, 20), l:id)
   let l:old_title = get(b:, 'the_note_title', l:title)
   if l:title !=# l:old_title
@@ -467,7 +523,7 @@ function! the_note#new_child(with_link, ...) abort
   let l:rel = a:0 >= 2 ? a:2 : (a:with_link && !a:0 ? s:ask_rel('d') : 'd')
   let l:id = s:create(a:0 ? a:1 : '', l:rel ==# 'd' ? l:self : '')
   if a:with_link
-    call append(line('.'), s:link(l:id))
+    call append(s:link_anchor(), s:link(l:id))
   endif
   if l:rel ==# 'u'
     call s:relate(l:id, 'u')
@@ -517,6 +573,24 @@ function! the_note#diary() abort
   endif
   call s:open(l:id)
   call s:goto_body_end()
+endfunction
+
+" 本文にリンクを入れる行（この行の下に入れる）。ふつうはカーソル行。
+" カーソルが題・up・down の中なら、本文の終わり
+function! s:link_anchor() abort
+  let l:all = getline(1, '$')
+  let l:i = line('.') - 1
+  let l:r = s:up_range(l:all)
+  let l:d = s:down_start(l:all)
+  let l:in_head = !empty(l:r) ? l:i <= l:r[1] : l:all[l:i] =~# '^#\( \|$\)' && l:i == match(l:all, '^#\( \|$\)')
+  if !l:in_head && (l:d < 0 || l:i < l:d)
+    return line('.')
+  endif
+  let l:n = l:d < 0 ? len(l:all) : l:d
+  while l:n > 1 && l:all[l:n - 1] =~# '^\s*$'
+    let l:n -= 1
+  endwhile
+  return l:n
 endfunction
 
 " 本文の最後の行へ（down: より上）
@@ -765,8 +839,9 @@ function! s:place(ids, where) abort
   let l:ids = filter(copy(a:ids), 'v:val !=# l:self')
   if a:where ==# '' || empty(l:ids) | return | endif
   if a:where ==# 'h'
-    call append(line('.'), map(copy(l:ids), 's:link(v:val)'))
-    call cursor(line('.') + len(l:ids), 1)
+    let l:at = s:link_anchor()
+    call append(l:at, map(copy(l:ids), 's:link(v:val)'))
+    call cursor(l:at + len(l:ids), 1)
   elseif a:where ==# 'u'
     let l:new = s:add_ups(getline(1, '$'), l:ids)
     let l:view = winsaveview()

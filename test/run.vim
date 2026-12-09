@@ -197,6 +197,49 @@ call Ok(Body(s:p)[0:1] ==# ['# 親になる', ''], '\h u の新しいノート�
 call Ok(index(Body(s:a), '[親になる](' . s:p . '.md)') >= 0 && index(Body(s:a), '[親になる](' . s:p . '.md)') < index(Body(s:a), ''), '\h u で自分の up に: ' . string(Body(s:a)))
 call Ok(Body(s:p)[-2:] ==# ['down:', '[子A改](' . s:a . '.md)'], '\h u で新しいノートの down に自分: ' . string(Body(s:p)))
 
+" 8i. down は手の並びのまま・新しい子は一番下のかたまりの先頭
+TheNoteIndex
+call the_note#new_child(0, 'G')
+stopinsert
+let s:g = expand('%:t:r')
+let s:idsn = []
+for s:t in ['まとめ一覧', '小グループ', 'ノート1', 'ノート2']
+  silent update
+  execute 'edit' fnameescape(g:the_note_dir . '/' . s:g . '.md')
+  call the_note#new_child(0, s:t)
+  stopinsert
+  call add(s:idsn, expand('%:t:r'))
+endfor
+silent update
+" 手で並べる: まとめ一覧 / 空行 / 小グループ / 空行 / ノート2 ノート1
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:g . '.md')
+function! L(i) abort
+  return '[' . ['まとめ一覧', '小グループ', 'ノート1', 'ノート2'][a:i] . '](' . s:idsn[a:i] . '.md)'
+endfunction
+let s:d0 = index(getline(1, '$'), 'down:')
+call deletebufline('%', s:d0 + 2, '$')
+call append(s:d0 + 1, [L(0), '', L(1), '', L(3), L(2)])
+write
+call Ok(getline(s:d0 + 1, '$') ==# ['down:', L(0), '', L(1), '', L(3), L(2)], '手の並びを保つ: ' . string(getline(1, '$')))
+call the_note#new_child(0, 'ノート3')
+stopinsert
+silent update
+let s:n3 = '[ノート3](' . expand('%:t:r') . '.md)'
+let s:gl = Body(s:g)
+call Ok(s:gl[s:d0 + 1 :] ==# [L(0), '', L(1), '', s:n3, L(3), L(2)], '\n は一番下のかたまりの先頭: ' . string(s:gl))
+" 子でなくなったら、その行だけ消える
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:idsn[1] . '.md')
+call deletebufline('%', 2, 3)
+write
+let s:gl = Body(s:g)
+call Ok(s:gl[s:d0 + 1 :] ==# [L(0), '', s:n3, L(3), L(2)], '外した子の行だけ消える: ' . string(s:gl))
+" 手で down に書き足す → 相手の up に入る
+execute 'edit' fnameescape(g:the_note_dir . '/' . s:g . '.md')
+call append(s:d0 + 1, '[x](' . s:idsn[1] . '.md)')
+write
+call Ok(index(Body(s:idsn[1]), '[G](' . s:g . '.md)') >= 0, '手で足した down → 相手の up: ' . string(Body(s:idsn[1])))
+call Ok(getline(s:d0 + 2) ==# L(1), '手で足した行はその場所に: ' . string(getline(1, '$')))
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified

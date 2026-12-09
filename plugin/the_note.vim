@@ -36,3 +36,6 @@ nnoremap <silent> <Leader>= :call the_note#size#font('reset')<CR>
 
 " vault を選ぶ・切り替える
 command! -nargs=? -complete=dir TheNoteVault call the_note#vault#choose(<q-args>)
+
+" gm 指定のアプリで開く（:TheNoteOpenApp で決める。default で既定のアプリ）
+command! -nargs=? TheNoteOpenApp call the_note#open#set(<q-args>)
