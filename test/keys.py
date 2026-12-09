@@ -51,7 +51,7 @@ keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)
 keys('gg2')                         # 番号 2 で開く（日記ノートの2番目のリンク）
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../num")' + CR)
 keys('\x7f')
-keys('8G')                          # 本文のリンクで zl → 表示名を変える
+keys('5G')                          # 本文のリンクで zl → 表示名を変える
 keys('zl子' + CR + ':w' + CR)
 keys('\\o')                         # どこにも所属しないノート
 keys('ふと思ったこと' + ESC + ':w' + CR)

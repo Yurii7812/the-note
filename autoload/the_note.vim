@@ -42,7 +42,7 @@ function! s:read(id) abort
   let l:p = s:path(a:id)
   let l:b = bufnr(l:p)
   if l:b > 0 && bufloaded(l:b)
-    return getbufline(l:b, 1, '$')
+    return s:full_lines(l:b)
   endif
   return filereadable(l:p) ? readfile(l:p) : []
 endfunction
@@ -117,7 +117,7 @@ function! s:read_head(id) abort
   let l:p = s:path(a:id)
   let l:b = bufnr(l:p)
   if l:b > 0 && bufloaded(l:b)
-    return getbufline(l:b, 1, 30)
+    return s:full_lines(l:b)[: 29]
   endif
   return filereadable(l:p) ? readfile(l:p, '', 30) : []
 endfunction
@@ -197,6 +197,8 @@ function! s:body_in(lines) abort
   if !empty(l:r)
     call remove(l:body, l:r[0], l:r[1])
   endif
+  let l:y = s:yaml_len(l:body)
+  if l:y > 0 | call remove(l:body, 0, l:y - 1) | endif
   return l:body
 endfunction
 
@@ -354,6 +356,16 @@ endfunction
 
 " バッファの中身を、違う所だけ置き換える
 function! s:set_buffer(buf, new) abort
+  let l:new = a:new
+  let l:y = s:yaml_len(l:new)
+  if l:y > 0 && !getbufvar(a:buf, 'the_note_show_yaml', 0)
+    call setbufvar(a:buf, 'the_note_yaml', l:new[: l:y - 1])
+    let l:new = l:new[l:y :]
+  endif
+  call s:set_buffer_lines(a:buf, l:new)
+endfunction
+
+function! s:set_buffer_lines(buf, new) abort
   let l:old = getbufline(a:buf, 1, '$')
   let l:i = 0
   while l:i < len(l:old) && l:i < len(a:new) && l:old[l:i] ==# a:new[l:i]
@@ -439,6 +451,8 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gs        :call the_note#grep_body()<CR>
   nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
+  inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
+  nnoremap <buffer><silent> <Leader>D a<C-r>=strftime('%Y-%m-%d')<CR><Esc>
   nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
   nnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
   xnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
@@ -452,17 +466,16 @@ function! the_note#setup() abort
   setlocal noswapfile autoread
   augroup the_note_buffer
     autocmd! * <buffer>
-    autocmd BufWritePre  <buffer> call s:before_write()
-    autocmd BufWritePost <buffer> call s:after_write()
+    autocmd BufWritePre  <buffer> call s:before_write() | call s:yaml_put_back()
+    autocmd BufWritePost <buffer> call s:yaml_take_out() | call s:after_write()
     autocmd BufLeave,FocusLost,CursorHold <buffer> call s:autosave()
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
     autocmd BufEnter,BufWritePost,InsertLeave <buffer> call s:refresh_numbers()
-    autocmd BufWinEnter,BufWritePost <buffer> call s:fold_yaml()
     autocmd TextChanged <buffer> call s:refresh_numbers_later()
   augroup END
   call s:refresh_numbers()
   call the_note#syntax()
-  call s:fold_yaml()
+  call s:hide_yaml()
 endfunction
 
 function! s:before_write() abort
@@ -645,7 +658,7 @@ endfunction
 " :TheNoteGroup  今のノートをグループにする / やめる
 function! the_note#toggle_group() abort
   let l:id = expand('%:t:r')
-  let l:lines = getline(1, '$')
+  let l:lines = s:full_lines(bufnr('%'))
   let l:n = s:yaml_len(l:lines)
   if s:is_group(l:id) && l:id !=# 'index'
     let l:yaml = filter(l:lines[1 : l:n - 2], 'trim(v:val) !=# "type: group"')
@@ -658,35 +671,74 @@ function! the_note#toggle_group() abort
     let l:new = ['---', 'type: group', '---'] + l:lines
     let l:msg = 'グループにしました'
   endif
+  if !get(b:, 'the_note_show_yaml', 0)
+    let b:the_note_yaml = []
+  endif
   call s:set_buffer(bufnr('%'), l:new)
   silent write
   " 子の context: / group: を振り分け直す
   for l:c in s:children(l:id)
     call s:update(l:c)
   endfor
-  call s:fold_yaml()
   echo l:msg
 endfunction
 
-" 先頭の YAML を折りたたんで隠す。\y で出す・隠す
-function! s:fold_yaml() abort
-  if !s:is_note(expand('%:p')) | return | endif
-  let l:n = s:yaml_len(getline(1, 30))
-  setlocal foldmethod=manual foldtext=the_note#foldtext() fillchars+=fold:\ 
-  silent! normal! zE
-  if l:n > 0 && !get(b:, 'the_note_show_yaml', 0)
-    execute '1,' . l:n . 'fold'
-  endif
+" 先頭の YAML は画面から外して b:the_note_yaml に覚える（一切表示しない）。保存のときだけファイルに戻す。\y で出す・隠す
+function! s:full_lines(buf) abort
+  return getbufvar(a:buf, 'the_note_yaml', []) + getbufline(a:buf, 1, '$')
 endfunction
 
-function! the_note#foldtext() abort
-  return ''
+" 履歴に残さず、変更の印も変えずに、バッファの行を書き換える
+function! s:quiet(cmd) abort
+  let l:mod = &l:modified
+  let l:ul = &l:undolevels
+  setlocal undolevels=-1
+  execute a:cmd
+  let &l:undolevels = l:ul
+  let &l:modified = l:mod
+endfunction
+
+function! s:hide_yaml() abort
+  if get(b:, 'the_note_show_yaml', 0) | return | endif
+  let l:n = s:yaml_len(getline(1, 30))
+  if l:n == 0 | return | endif
+  let b:the_note_yaml = getline(1, l:n)
+  call s:quiet('silent 1,' . l:n . 'delete _')
+endfunction
+
+function! s:yaml_put_back() abort
+  let l:y = get(b:, 'the_note_yaml', [])
+  if empty(l:y) || get(b:, 'the_note_show_yaml', 0) | return | endif
+  let b:the_note_view = winsaveview()
+  silent! undojoin
+  call append(0, l:y)
+endfunction
+
+function! s:yaml_take_out() abort
+  if !exists('b:the_note_view') | return | endif
+  let l:n = len(get(b:, 'the_note_yaml', []))
+  if l:n > 0 && s:yaml_len(getline(1, 30)) == l:n
+    silent! undojoin
+    silent execute '1,' . l:n . 'delete _'
+  endif
+  setlocal nomodified
+  call winrestview(b:the_note_view)
+  unlet b:the_note_view
 endfunction
 
 function! the_note#toggle_yaml() abort
-  let b:the_note_show_yaml = !get(b:, 'the_note_show_yaml', 0)
-  call s:fold_yaml()
-  echo b:the_note_show_yaml ? 'YAML を表示' : 'YAML を隠す'
+  if get(b:, 'the_note_show_yaml', 0)
+    let b:the_note_show_yaml = 0
+    call s:hide_yaml()
+    echo 'YAML を隠す'
+  else
+    let b:the_note_show_yaml = 1
+    let l:y = get(b:, 'the_note_yaml', [])
+    let b:the_note_yaml = []
+    let s:tmp = l:y
+    if !empty(l:y) | call s:quiet('call append(0, s:tmp)') | endif
+    echo empty(l:y) ? 'YAML はありません' : 'YAML を表示'
+  endif
 endfunction
 
 " \o  どこにも所属しないノートを作る（あとで \a から、または AI がつなぐ）

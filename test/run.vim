@@ -274,10 +274,21 @@ call writefile(['# index', '', 'down:', '[日記](' . s:group . '.md)'], g:the_n
 TheNoteIndex
 let s:g1 = s:mkgroup('G1')
 call Ok(Body(s:g1)[0:4] ==# ['---', 'type: group', '---', '# G1', 'group:'], '\g はグループ: ' . string(Body(s:g1)))
-call Ok(foldclosed(1) == 1 && foldclosedend(1) == 3, 'YAML は隠れる')
+call Ok(getline(1) ==# '# G1' && !&modified, 'YAML は画面に出ない: ' . getline(1))
+call setline(line('$') + 1, 'メモ')
+silent update
+call Ok(Body(s:g1)[0:3] ==# ['---', 'type: group', '---', '# G1'] && getline(1) ==# '# G1', '保存しても YAML は残り、画面には出ない: ' . string(Body(s:g1)))
 call the_note#toggle_yaml()
-call Ok(foldclosed(1) == -1, '\y で YAML を出す')
+call Ok(getline(1, 3) ==# ['---', 'type: group', '---'], '\y で YAML を出す')
+silent update
+call Ok(Body(s:g1)[0:3] ==# ['---', 'type: group', '---', '# G1'], '出したまま保存')
 call the_note#toggle_yaml()
+call Ok(getline(1) ==# '# G1', '\y で隠す')
+$delete _
+silent update
+call feedkeys("i\<C-d>\<Esc>", 'tx')
+call Ok(getline('.') =~# strftime('%Y-%m-%d'), 'Ctrl+D で日付: ' . getline('.'))
+undo
 TheNoteIndex
 let s:g2 = s:mkgroup('G2')
 TheNoteIndex
