@@ -2,8 +2,9 @@
 if exists('g:loaded_the_note') | finish | endif
 let g:loaded_the_note = 1
 
+" vault（ノートを置くフォルダ）: ~/.config/the-note/vaults の1行目。無ければ ~/notes
 if !exists('g:the_note_dir')
-  let g:the_note_dir = expand('~/notes')
+  let g:the_note_dir = the_note#vault#current()
 endif
 
 command! TheNoteIndex   call the_note#index()
@@ -20,3 +21,14 @@ augroup END
 " \i と \d はどこからでも
 nnoremap <silent> <Leader>i :TheNoteIndex<CR>
 nnoremap <silent> <Leader>d :TheNoteDiary<CR>
+
+" 大きさ（Gnosis と同じ \+ \- \=）
+command! -nargs=? TheNoteFontSize call the_note#size#font(<q-args>)
+command! -nargs=* TheNoteWindow   call the_note#size#window(<f-args>)
+command! -nargs=0 TheNoteWindowNow call the_note#size#window_now()
+nnoremap <silent> <Leader>+ :call the_note#size#font('+1')<CR>
+nnoremap <silent> <Leader>- :call the_note#size#font('-1')<CR>
+nnoremap <silent> <Leader>= :call the_note#size#font('reset')<CR>
+
+" vault を選ぶ・切り替える
+command! -nargs=? -complete=dir TheNoteVault call the_note#vault#choose(<q-args>)

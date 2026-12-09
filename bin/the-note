@@ -1,9 +1,81 @@
 #!/bin/sh
-# the-note を開く。引数が無ければ index から
+# the-note を開く（引数が無ければ index から）
+#   the-note            the-note 専用の窓（Konsole）で開く。無ければこの端末で
+#   the-note --here     この端末の中で開く
 #   the-note --update   GitHub から最新にする
+#   the-note --vault フォルダ   その vault で開く（覚えて、次からもそれ）
+# 大きさの設定: ~/.config/the-note/settings（font_size / columns / rows）
 DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-if [ "$1" = "--update" ]; then
-  exec git -C "$DIR" pull --ff-only
+SELF="$DIR/bin/the-note"
+SET="${XDG_CONFIG_HOME:-$HOME/.config}/the-note/settings"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/the-note"
+
+get() {
+  v=$(sed -n "s/^$1=//p" "$SET" 2>/dev/null | tail -n 1)
+  case "$v" in ''|*[!0-9]*) echo "$2" ;; *) echo "$v" ;; esac
+}
+
+# --vault: 覚えている vault の一覧（~/.config/the-note/vaults）の1行目にする
+if [ "${1:-}" = "--vault" ] && [ -n "${2:-}" ]; then
+  mkdir -p "$2" && v=$(cd "$2" && pwd)
+  VAULTS="${XDG_CONFIG_HOME:-$HOME/.config}/the-note/vaults"
+  mkdir -p "$(dirname "$VAULTS")"
+  { echo "$v"; [ -f "$VAULTS" ] && grep -vxF "$v" "$VAULTS"; } > "$VAULTS.tmp" || true
+  mv "$VAULTS.tmp" "$VAULTS"
+  shift 2
 fi
-[ $# -eq 0 ] && set -- -c TheNoteIndex
-exec vim -u "$DIR/vimrc" "$@"
+
+case "${1:-}" in
+  --update) exec git -C "$DIR" pull --ff-only ;;
+  --here)
+    shift
+    # 窓を開くために変えた環境変数を元に戻す
+    if [ -n "${THE_NOTE_SAVED:-}" ]; then
+      if [ -n "$THE_NOTE_XDG_DATA_DIRS" ]; then XDG_DATA_DIRS=$THE_NOTE_XDG_DATA_DIRS; export XDG_DATA_DIRS; else unset XDG_DATA_DIRS; fi
+      if [ -n "$THE_NOTE_XDG_STATE_HOME" ]; then XDG_STATE_HOME=$THE_NOTE_XDG_STATE_HOME; export XDG_STATE_HOME; else unset XDG_STATE_HOME; fi
+      unset THE_NOTE_SAVED THE_NOTE_XDG_DATA_DIRS THE_NOTE_XDG_STATE_HOME
+    fi
+    [ $# -eq 0 ] && set -- -c TheNoteIndex
+    exec vim -u "$DIR/vimrc" "$@" ;;
+esac
+
+# 画面があって Konsole があれば、the-note 専用の窓で開く
+if [ -z "${THE_NOTE_WINDOW:-}" ] && command -v konsole >/dev/null 2>&1 \
+   && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; }; then
+  size=$(get font_size 13); cols=$(get columns 100); rows=$(get rows 35)
+  fam=$(fc-match -f '%{family[0]}' monospace 2>/dev/null); [ -n "$fam" ] || fam=Monospace
+  pdir="$DATA/share/konsole"
+  mkdir -p "$pdir" "$DATA/state"
+  # 大きさごとのプロファイル（窓を開いたあと \+ \- で切り替えるため全部作る）
+  s=6
+  while [ "$s" -le 48 ]; do
+    cat > "$pdir/TheNote-$s.profile" <<PROF
+[General]
+Name=TheNote-$s
+Parent=FALLBACK/
+TerminalColumns=$cols
+TerminalRows=$rows
+
+[Appearance]
+Font=$fam,$s,-1,5,50,0,0,0,0,0
+LineSpacing=2
+
+[Scrolling]
+ScrollBarPosition=2
+PROF
+    s=$((s + 1))
+  done
+  # ふだんの Konsole の一覧・窓の大きさの記憶とは混ぜない
+  THE_NOTE_SAVED=1 THE_NOTE_XDG_DATA_DIRS=${XDG_DATA_DIRS:-} THE_NOTE_XDG_STATE_HOME=${XDG_STATE_HOME:-}
+  export THE_NOTE_SAVED THE_NOTE_XDG_DATA_DIRS THE_NOTE_XDG_STATE_HOME
+  XDG_DATA_DIRS="$DATA/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  XDG_STATE_HOME="$DATA/state"
+  rm -f "$XDG_STATE_HOME/konsolestaterc"
+  THE_NOTE_WINDOW=1
+  export XDG_DATA_DIRS XDG_STATE_HOME THE_NOTE_WINDOW
+  exec konsole --separate --hide-menubar --hide-tabbar \
+    --profile "$pdir/TheNote-$size.profile" \
+    -p "LocalTabTitleFormat=the-note" \
+    -e "$SELF" --here "$@"
+fi
+exec "$SELF" --here "$@"

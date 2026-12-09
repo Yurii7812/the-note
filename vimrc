@@ -14,9 +14,6 @@ else
 endif
 
 execute 'set runtimepath^=' . fnameescape(s:root)
-if !exists('g:the_note_dir')
-  let g:the_note_dir = expand('~/notes')
-endif
 
 " この PC だけの追加の設定（任意）
 if filereadable(expand('~/.config/the-note/vimrc'))
