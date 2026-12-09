@@ -1,0 +1,64 @@
+"""端末で Vim に本当にキーを打ち、できたファイルを確かめる試験。
+使い方: python3 test/keys.py 仮のノートのフォルダ"""
+import os, pty, sys, time, glob, re, select
+
+notes = sys.argv[1]
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ.update(TERM='xterm', NOTES=notes)
+    os.execvp('vim', ['vim', '-Nu', 'NONE', '-i', 'NONE', '-n',
+                      '--cmd', f'set rtp^={root}',
+                      '--cmd', f'let g:the_note_dir = "{notes}"',
+                      '-c', 'runtime plugin/the_note.vim', '-c', 'TheNoteDiary'])
+
+def drain(t=0.4):
+    end = time.time() + t
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try: os.read(fd, 65536)
+            except OSError: return
+
+def keys(s, wait=0.5):
+    for ch in s:
+        os.write(fd, ch.encode())
+        time.sleep(0.02)
+    drain(wait)
+
+def notes_by_title():
+    d = {}
+    for p in glob.glob(notes + '/*.md'):
+        lines = open(p, encoding='utf-8').read().split('\n')
+        d[lines[0][2:]] = (os.path.basename(p)[:-3], lines)
+    return d
+
+ESC, CR = '\x1b', '\r'
+fail = []
+drain(1.5)
+keys('Go本文' + ESC)                # 日記に本文を書く
+keys('\\h新しい子' + CR)            # 子を作り、直下にリンク
+keys('子の本文' + ESC + ':w' + CR)
+keys(':TheNoteFind' + CR + '日記', 0.8)
+keys(CR)                           # 検索で「日記」を開く
+keys('gg\\l新しい', 0.8)
+keys(CR + ':w' + CR)               # 日記ノートの1行目の下にリンク
+keys(':qa!' + CR, 1)
+
+n = notes_by_title()
+day = time.strftime('%Y-%m-%d')
+try:
+    cid, child = n['新しい子']
+    did, diary = n[day]
+    gid, group = n['日記']
+    if child[1:3] != ['up:', f'[{day}]({did}.md)']: fail.append(f'子の up: {child}')
+    if '子の本文' not in child: fail.append(f'子の本文: {child}')
+    link = f'[新しい子]({cid}.md)'
+    if diary[diary.index('本文') + 1] != link: fail.append(f'直下のリンク: {diary}')
+    if diary[-3:] != ['down:', link, ''] and diary[-2:] != ['down:', link]:
+        fail.append(f'日記の down: {diary}')
+    if group[1] != link: fail.append(f'\\l のリンク: {group}')
+except KeyError as e:
+    fail.append(f'ノートがない: {e} {list(n)}')
+print('\n'.join(fail) if fail else 'ok')
+sys.exit(1 if fail else 0)

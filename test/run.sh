@@ -1,0 +1,21 @@
+#!/bin/sh
+# the-note の試験。仮のフォルダでだけ動かす
+set -e
+cd "$(dirname "$0")/.."
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+fail=0
+for t in run keys; do
+  rm -rf "$T/notes" "$T/result"; mkdir -p "$T/notes"
+  if [ $t = run ]; then
+    NOTES=$T/notes timeout 60 vim -Nu NONE -i NONE -n -es -S test/run.vim || true
+  else
+    timeout 60 python3 -I test/keys.py "$T/notes" > "$T/result" || true
+  fi
+  if [ "$(cat "$T/result" 2>/dev/null)" = ok ]; then
+    echo "$t: ok"
+  else
+    echo "$t: 失敗"; cat "$T/result" 2>/dev/null || echo '（結果なし）'; fail=1
+  fi
+done
+exit $fail
