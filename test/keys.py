@@ -92,6 +92,7 @@ keys('u')
 keys('上の本文' + ESC + ':w' + CR)
 keys('\\i')                         # index で gs → → で「日記」の中へ → ← で戻る → Enter
 keys('gs', 1.5)
+keys('日記', 1.0)
 keys('\x1b[C', 1.0)
 keys('\x1b[D', 1.0)
 keys(CR, 0.8)
