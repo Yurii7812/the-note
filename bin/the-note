@@ -9,6 +9,8 @@ DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 SELF="$DIR/bin/the-note"
 SET="${XDG_CONFIG_HOME:-$HOME/.config}/the-note/settings"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/the-note"
+# the-note 専用に取得した fzf（install.sh が入れる）
+[ -x "$DATA/fzf/bin/fzf" ] && PATH="$DATA/fzf/bin:$PATH" && export PATH
 
 get() {
   v=$(sed -n "s/^$1=//p" "$SET" 2>/dev/null | tail -n 1)

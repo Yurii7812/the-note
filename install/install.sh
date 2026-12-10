@@ -5,22 +5,101 @@
 set -e
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 
-#   sh install.sh [--vault フォルダ]   ノートの置き場も決める（~/.config/the-note/vaults の1行目）
-VAULT=
-if [ "${1:-}" = "--vault" ] && [ -n "${2:-}" ]; then VAULT=$2; fi
+#   sh install.sh [--vault フォルダ] [--yes] [--no-system]
+#     --vault フォルダ   ノートの置き場も決める（~/.config/the-note/vaults の1行目）
+#     --yes              確認せずに進める（足りないものを OS のパッケージで入れる）
+#     --no-system        OS のパッケージは入れない（足りないものは表示だけ）
+# 足りないものは、OS のパッケージ管理（apt / dnf / pacman / zypper / brew）で入れる（確認してから）。
+#   必須 … Vim（+terminal +popupwin）・Python 3　　推奨 … fzf（無ければ the-note 専用に取得）・ripgrep・クリップボード
+# Vim のプラグインは the-note 自身（~/the-note）で、ふだんの ~/.vimrc は変えない。他の Vim プラグインは要らない。
+VAULT=; YES=0; NO_SYSTEM=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --vault) shift; VAULT=${1:-} ;;
+    --yes|-y) YES=1 ;;
+    --no-system) NO_SYSTEM=1 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "不明なオプション: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+FZF_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/the-note/fzf"
+have() { command -v "$1" >/dev/null 2>&1; }
+ask() {
+  [ "$YES" = 1 ] && return 0
+  printf '%s [Y/n] ' "$1"; read -r ans || ans=n
+  case "$ans" in n|N|no|NO) return 1 ;; *) return 0 ;; esac
+}
 
-# 必要なもの: Vim 8.2 以上（+terminal +popupwin）・python3・fzf（無いと探す画面が使えない）・rg（あると速い）
-miss=
-need() { command -v "$1" >/dev/null 2>&1 || { echo "足りない: $1 … $2" >&2; miss=1; }; }
-need vim "例: sudo apt install vim"
-need python3 "例: sudo apt install python3"
-need fzf "例: sudo apt install fzf（gs / gc / gz などの探す画面に必要）"
-if command -v vim >/dev/null 2>&1; then
+# Vim が the-note に使えるか（+terminal +popupwin）
+vim_ok() {
+  have vim || return 1
   f=$(vim --version 2>/dev/null)
-  case "$f" in *+terminal*) ;; *) echo "足りない: この Vim は +terminal が無い（vim-gtk3 など機能の多い Vim に）" >&2; miss=1 ;; esac
-  case "$f" in *+popupwin*) ;; *) echo "足りない: この Vim は +popupwin が無い（Vim 8.2 以上に）" >&2; miss=1 ;; esac
+  case "$f" in *+terminal*) ;; *) return 1 ;; esac
+  case "$f" in *+popupwin*) ;; *) return 1 ;; esac
+}
+
+PM=
+if [ "$(uname -s)" = Darwin ]; then have brew && PM=brew
+elif have apt-get; then PM=apt
+elif have dnf; then PM=dnf
+elif have pacman; then PM=pacman
+elif have zypper; then PM=zypper
 fi
-command -v rg >/dev/null 2>&1 || echo "ripgrep（rg）があると速くなります（無くても動きます）"
+pkg_name() {
+  case "$PM:$1" in
+    dnf:vim) echo vim-enhanced ;;
+    pacman:python3|brew:python3) echo python ;;
+    apt:vim-clip) echo vim-gtk3 ;;
+    *:vim-clip) echo xclip ;;
+    *:rg) echo ripgrep ;;
+    *) echo "$1" ;;
+  esac
+}
+
+echo "== 必要なものを確かめます"
+want=
+vim_ok || want="$want vim"
+have python3 || want="$want python3"
+have fzf || [ -x "$FZF_HOME/bin/fzf" ] || want="$want fzf"
+have rg || want="$want rg"
+if [ "$(uname -s)" != Darwin ]; then
+  if [ -n "${WAYLAND_DISPLAY:-}" ]; then have wl-copy || want="$want wl-clipboard"
+  elif [ -n "${DISPLAY:-}" ] && ! have xclip && ! have xsel; then want="$want xclip"; fi
+fi
+if [ -n "$want" ]; then
+  echo "  足りないもの:$want"
+  if [ "$NO_SYSTEM" = 0 ] && [ -n "$PM" ] && ask "  $PM で入れますか？（管理者のパスワードを聞かれることがあります）"; then
+    pkgs=; for x in $want; do
+      [ "$x" = vim ] && [ "$PM" = apt ] && x=vim-gtk3   # +terminal の入った Vim
+      pkgs="$pkgs $(pkg_name "$x")"
+    done
+    SUDO=; [ "$PM" = brew ] || [ "$(id -u)" = 0 ] || SUDO=sudo
+    case "$PM" in
+      apt) $SUDO apt-get update && $SUDO apt-get install -y $pkgs ;;
+      dnf) $SUDO dnf install -y $pkgs ;;
+      pacman) $SUDO pacman -S --needed --noconfirm $pkgs ;;
+      zypper) $SUDO zypper install -y $pkgs ;;
+      brew) brew install $pkgs ;;
+    esac || echo "  一部を入れられませんでした" >&2
+  else
+    echo "  OS のパッケージは入れません"
+  fi
+fi
+# fzf がまだ無ければ、the-note 専用に取得する（~/.local/share/the-note/fzf・起動コマンドが PATH に足す）
+if ! have fzf && [ ! -x "$FZF_HOME/bin/fzf" ] && have git; then
+  echo "  fzf を the-note 専用に取得します"
+  mkdir -p "$(dirname "$FZF_HOME")"
+  rm -rf "$FZF_HOME"
+  git clone --quiet --depth 1 https://github.com/junegunn/fzf.git "$FZF_HOME" \
+    && "$FZF_HOME/install" --bin >/dev/null 2>&1 \
+    || echo "  fzf を取得できませんでした" >&2
+fi
+miss=
+vim_ok || { echo "足りない: Vim 8.2 以上（+terminal +popupwin）。Debian なら vim-gtk3" >&2; miss=1; }
+have python3 || { echo "足りない: python3" >&2; miss=1; }
+have fzf || [ -x "$FZF_HOME/bin/fzf" ] || { echo "足りない: fzf（gs / gc などの探す画面に必要）" >&2; miss=1; }
+have rg || echo "注意: ripgrep（rg）が無いと本文の検索が遅くなります"
 [ -z "$miss" ] || { echo "上のものを入れてから、もう一度 sh $0 を実行してください" >&2; exit 1; }
 
 # 起動コマンド

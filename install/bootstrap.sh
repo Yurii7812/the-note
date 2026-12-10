@@ -6,7 +6,16 @@
 set -e
 DIR=${THE_NOTE_HOME:-$HOME/the-note}
 URL=https://github.com/Yurii7812/the-note.git
-command -v git >/dev/null 2>&1 || { echo "git がありません。先に入れてください（例: sudo apt install git）" >&2; exit 1; }
+if ! command -v git >/dev/null 2>&1; then
+  echo "git を入れます（管理者のパスワードを聞かれることがあります）"
+  SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
+  if command -v apt-get >/dev/null 2>&1; then $SUDO apt-get update && $SUDO apt-get install -y git
+  elif command -v dnf >/dev/null 2>&1; then $SUDO dnf install -y git
+  elif command -v pacman >/dev/null 2>&1; then $SUDO pacman -S --needed --noconfirm git
+  elif command -v zypper >/dev/null 2>&1; then $SUDO zypper install -y git
+  elif command -v brew >/dev/null 2>&1; then brew install git; fi
+  command -v git >/dev/null 2>&1 || { echo "git を入れられませんでした。先に入れてください" >&2; exit 1; }
+fi
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" pull --ff-only
 else

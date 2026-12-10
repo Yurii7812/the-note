@@ -392,6 +392,7 @@ def rows(s, q, notes=None):
         if mode == 0:
             if note_ok:
                 out.append(('note', n.id, 1, title))
+                out += line_rows(n, pos, query)
             continue
         if mode == 1:
             for k, t, _ in ms:
@@ -399,6 +400,8 @@ def rows(s, q, notes=None):
             continue
         if note_ok or ms:
             out.append(('note', n.id, 1, title))
+            if note_ok:
+                out += line_rows(n, pos, query)
             for k, t, _ in ms:
                 out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
                 for c in mark_kids.get((n.id, anchor(t)), []):
@@ -409,11 +412,29 @@ def rows(s, q, notes=None):
         def priority(r):
             kind, i, line, _ = r
             n = notes[i]
+            if kind == 'line':
+                return 1 if hit(n.title, pos, neg) else 3
             if kind == 'mark':
                 title = next((t for k, t, _ in marks_of(n) if k == line), '')
                 return 0 if hit(title, pos, neg) else 2
             return 1 if hit(n.title, pos, neg) else 3
         out.sort(key=priority)
+    return out
+
+
+def line_rows(n, pos, query, limit=3):
+    """検索の言葉が入っている本文の行（印の行は除く）。選ぶと、その行へ飛ぶ"""
+    if not query or not pos:
+        return []
+    out = []
+    for k in range(n.ylen, tn.tail_start(n.lines)):
+        l = n.lines[k]
+        if not l.strip() or tn.MARK.match(l):
+            continue
+        if any(w.lower() in l.lower() for w in pos):
+            out.append(('line', n.id, k + 1, f'    {DIM}│{OFF} {hl(l.strip()[:120], pos)}'))
+            if len(out) >= limit:
+                break
     return out
 
 
@@ -608,7 +629,7 @@ def do_preview(s, kind, i, line, q):
     pos, _ = terms(q)
     lines = open(p, encoding='utf-8').read().split('\n')
     n = tn.Note(p)
-    k = int(line) if kind == 'mark' else 0
+    k = int(line) if kind in ('mark', 'line') else 0
     for j, l in enumerate(lines[n.ylen:], n.ylen + 1):
         body = hl(l, pos)
         if j == k:

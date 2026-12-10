@@ -786,7 +786,6 @@ function! the_note#setup() abort
   inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
   nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
   nnoremap <buffer><silent> mg        :call the_note#mark_to_group()<CR>
-  nnoremap <buffer><silent> rg        :call the_note#grep_body()<CR>
   " ノート操作は g で統一（Leader キーは使わない）。
   nnoremap <buffer><silent> gn :call the_note#new_note()<CR>
   xnoremap <buffer><silent> gn :<C-u>call the_note#new_from_selection()<CR>
@@ -797,7 +796,6 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gm :call the_note#open#current()<CR>
   nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
-  nnoremap <buffer><silent> gr :call the_note#grep_body()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> g. :call the_note#go_forward()<CR>
   nnoremap <buffer><silent> gt :call the_note#panel_toggle()<CR>
@@ -842,7 +840,7 @@ function! the_note#help() abort
     return
   endif
   let l:sections = [
-        \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ノート・印を検索して開く'], ['gr / rg', '全文検索'], ['go', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
+        \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', '全体の検索（題・印・本文）'], ['go', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
         \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類（その場で新しいグループも作れる）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'リンクを検索して追加（このノートの印も出る）'], ['gk', 'このノートの印へのリンク']]],
         \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['\v / \V', 'クリップボードから貼り付け'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
@@ -1514,7 +1512,12 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     if empty(l:rows) | return | endif
     let [l:kind, l:id, l:lnum] = l:rows[0]
     call s:open(l:id)
-    if l:kind ==# 'mark' | call s:goto_mark(s:mark_text(get(s:read(l:id), str2nr(l:lnum) - 1, ''))) | endif
+    if l:kind ==# 'mark'
+      call s:goto_mark(s:mark_text(get(s:read(l:id), str2nr(l:lnum) - 1, '')))
+    elseif l:kind ==# 'line'
+      call cursor(min([str2nr(l:lnum), line('$')]), 1)
+      normal! zz
+    endif
     return
   endif
   if bufnr('%') != a:ctx.buf | return | endif
@@ -1969,42 +1972,6 @@ augroup END
 " ---------------------------------------------------------------- \a 未所属（up の無いノート）
 
 " ---------------------------------------------------------------- gs 本文の全文検索
-
-function! the_note#grep_body() abort
-  call s:autosave()
-  let l:q = trim(input('全文検索: '))
-  redraw
-  if l:q ==# '' | return | endif
-  let l:items = []
-  if executable('rg')
-    let l:out = systemlist('rg --vimgrep -F -S --no-messages -g "*.md" -- '
-          \ . shellescape(l:q) . ' ' . shellescape(s:dir()))
-    for l:o in l:out
-      let l:m = matchlist(l:o, '^\(.\{-}\):\(\d\+\):\(\d\+\):\(.*\)$')
-      if empty(l:m) || !s:is_note(l:m[1]) | continue | endif
-      call add(l:items, {'filename': l:m[1], 'lnum': str2nr(l:m[2]),
-            \ 'col': str2nr(l:m[3]), 'text': s:title(fnamemodify(l:m[1], ':t:r')) . ' | ' . trim(l:m[4])})
-    endfor
-  else
-    for l:id in s:all_ids()
-      let l:n = 0
-      for l:line in readfile(s:path(l:id))
-        let l:n += 1
-        if stridx(tolower(l:line), tolower(l:q)) >= 0
-          call add(l:items, {'filename': s:path(l:id), 'lnum': l:n,
-                \ 'text': s:title(l:id) . ' | ' . trim(l:line)})
-        endif
-      endfor
-    endfor
-  endif
-  if empty(l:items)
-    echo '見つかりません: ' . l:q
-    return
-  endif
-  call setloclist(0, l:items, 'r')
-  call setloclist(0, [], 'a', {'title': '全文検索: ' . l:q})
-  lopen
-endfunction
 
 " ---------------------------------------------------------------- zw 本文の一番下から書く
 

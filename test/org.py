@@ -138,5 +138,16 @@ with tempfile.TemporaryDirectory() as v:
     if not c:
         fail.append('自分の中に入る並びは断る')
 
+    # ---- gs: 本文の行も出る（選ぶとその行へ）----
+    v3 = tempfile.mkdtemp(dir=os.environ.get('TMPDIR'))
+    w(v3, 'index', '# index\n\ndown:\n')
+    w(v3, '20260101000001', '# 日記\ngroup:\n[index](index.md)\n\n朝は晴れ\nりんごを食べた\n夜は雨\n')
+    st3 = tempfile.mktemp()
+    subprocess.run(['python3', '-I', B, 'init', st3, v3, '*', '2', '0', '0', '', ''], check=True)
+    rows3 = [l.split('\t') for l in subprocess.run(['python3', '-I', B, 'list', st3, 'りんご'], capture_output=True, text=True).stdout.splitlines()]
+    if [r_[0] for r_ in rows3] != ['note', 'line'] or rows3[1][2] != '6' or 'りんご' not in rows3[1][3]:
+        fail.append(f'本文の行が出る: {rows3}')
+    os.unlink(st3)
+
 print('ok' if not fail else '\n'.join(fail))
 sys.exit(0 if not fail else 1)
