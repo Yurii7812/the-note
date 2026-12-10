@@ -50,17 +50,17 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   let g:the_note_browse_cmd = l:cmd
   let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})
   let l:buf = term_start(['sh', '-c', l:cmd], {'hidden': 1, 'term_finish': 'close',
-        \ 'exit_cb': {j, s -> timer_start(20, {-> s:done(l:ctx)})}})
+        \ 'exit_cb': {j, status -> timer_start(20, {-> s:done(l:ctx, status)})}})
   call popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
         \ 'minheight': &lines * 8 / 10, 'maxheight': &lines * 8 / 10, 'border': [],
         \ 'borderchars': ['─', '│', '─', '│', '╭', '╮', '╯', '╰']})
 endfunction
 
-function! s:done(ctx) abort
+function! s:done(ctx, status) abort
   let l:lines = filereadable(a:ctx.out) ? readfile(a:ctx.out) : []
   call delete(a:ctx.out)
   call delete(a:ctx.st)
-  if empty(l:lines) | return | endif
+  if a:status == 130 || empty(l:lines) | return | endif
   let l:rows = map(l:lines[1:], 'split(v:val, "\t")[0:2]')
   call the_note#browse_done(a:ctx, l:lines[0], filter(l:rows, 'len(v:val) == 3'))
 endfunction
