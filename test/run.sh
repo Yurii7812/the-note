@@ -22,4 +22,17 @@ done
 python3 -I test/mcp.py || fail=1
 o=$(python3 -I test/org.py) || fail=1
 echo "org: $o"
+if command -v node >/dev/null 2>&1; then
+  g=$(node gui/test/core-test.js 2>&1) || fail=1
+  echo "gui-core: $g"
+  E=gui/node_modules/.bin/electron
+  [ -x "$E" ] || E=
+  if [ -n "$E" ]; then
+    gv=$(mktemp -d "$T/gv.XXXX"); gc=$(mktemp -d "$T/gc.XXXX")
+    g=$(THE_NOTE_E2E="$PWD/gui/test/e2e.js" THE_NOTE_VAULT="$gv" THE_NOTE_CONFIG="$gc" timeout 90 "$E" gui --no-sandbox 2>/dev/null | tail -3) || fail=1
+    echo "gui-e2e: $g"
+  else
+    echo "gui-e2e: 省略（gui で npm install すると動く）"
+  fi
+fi
 exit $fail

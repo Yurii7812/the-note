@@ -1,0 +1,9 @@
+#!/bin/sh
+# the-note の GUI を開く（CUI の the-note と同じ vault を、同時に使える）
+DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+E="$DIR/gui/node_modules/.bin/electron"
+if [ ! -x "$E" ]; then
+  echo "GUI がまだ入っていません。sh $DIR/install/install.sh --gui を実行してください" >&2
+  exit 1
+fi
+exec "$E" "$DIR/gui" --no-sandbox "$@"

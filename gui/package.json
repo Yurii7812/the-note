@@ -1,0 +1,25 @@
+{
+  "name": "the-note-gui",
+  "productName": "the-note",
+  "version": "0.1.0",
+  "description": "the-note の GUI（CUI と同じ vault を同時に使える）",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/core-test.js",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "jp.yurii.the-note",
+    "productName": "the-note",
+    "files": ["main.js", "preload.js", "core.js", "index.html", "renderer.js", "style.css"],
+    "linux": { "target": ["AppImage"], "category": "Office" },
+    "win": { "target": ["nsis"] },
+    "mac": { "target": ["dmg"] }
+  }
+}

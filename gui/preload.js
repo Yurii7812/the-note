@@ -1,0 +1,12 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+const call = (ch) => async (...a) => {
+  const r = await ipcRenderer.invoke(ch, ...a);
+  if (!r.ok) throw new Error(r.error);
+  return r.value;
+};
+contextBridge.exposeInMainWorld('tn', {
+  vault: call('vault'), list: call('list'), read: call('read'), save: call('save'), create: call('create'),
+  parents: call('parents'), search: call('search'), today: call('today'),
+  onChanged: (f) => ipcRenderer.on('changed', () => f()),
+});

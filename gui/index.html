@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
+<title>the-note</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside id="side">
+  <div class="bar">
+    <button id="today" class="primary">今日の日記</button>
+    <button id="new">＋ 新しいノート</button>
+  </div>
+  <input id="q" type="search" placeholder="さがす（題・本文）" autocomplete="off">
+  <nav id="tree"></nav>
+</aside>
+<main id="main">
+  <div id="empty">左から選ぶか、「今日の日記」を押してください</div>
+  <section id="note" hidden>
+    <input id="title" autocomplete="off" spellcheck="false">
+    <div id="parents"></div>
+    <textarea id="text" spellcheck="false"></textarea>
+    <div id="rel"></div>
+    <div id="status"></div>
+  </section>
+</main>
+<script src="renderer.js"></script>
+</body>
+</html>
