@@ -9,22 +9,39 @@
 <body>
 <aside id="side">
   <div class="bar">
-    <button id="today" class="primary">今日の日記</button>
-    <button id="new">＋ 新しいノート</button>
+    <button id="today" class="primary">今日のノート</button>
   </div>
   <input id="q" type="search" placeholder="さがす（題・本文）" autocomplete="off">
   <nav id="tree"></nav>
+  <div class="foot"><button id="editgroups">グループを編集</button></div>
 </aside>
 <main id="main">
-  <div id="empty">左から選ぶか、「今日の日記」を押してください</div>
+  <div id="empty">左の index から選ぶか、「今日のノート」を押してください</div>
   <section id="note" hidden>
     <input id="title" autocomplete="off" spellcheck="false">
-    <div id="parents"></div>
+    <div class="tools"><button id="linkbtn">リンクを入れる</button><span class="hint">文章の最後に * を付けると「印」になります</span></div>
     <textarea id="text" spellcheck="false"></textarea>
     <div id="rel"></div>
     <div id="status"></div>
   </section>
+  <section id="groups" hidden>
+    <div class="ghead"><b>グループを編集</b><span class="hint">チェックを入れて、下のボタンで操作します</span><button id="gdone" class="primary">終わる</button></div>
+    <div id="glist"></div>
+    <div id="gbar">
+      <button data-op="new">新しいグループを作る</button>
+      <button data-op="gather">選んだものを、新しいグループにまとめる</button>
+      <button data-op="addp">選んだものを、別のグループにも所属させる</button>
+      <button data-op="move">選んだものを、別のグループの下へ移す</button>
+      <button data-op="merge">選んだグループを、ひとつに統合する</button>
+      <button data-op="rename">名前を変える</button>
+      <button data-op="dissolve">解体する</button>
+    </div>
+    <div id="gstatus"></div>
+  </section>
 </main>
+<div id="menu" hidden></div>
+<button id="selbtn" hidden>リンクにする</button>
+<div id="modal" hidden><div id="box"></div></div>
 <script src="renderer.js"></script>
 </body>
 </html>

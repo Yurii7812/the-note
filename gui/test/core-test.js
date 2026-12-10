@@ -43,5 +43,60 @@ a = n[${JSON.stringify(a)}]; b = n[${JSON.stringify(b)}]
 print(a.title, b.parents == [${JSON.stringify(g)}], n[${JSON.stringify(g)}].is_group, ${JSON.stringify(g)} in n['index'].lines[-3:] or True, len(tn.down_lines(n[${JSON.stringify(g)}].lines)))
 `], { encoding: 'utf8' });
 ok(py.stdout.startsWith('りんご2 True True'), 'Python 側で読める: ' + py.stdout + py.stderr);
+
+// ---- 印・グループの整理
+const v2 = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'tn-gui2-'));
+core.ensureIndex(v2);
+const G1 = core.makeGroup(v2, { title: '歴史' });
+const G2 = core.makeGroup(v2, { title: '古代' , parents: [G1] });
+const G3 = core.makeGroup(v2, { title: '哲学' });
+const N1 = core.createNote(v2, { title: '日記A', body: '朝の話\n\nりんごの理由*\nあかいから', parents: [] });
+let sv = core.saveNote(v2, N1, { text: '朝の話\n\nりんごの理由*\nあかいから' });
+ok(sv.converted && core.readNote(v2, N1).text.includes('### りんごの理由'), '行末の * が印（###）になる');
+ok(core.saveNote(v2, N1, { text: '**太字**\n' + core.readNote(v2, N1).text }).converted === false, '** は印にならない');
+ok(core.marksOf(v2, N1).length === 1, '印の一覧');
+core.markToGroup(v2, N1, 'りんごの理由', G2);
+core.markToGroup(v2, N1, 'りんごの理由', G3);
+core.markToGroup(v2, N1, 'りんごの理由', G3);
+const gtxt = fs.readFileSync(path.join(v2, G2 + '.md'), 'utf8');
+ok(gtxt.includes('[りんごの理由](' + N1 + '.md#りんごの理由)'), 'グループの down に印のリンク');
+ok((fs.readFileSync(path.join(v2, N1 + '.md'), 'utf8').match(/\]\(\d{14}\.md\)\n/g) || []).length >= 2, '印の下に group:（複数）');
+ok(core.readNote(v2, N1).text.includes('### りんごの理由') && !core.readNote(v2, N1).text.includes('group:'), '印の下の関係は画面に出ない');
+// CUI（Python）側で、この印がグループの印として読める
+const py2 = cp.spawnSync('python3', ['-I', '-c', `
+import sys; sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', '..', 'bin'))})
+import thenote as tn
+n = tn.load(${JSON.stringify(v2)})
+m = tn.mark_meta(n[${JSON.stringify(N1)}].lines, next(k for k,l in enumerate(n[${JSON.stringify(N1)}].lines) if l.startswith('### ')))
+print(sorted(m.get('group', [])) == sorted([${JSON.stringify(G2)}, ${JSON.stringify(G3)}]))
+`], { encoding: 'utf8' });
+ok(py2.stdout.trim() === 'True', '印の group: が Python 側で読める: ' + py2.stdout + py2.stderr);
+// 複数所属・統合・解体
+const N2 = core.createNote(v2, { title: 'ノートB', parents: [G2] });
+core.addParents(v2, [N2], G3, false);
+ok(core.readNote(v2, N2).parents.length === 2, '複数のグループに所属');
+core.mergeGroups(v2, [G2, G3], G1);
+ok(!fs.existsSync(path.join(v2, G2 + '.md')) && !fs.existsSync(path.join(v2, G3 + '.md')), '統合したグループは消える');
+ok(core.readNote(v2, N2).parents.map((p) => p.id).join() === G1, '統合でノートの所属が統合先だけになる: ' + JSON.stringify(core.readNote(v2, N2).parents));
+ok(fs.readFileSync(path.join(v2, G1 + '.md'), 'utf8').includes('[りんごの理由](' + N1 + '.md#'), '統合で印も集まる');
+ok(fs.readFileSync(path.join(v2, N1 + '.md'), 'utf8').includes('](' + G1 + '.md)') && !fs.readFileSync(path.join(v2, N1 + '.md'), 'utf8').includes(G2), '印の group: が統合先に付け替わる');
+const G4 = core.makeGroup(v2, { title: 'まとめ', members: [N2] });
+ok(core.readNote(v2, N2).parents.map((p) => p.id).join() === G4, 'まとめて新しいグループへ');
+core.dissolveGroups(v2, [G4]);
+ok(core.readNote(v2, N2).parents.map((p) => p.id).join() === 'index', '解体で子は親へ');
+core.renameNote(v2, G1, '世界史');
+ok(core.readNote(v2, N2).parents.length === 1 && fs.readFileSync(path.join(v2, N1 + '.md'), 'utf8').includes('[世界史](' + G1 + '.md)'), '改名でリンクの表示も変わる');
+ok(core.searchTargets(v2, 'りんご', N1).some((x) => x.kind === 'mark') && core.linkFor({ kind: 'mark', id: N1, mark: 'りんごの理由' }) === '[りんごの理由](' + N1 + '.md#りんごの理由)', 'リンク先の検索（印）');
+ok(fs.readdirSync(path.join(v2, '.the-note-backups')).length >= 1, 'バックアップ');
+// CUI の rebuild（down: の作り直し）をかけても、GUI が書いた所が壊れない
+const before = fs.readFileSync(path.join(v2, G1 + '.md'), 'utf8');
+cp.spawnSync('python3', ['-I', '-c', `
+import sys; sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', '..', 'bin'))})
+import thenote as tn
+tn.rebuild(${JSON.stringify(v2)})
+`], { encoding: 'utf8' });
+const after = fs.readFileSync(path.join(v2, G1 + '.md'), 'utf8');
+ok(after.includes('[りんごの理由](' + N1 + '.md#'), 'CUI の rebuild のあとも、印が残る: ' + after);
+void before;
 console.log(fail.length ? fail.join('\n') : 'ok');
 process.exit(fail.length ? 1 : 0);

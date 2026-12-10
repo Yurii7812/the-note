@@ -49,6 +49,14 @@ ipcMain.handle('save', wrap((id, d) => core.saveNote(vault, id, d)));
 ipcMain.handle('create', wrap((d) => core.createNote(vault, d)));
 ipcMain.handle('parents', wrap((id, ps) => core.setParents(vault, id, ps)));
 ipcMain.handle('search', wrap((q) => core.search(vault, q)));
+ipcMain.handle('markToGroup', wrap((id, mark, groups) => { groups.forEach((g) => core.markToGroup(vault, id, mark, g)); }));
+ipcMain.handle('mergeGroups', wrap((ids, target) => core.mergeGroups(vault, ids, target)));
+ipcMain.handle('dissolveGroups', wrap((ids) => core.dissolveGroups(vault, ids)));
+ipcMain.handle('addParents', wrap((ids, target, move) => core.addParents(vault, ids, target, move)));
+ipcMain.handle('renameNote', wrap((id, t) => core.renameNote(vault, id, t)));
+ipcMain.handle('makeGroup', wrap((d) => core.makeGroup(vault, d)));
+ipcMain.handle('targets', wrap((q, cur) => core.searchTargets(vault, q, cur)));
+ipcMain.handle('linkFor', wrap((item) => core.linkFor(item)));
 ipcMain.handle('today', wrap(() => core.today(vault)));
 
 app.whenReady().then(() => { createWindow(); watch(); });
