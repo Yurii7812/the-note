@@ -27,10 +27,12 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   let l:out = tempname()
   let l:group = a:purpose ==# 'groupadd'
   let l:multi = a:purpose ==# 'link'
-  call system(join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
+  " 下準備（init）は、画面（端末）の中で fzf の前に走らせる。Vim の system() で待つと、その間に打った文字が
+  " 端末の都合で消える。画面を先に開けば、打った文字は端末が受け取って fzf が起動したときに読む
+  let l:init = join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
         \ a:mode, type(a:deep) == v:t_string ? a:deep : (a:deep ? 1 : 0), l:multi ? 1 : 0,
         \ shellescape(get(a:ctx, 'self', '')),
-        \ shellescape(l:group ? a:purpose : (a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0) ? 'ownmarks' : ''))]))
+        \ shellescape(l:group ? a:purpose : (a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0) ? 'ownmarks' : ''))])
   let l:py = s:py() . ' '
   let l:list = 'reload(' . l:py . 'list ' . shellescape(l:st) . ' {q})'
   let l:head = 'transform-header(' . l:py . 'header ' . shellescape(l:st) . ')'
@@ -60,7 +62,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   endif
   if l:multi | call extend(l:opts, ['--multi', '--bind=ctrl-space:toggle+down']) | endif
   if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
-  let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
+  let l:cmd = l:init . ' && fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
   let g:the_note_browse_cmd = l:cmd
   let l:pre .= s:typeahead()
   let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})

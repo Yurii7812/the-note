@@ -1,5 +1,5 @@
 #!/bin/sh
-# the-note を開く（引数が無ければ index から）
+# the-note を開く（引数が無ければ、その日のジャーナルから）
 #   the-note            the-note 専用の窓（Konsole）で開く。無ければこの端末で
 #   the-note --here     この端末の中で開く
 #   the-note --update   GitHub から最新にする
@@ -37,7 +37,7 @@ case "${1:-}" in
       if [ -n "$THE_NOTE_XDG_STATE_HOME" ]; then XDG_STATE_HOME=$THE_NOTE_XDG_STATE_HOME; export XDG_STATE_HOME; else unset XDG_STATE_HOME; fi
       unset THE_NOTE_SAVED THE_NOTE_XDG_DATA_DIRS THE_NOTE_XDG_STATE_HOME
     fi
-    [ $# -eq 0 ] && set -- -c TheNoteIndex
+    [ $# -eq 0 ] && set -- -c TheNoteDiary
     exec vim -u "$DIR/vimrc" "$@" ;;
 esac
 

@@ -96,7 +96,7 @@ curl -fsSL https://raw.githubusercontent.com/Yurii7812/the-note/main/install/boo
 
 ## 起動・更新
 
-- `the-note` … the-note の窓を開いて index から（`the-note --here` は今の端末の中で）（`vim -u ~/.vimrc-the-note` でも同じ設定で起動する）
+- `the-note` … the-note の窓を開いて、その日のジャーナルから（`the-note --here` は今の端末の中で）（`vim -u ~/.vimrc-the-note` でも同じ設定で起動する）
 - `the-note --update` … GitHub から最新にする
 
 ## そのほか
