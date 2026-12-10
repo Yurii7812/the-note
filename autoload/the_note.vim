@@ -1466,6 +1466,17 @@ function! s:link_anchor() abort
   let l:d = s:down_start(l:all)
   let l:in_head = !empty(l:r) ? l:i <= l:r[1] : l:all[l:i] =~# '^#\( \|$\)' && l:i == match(l:all, '^#\( \|$\)')
   if !l:in_head && (l:d < 0 || l:i < l:d)
+    " 印の見出し・その下の関係（group: など）の中なら、関係の後ろの空行の下（本文の最初）に入れる。
+    " 関係の行のすぐ下に置くと、プログラムが書く関係の一部と見なされてしまう
+    if s:mark_text(l:all[l:i]) !=# '' || s:in_meta(l:all, l:i)
+      let l:h = l:i
+      while l:h > 0 && s:mark_text(l:all[l:h]) ==# '' | let l:h -= 1 | endwhile
+      let l:e = s:meta_end(l:all, l:h)
+      if l:e + 1 >= len(l:all) || l:all[l:e + 1] !~# '^\s*$'
+        call append(l:e + 1, '')
+      endif
+      return l:e + 2
+    endif
     return line('.')
   endif
   let l:n = l:d < 0 ? len(l:all) : l:d

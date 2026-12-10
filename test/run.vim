@@ -580,6 +580,17 @@ let s:topline = line('w0')
 write
 call Ok(getline('.') ==# '一番下の文章' && col('.') == 4, '保存で行が増えてもカーソルは同じ文章: ' . getline('.') . ' ' . line('.'))
 call Ok(index(getline(1, '$'), '### 新しい印') >= 0, '印が変換された')
+" 印の下の関係（group: など）の行で gl: 関係に混ざらず、本文の最初に入る
+let s:ga = '20001231235910'
+call writefile(['# 関係', '', '### 印の話', 'group:', '[相手](' . s:sid . '.md)', '', '本文'], g:the_note_dir . '/' . s:ga . '.md')
+execute 'edit! ' . fnameescape(g:the_note_dir . '/' . s:ga . '.md')
+for s:ln in [3, 4, 5]
+  execute 'edit! ' . fnameescape(g:the_note_dir . '/' . s:ga . '.md')
+  call cursor(s:ln, 1)
+  call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': line('.'), 'self': s:ga}, '', [['note', s:sid, 1]])
+  let s:gl3 = getline(1, '$')
+  call Ok(s:gl3[3:6] ==# ['group:', '[相手](' . s:sid . '.md)', '', '[自己](' . s:sid . '.md)'], '印・関係の行の gl は本文の最初に入る（行 ' . s:ln . '）: ' . string(s:gl3))
+endfor
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else
