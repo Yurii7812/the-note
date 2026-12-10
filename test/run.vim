@@ -503,6 +503,29 @@ call delete(s:st)
 call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
 call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gL', 'n') =~# 'link_here', 'リンク操作の g 系キー')
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>d', 'n')), 'gj は今日のジャーナリング、旧 d は廃止')
+" 12. リンク付き印は表示名で分類・移動できる。URL 内の _ は斜体にしない。
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
+call append(line('  call writefile(['ok'], $NOTES . '/../result')
+else
+  call writefile(g:fail, $NOTES . '/../result')
+endif
+qall!
+), ['', '### [途中まとめ](' . s:a . '.md)', '', 'https://example.org/a_b_c', '普通の _italic_', ''])
+write
+call the_note#add_mark_to_group(s:g1, s:jid, '途中まとめ')
+call Ok(index(Body(s:g1), '[途中まとめ](' . s:jid . '.md#途中まとめ)') >= 0, 'リンク付き印の分類')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
+call cursor(search('\.md#途中まとめ)', 'w'), 1)
+call the_note#follow()
+call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# '### [途中まとめ](' . s:a . '.md)', '分類からリンク付き印へ')
+call the_note#follow()
+call Ok(expand('%:t:r') ==# s:a, 'リンク付き印からまとめへ')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
+syntax on
+setlocal filetype=markdown
+call the_note#syntax()
+let s:ul = search('https://example.org/a_b_c', 'w')
+call Ok(s:ul > 0 && synIDattr(synID(s:ul, 23, 1), 'name') ==# 'TheNoteURL', 'URL の _ は斜体にしない')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else
