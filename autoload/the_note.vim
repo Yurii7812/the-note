@@ -645,7 +645,7 @@ endfunction
 " 「まとめ一覧」と「日記」は、かたまりを決めるときに特別扱い
 function! s:is_special(id) abort
   let l:t = s:title(a:id)
-  return l:t ==# '日記' || l:t =~# 'まとめ一覧$'
+  return l:t ==# '日記'
 endfunction
 
 function! s:is_diary_line(line) abort
@@ -805,7 +805,23 @@ function! the_note#setup() abort
   inoremap <buffer><expr>   <CR>      the_note#insert_cr()
   nnoremap <buffer><silent> <Leader>v :call the_note#paste_clipboard('p')<CR>
   nnoremap <buffer><silent> <Leader>V :call the_note#paste_clipboard('P')<CR>
-  nnoremap <buffer><silent> gm        :call the_note#open#current()<CR>
+  " ノート操作は g で統一。旧 Leader キーは互換のため残す（\d だけ廃止）。
+  nnoremap <buffer><silent> gn :call the_note#new_note()<CR>
+  nnoremap <buffer><silent> gl :call the_note#insert_link()<CR>
+  xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
+  nnoremap <buffer><silent> gL :call the_note#link_here()<CR>
+  xnoremap <buffer><silent> gL :<C-u>call the_note#link_selection(1)<CR>
+  nnoremap <buffer><silent> gm :call the_note#browse_marks()<CR>
+  nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
+  nnoremap <buffer><silent> gr :call the_note#grep_body()<CR>
+  nnoremap <buffer><silent> gG :call the_note#new_group()<CR>
+  nnoremap <buffer><silent> gb :call the_note#backlinks()<CR>
+  nnoremap <buffer><silent> gp :call the_note#paste_links()<CR>
+  nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
+  nnoremap <buffer><silent> g. :call the_note#go_forward()<CR>
+  nnoremap <buffer><silent> gY :call the_note#yank_link()<CR>
+  nnoremap <buffer><silent> gP :call the_note#panel_toggle()<CR>
+  nnoremap <buffer><silent> gx :call the_note#open#current()<CR>
   nnoremap <buffer><silent> zl        :call the_note#rename_link(0)<CR>
   nnoremap <buffer><silent> zL        :call the_note#rename_link(1)<CR>
   " スワップは作らず、こまめに自動で保存する。外（AI など）で書き換えられたら黙って読み直す
@@ -1056,7 +1072,8 @@ endfunction
 " \g  今のノートの下にグループ（本文を書かないノート）を作る
 function! the_note#new_group() abort
   let l:self = expand('%:t:r')
-  let l:id = s:create('', l:self, 1)
+  let l:parent = s:is_group(l:self) && l:self !=# 'index' && s:title(l:self) !=# '日記' ? l:self : s:topic_root()
+  let l:id = s:create('', l:parent, 1)
   call s:open(l:id)
   call s:goto_body_end()
   echo 'グループを作りました。題は nt で'
@@ -1461,7 +1478,7 @@ endfunction
 " gs  探して開く
 function! the_note#browse_open() abort
   call s:autosave()
-  call the_note#browse#start('open', s:dir(), s:home_group(s:here()), '-', '-', {'self': s:here()})
+  call the_note#browse#start('open', s:dir(), '*', 2, 0, {'self': s:here()})
 endfunction
 
 " \m  今のノートの印の一覧
@@ -1473,7 +1490,7 @@ endfunction
 " \l  探してリンクを入れる
 function! the_note#insert_link() abort
   call s:autosave()
-  call the_note#browse#start('link', s:dir(), s:home_group(s:here()), '-', '-',
+  call the_note#browse#start('link', s:dir(), '*', 2, 0,
         \ {'buf': bufnr('%'), 'lnum': line('.'), 'self': s:here()})
 endfunction
 
@@ -1663,7 +1680,7 @@ function! the_note#link_selection(...) abort
     call the_note#browse#start('visual', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'query': '', 'only_marks': 1})
     return
   endif
-  call the_note#browse#start('visual', s:dir(), s:home_group(s:here()), '-', '-',
+  call the_note#browse#start('visual', s:dir(), '*', 2, 0,
         \ {'buf': bufnr('%'), 'query': trim(s:sel.text), 'self': s:here()})
 endfunction
 
@@ -1982,7 +1999,7 @@ augroup END
 
 function! the_note#orphans() abort
   let l:ids = filter(reverse(s:all_ids()),
-        \ {_, id -> id !=# 'index' && empty(s:ups_in(s:read(id)))})
+        \ {_, id -> id !=# 'index' && s:title(id) !=# 'AI向けマニュアル' && empty(s:ups_in(s:read(id)))})
   if empty(l:ids)
     echo '未所属のノートはありません'
     return
