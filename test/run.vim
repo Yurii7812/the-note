@@ -119,32 +119,6 @@ let s:dl = Body(s:day)
 call Ok(s:dl[5] ==# '[あとで付けた題](' . s:c . '.md)', '本文のリンクの名前: ' . string(s:dl))
 call Ok(s:dl[index(s:dl, 'down:') + 1] ==# '[あとで付けた題](' . s:c . '.md)', 'down の名前と順: ' . string(s:dl))
 
-" 8d. \y でヤンク → \p で up / down / 本文に足す
-execute 'edit' fnameescape(g:the_note_dir . '/' . s:b . '.md')
-call the_note#yank_link()
-execute 'edit' fnameescape(g:the_note_dir . '/' . s:c . '.md')
-call the_note#paste_links('u')
-let s:cl = Body(s:c)
-call Ok(s:cl[1:3] ==# ['context:', '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)', '[子B](' . s:b . '.md)'], '\p u: ' . string(s:cl))
-call Ok(index(Body(s:b), '[あとで付けた題](' . s:c . '.md)') > index(Body(s:b), 'down:'), '\p u で相手の down に出る: ' . string(Body(s:b)))
-call the_note#paste_links('u')
-call Ok(len(filter(Body(s:c), 'v:val =~# s:b')) == 1, '同じ up は2回足さない: ' . string(Body(s:c)))
-" d: 日記（index の下）に、今のノート c を down として足す → 日記ノートの up に c
-let s:gid = s:group
-call setreg('"', '[日記](' . s:gid . '.md)' . "\n", 'V')
-call the_note#paste_links('d')
-let s:gl = Body(s:gid)
-call Ok(s:gl[3:7] ==# ['# 日記', 'context:', '[あとで付けた題](' . s:c . '.md)', 'group:', '[index](index.md)'], '\p d で相手の up に: ' . string(s:gl))
-call Ok(getline(index(getline(1, '$'), 'down:') + 2) ==# '[日記](' . s:gid . '.md)', '\p d で自分の down に: ' . string(getline(1, '$')))
-" up が無いノートに u
-execute 'edit' fnameescape(g:the_note_dir . '/' . s:b . '.md')
-call setreg('"', s:a . '.md', 'v')
-call the_note#paste_links('u')
-call Ok(Body(s:b)[0:3] ==# ['# 子B', 'context:', '[子A改](' . s:a . '.md)', ''], 'up: を作る: ' . string(Body(s:b)))
-call setreg('"', '[x](' . s:a . '.md)', 'v')
-call the_note#paste_links('u')
-execute 'edit' fnameescape(g:the_note_dir . '/' . s:c . '.md')
-
 " 8e. index より前に作った「日記」は \d で index の下に入る
 call writefile(['# 日記', '', 'down:', '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)'], g:the_note_dir . '/' . s:group . '.md')
 call writefile(['# index', ''], g:the_note_dir . '/index.md')
@@ -228,14 +202,6 @@ write
 call Ok(index(Body(s:idsn[1]), '[G](' . s:g . '.md)') >= 0, '手で足した down → 相手の up: ' . string(Body(s:idsn[1])))
 call Ok(getline(s:d0 + 2) ==# L(1), '手で足した行はその場所に: ' . string(getline(1, '$')))
 
-" 8j. \o は未所属・\a の一覧に本文の書き出し
-silent update
-call the_note#new_orphan()
-stopinsert
-let s:o = expand('%:t:r')
-call setline(line('.'), 'ふと思ったこと')
-silent update
-call Ok(empty(s:ups_in_test(Body(s:o))), '\o は up なし')
 " 8k. 日記は特別扱い: 新しい子は日記より下に入る
 call writefile(['# index', '', 'down:', '[日記](' . s:group . '.md)', '[G](' . s:g . '.md)'], g:the_note_dir . '/index.md')
 %bwipeout!
@@ -246,20 +212,18 @@ let s:il = Body('index')
 call Ok(s:il[3:5] ==# ['[日記](' . s:group . '.md)', '[新しいグループ](' . expand('%:t:r') . '.md)', '[G](' . s:g . '.md)'], '日記の下に入る: ' . string(s:il))
 
 " 8l. グループ: YAML・置き場所・context/group
-function! s:mkgroup(title) abort
-  call the_note#new_group()
-  stopinsert
-  call the_note#set_title(a:title)
-  silent update
-  return expand('%:t:r')
+function! s:mkgroup(title, ...) abort
+  let l:id = the_note#create_group(a:title, a:0 ? a:1 : 'index')
+  execute 'edit ' . fnameescape(g:the_note_dir . '/' . l:id . '.md')
+  return l:id
 endfunction
 silent! update
 %bwipeout!
 call writefile(['# index', '', 'down:', '[日記](' . s:group . '.md)'], g:the_note_dir . '/index.md')
 TheNoteIndex
 let s:g1 = s:mkgroup('G1')
-let s:topic = matchstr(Body(s:g1)[5], '\d\{14}')
-call Ok(index(Body('index'), '[トピックインデックス](' . s:topic . '.md)') >= 0, '分類の入口を作る')
+
+call Ok(index(Body('index'), '[G1](' . s:g1 . '.md)') >= 0, '分類グループは index の直下')
 call Ok(Body(s:g1)[0:4] ==# ['---', 'type: group', '---', '# G1', 'group:'], '\g はグループ: ' . string(Body(s:g1)))
 call Ok(getline(1) ==# '# G1' && !&modified, 'YAML は画面に出ない: ' . getline(1))
 call setline(line('$') + 1, 'メモ')
@@ -273,6 +237,8 @@ call the_note#toggle_yaml()
 call Ok(getline(1) ==# '# G1', '\y で隠す')
 $delete _
 silent update
+call append(line('$'), '')
+call cursor(line('$'), 1)
 call feedkeys("i\<C-d>\<Esc>", 'tx')
 call Ok(getline('.') =~# strftime('%Y-%m-%d'), 'Ctrl+D で日付: ' . getline('.'))
 undo
@@ -282,17 +248,17 @@ TheNoteIndex
 call the_note#new_child(0, 'N1')
 stopinsert
 let s:n1 = expand('%:t:r')
-call Ok(index(Body('index'), '[日記](' . s:group . '.md)') >= 0 && index(Body('index'), '[トピックインデックス](' . s:topic . '.md)') >= 0, 'index は日記と分類の入口')
-call Ok(Body(s:topic)[-2:] ==# ['[G2](' . s:g2 . '.md)', '[G1](' . s:g1 . '.md)'], '分類グループはトピックインデックスの下で新しい順: ' . string(Body(s:topic)))
+call Ok(index(Body('index'), '[日記](' . s:group . '.md)') >= 0 && index(Body('index'), '[G2](' . s:g2 . '.md)') >= 0, 'index は日記と分類グループ')
+call Ok(index(Body('index'), '[G2](' . s:g2 . '.md)') < index(Body('index'), '[G1](' . s:g1 . '.md)'), '分類グループは index の下で新しい順: ' . string(Body('index')))
 call Ok(Body(s:n1)[1:2] ==# ['group:', '[index](index.md)'], 'グループの親は group:')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
-let s:s1 = s:mkgroup('S1')
+let s:s1 = s:mkgroup('S1', s:g1)
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
 call the_note#new_child(0, 'N2')
 stopinsert
 let s:n2 = expand('%:t:r')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
-let s:s2 = s:mkgroup('S2')
+let s:s2 = s:mkgroup('S2', s:g1)
 let s:gl = Body(s:g1)
 call Ok(s:gl[index(s:gl, 'down:') + 1 :] ==# ['[S2](' . s:s2 . '.md)', '[S1](' . s:s1 . '.md)', '', '[N2](' . s:n2 . '.md)'], '小グループはノートの上: ' . string(s:gl))
 " ふつうのノートの親は context:、グループの親は group:
@@ -305,13 +271,6 @@ call writefile(['# 古い', 'up:', '[G1](' . s:g1 . '.md)', '', '本文'], g:the
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000000.md')
 silent write
 call Ok(Body('20000101000000')[0:4] ==# ['# 古い', 'group:', '[G1](' . s:g1 . '.md)', '', '本文'], '古い up: → group: ' . string(Body('20000101000000')))
-" グループにする / やめる
-execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:n1 . '.md')
-TheNoteGroup
-call Ok(Body(s:n1)[0:2] ==# ['---', 'type: group', '---'], ':TheNoteGroup でグループに')
-call Ok(Body(s:n2)[1:3] ==# ['group:', '[N1](' . s:n1 . '.md)', '[G1](' . s:g1 . '.md)'], '子の親の分け直し: ' . string(Body(s:n2)))
-TheNoteGroup
-call Ok(Body(s:n1)[0] ==# '# N1', 'グループをやめる')
 %bwipeout!
 
 " 8m. 無いノートへのリンクは消える・一覧
@@ -361,21 +320,22 @@ call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_d
 let s:deep = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
 call system(s:py . ' act ' . shellescape(s:st) . ' deep')
 let s:flat = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
-call Ok(s:deep =~# 'みかん' && s:deep !~# 'りんご', '小グループも含む・全文で絞る: ' . s:deep)
+call Ok(s:deep =~# 'みかん', '小グループも含む・周辺の文章（上下）でも探す: ' . s:deep)
 call Ok(s:flat =~# 'みかん', '日付ノートの印は直下にも出る: ' . s:flat)
 " gs / \l の通常検索では自分自身（印も含む）を出さない
 for s:mode in [0, 1, 2]
-  call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' * ' . s:mode . ' 0 0 ' . s:jid)
+  call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . shellescape('*') . ' ' . s:mode . ' 0 0 ' . s:jid)
   let s:all = system(s:py . ' list ' . shellescape(s:st) . ' ""')
-  call Ok(stridx(s:all, "\t" . s:jid . "\t") < 0, '全体検索で自分を除外: ' . s:all)
-  call Ok(stridx(s:all, "group\t" . s:group . "\t") >= 0, '全体検索にグループを含める: ' . s:all)
+  call Ok(stridx(s:all, "note\t" . s:jid . "\t") < 0 && stridx(s:all, "group\t" . s:jid . "\t") < 0, '全体検索で自分のノートを除外: ' . s:all)
+  call Ok(s:mode == 0 || stridx(s:all, "mark\t" . s:jid . "\t") >= 0, '全体検索でも自分の印は出す(mode ' . s:mode . '): ' . s:all)
+  call Ok(stridx(s:all, "group\t" . s:g1 . "\t") >= 0, '全体検索にグループを含める: ' . s:all)
   call system(s:py . ' act ' . shellescape(s:st) . ' rel')
   let s:all = system(s:py . ' list ' . shellescape(s:st) . ' ""')
-  call Ok(stridx(s:all, "\t" . s:jid . "\t") < 0, '関係表示でも自分を除外: ' . s:all)
+  call Ok(stridx(s:all, "note\t" . s:jid . "\t") < 0, '関係表示でも自分のノートを除外: ' . s:all)
   call system(s:py . ' act ' . shellescape(s:st) . ' rel')
   call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:group . ' ' . s:mode . ' 1 0 ' . s:jid)
   let s:scoped = system(s:py . ' list ' . shellescape(s:st) . ' ""')
-  call Ok(stridx(s:scoped, "\t" . s:jid . "\t") < 0, '範囲内でも自分を除外: ' . s:scoped)
+  call Ok(stridx(s:scoped, "note\t" . s:jid . "\t") < 0, '範囲内でも自分のノートを除外: ' . s:scoped)
 endfor
 " \m / \k は self を指定しないので自分の印を表示する
 call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:jid . ' 1 0')
@@ -488,13 +448,13 @@ let s:st = tempname()
 call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:jid . ' 1 0 0 "" ownmarks')
 let s:own = system(s:py . ' list ' . shellescape(s:st) . ' みかん')
 call Ok(s:own =~# 'みかん' && s:own !~# 'りんご', 'mg の印検索')
-call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' * 0 0 0 "" groupadd')
+call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . shellescape('*') . ' 0 0 0 "" groupadd')
 let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
 call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
 call delete(s:st)
 call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
-call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gL', 'n') =~# 'link_here', 'リンク操作の g 系キー')
-call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>d', 'n')), 'gj は今日のジャーナリング、旧 d は廃止')
+call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gk', 'n') =~# 'link_here', 'リンク操作の g 系キー')
+call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
 " 12. リンク付き印の分類・移動と URL の表示
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
 call append(5, ['', '### [途中まとめ](' . s:a . '.md)', '', 'https://example.org/a_b_c', '普通の _italic_', ''])

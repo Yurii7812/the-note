@@ -263,7 +263,9 @@ def create(v, notes, title, body, parents, yaml):
     y = ['---'] + [f'{k}: {val}' for k, val in yaml.items()] + ['---'] if yaml else []
     head = head_lines(notes, [p for p in parents if p in notes])
     lines = y + [f'# {title}'] + head + [''] + (body.rstrip('\n').split('\n') if body.strip() else []) + ['']
-    write_lines(os.path.join(v, i + '.md'), lines)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    write_lines(os.path.join(v, i + '.md'), lines + [''])
     return i
 
 

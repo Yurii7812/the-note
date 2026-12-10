@@ -34,20 +34,25 @@ def save_state(p, s):
 
 
 def marks_of(n):
-    """[(行番号 1 から, 印の文, 範囲の文)]。印は本文のあとに来て、手前の本文（前の印のあと〜この印）を指す"""
+    """[(行番号 1 から, 印の文, 周辺の文)]。印は本文のあとに来て、手前の本文を指す。
+    探すときの周辺は上下両方（前の印のあと〜次の印の手前）"""
     end = tn.tail_start(n.lines)
     start = n.head[1] if n.head != (0, 0) else next(
         (k + 1 for k in range(n.ylen, end) if n.lines[k].startswith('# ')), n.ylen)
-    out = []
+    found = []
     k = n.ylen
     while k < end:
         m = tn.MARK.match(n.lines[k])
         if m and not tn.in_meta(n.lines, k):
-            out.append((k + 1, tn.mark_label(m.group(1)), '\n'.join(n.lines[start:k + 1])))
-            start = tn.meta_end(n.lines, k) + 1
-            k = start
+            found.append((k, tn.mark_label(m.group(1)), tn.meta_end(n.lines, k)))
+            k = found[-1][2] + 1
             continue
         k += 1
+    out = []
+    for i, (k, t, me) in enumerate(found):
+        lo = start if i == 0 else found[i - 1][2] + 1
+        hi = found[i + 1][0] if i + 1 < len(found) else end
+        out.append((k + 1, t, '\n'.join(n.lines[lo:hi])))
     return out
 
 
@@ -244,6 +249,19 @@ def group_rows(s, q, notes, pos, neg, query):
         hidden |= descendants(notes, x)   # 選んだものの中へは移せない
     ch = children_map(notes)
     out = []
+    if not query and s['special'] == 'grouporg':
+        def walk(i, depth, path):
+            for c in sorted(ch.get(i, []), reverse=True):
+                g = notes.get(c)
+                if not g or not group_ok(g, hidden) or c in path:
+                    continue
+                cnt = len([k for k in ch.get(c, []) if k in notes and not notes[k].is_group]) + len(group_marks(notes, c))
+                subs = len([k for k in ch.get(c, []) if k in notes and group_ok(notes[k], hidden)])
+                tail = f'  {DIM}ノート・印 {cnt}' + (f' ／ 小グループ {subs}' if subs else '') + OFF
+                out.append(('group', c, 1, '　' * depth + ('└ ' if depth else '') + f'{YEL}▣ {g.title}{OFF}{tail}'))
+                walk(c, depth + 1, path | {c})
+        walk(sc, 0, {sc})
+        return out
     if not query:
         for c in sorted(ch.get(sc, []), reverse=True):
             g = notes.get(c)
@@ -350,8 +368,6 @@ def rows(s, q, notes=None):
         order.remove(notes[s['scope']])
         order.insert(0, notes[s['scope']])
     for n in order:
-        if n.id == me:
-            continue
         mine = n.id in item_ids
         ms = [m for m in reversed(marks_of(n)) if mine or m[0] in gm.get(n.id, ())] if mode or rel else []
         if query:
@@ -377,7 +393,8 @@ def rows(s, q, notes=None):
                 out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
                 for c in mark_kids.get((n.id, anchor(t)), []):
                     out.append(('note', c.id, 1, f'        {DIM}↳{OFF} {hl(c.title, pos)}'))
-    out = [r for r in out if r[1] != me]
+    # 自分のノート自身は出さない。自分の印は出す（同じノートの印へのリンクのため）
+    out = [r for r in out if r[1] != me or r[0] == 'mark']
     if query and not rel:
         def priority(r):
             kind, i, line, _ = r
@@ -418,9 +435,15 @@ def do_header(s):
     if s.get('special') in GROUP_SPECIALS:
         notes = tn.load(s['vault'])
         sc = s['scope'] if s['scope'] in notes and notes[s['scope']].is_group else 'index'
-        what = {'groupadd': '分類先', 'grouporg': '整理するグループ', 'grouppick': '移す先'}[s['special']]
-        multi = '  C-Space 複数' if s.get('multi') else ''
-        print(f'{BLD}{what}: {path_of(notes, dict(s, scope=sc))}{OFF}\n{DIM}→ 中へ  ← 上へ  文字を打つと全体から検索  ＋ で新しく作る{multi}{OFF}')
+        where = path_of(notes, dict(s, scope=sc))
+        if s['special'] == 'grouporg':
+            print(f'{BLD}グループの整理{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n'
+                  f'{DIM}Ctrl+Space … 選ぶ（複数可）   Enter … 選んだものの操作（移す・統合・解体・改名・まとめる）\n'
+                  f'→ … その中だけ見る   ← … 上へ   名前を打つ … 検索   新しい名前なら一番上の ＋ で作る{OFF}')
+        else:
+            what = {'groupadd': '印を載せるグループ', 'grouppick': '移す先のグループ'}[s['special']]
+            print(f'{BLD}{what}{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n'
+                  f'{DIM}Enter … 決める   → … 中へ   ← … 上へ   名前を打つ … 検索   新しい名前なら一番上の ＋ で作る{OFF}')
         return
     if s.get('special'):
         print('分類先を検索（名前優先）' if s['special'] == 'groupadd' else 'このノートの印を検索（印の名前優先）')

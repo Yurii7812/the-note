@@ -11,7 +11,7 @@
 "   [子の題](20261210153012.md)
 "
 " context:（ふつうのノートの親）と group:（所属するグループ）は人が書く（相手がグループかで自動で振り分ける）。
-" グループは先頭の YAML に type: group（ふだんは隠す。\\y で出す）。down: から下（ファイルの最後）はプログラムが書く。
+" グループは先頭の YAML に type: group（ふだんは隠す。gy で出す）。down: から下（ファイルの最後）はプログラムが書く。
 
 " ノートの id は14桁のタイムスタンプ。index だけは index.md
 let s:id_pat = '\(\d\{14}\|index\)'
@@ -561,6 +561,7 @@ endfunction
 " backlinks: の下に書いた文字（リンクでない行）は消さず、本文の最後（down: の前）へ移す
 function! s:rescue_tail(lines) abort
   let l:b = s:back_start(a:lines)
+  if l:b < 0 | let l:b = s:down_start(a:lines) | endif
   if l:b < 0 | return a:lines | endif
   let l:text = filter(a:lines[l:b + 1 :], 'v:val !~# "^\\s*$" && empty(s:links_in([v:val]))')
   if empty(l:text) | return a:lines | endif
@@ -737,7 +738,9 @@ endfunction
 
 function! s:store(id, new) abort
   let l:p = s:path(a:id)
-  let l:new = a:new
+  " 終わりの余分な空行は書かない（ファイルは最後の行と改行1つで終わる）
+  let l:new = copy(a:new)
+  while len(l:new) > 1 && l:new[-1] =~# '^\s*$' | call remove(l:new, -1) | endwhile
   let l:b = bufnr(l:p)
   if l:b > 0 && bufloaded(l:b) && getbufvar(l:b, '&modified')
     " 書きかけのバッファはバッファだけ直す（保存は利用者がする）
@@ -768,57 +771,38 @@ function! the_note#setup() abort
   let b:the_note_links = s:body_links(getline(1, '$'))
   let b:the_note_mark_heads = s:mark_heads(getline(1, '$'))
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
-  nnoremap <buffer><silent> <Leader>n :call the_note#new_note()<CR>
-  nnoremap <buffer><silent> <Leader>l :call the_note#insert_link()<CR>
-  xnoremap <buffer><silent> <Leader>l :<C-u>call the_note#link_selection()<CR>
-  nnoremap <buffer><silent> <Leader>k :call the_note#link_here()<CR>
-  xnoremap <buffer><silent> <Leader>k :<C-u>call the_note#link_selection(1)<CR>
-  nnoremap <buffer><silent> <Leader>f :call the_note#find()<CR>
-  nnoremap <buffer><silent> <Leader>t :call the_note#panel_toggle()<CR>
   nnoremap <buffer><silent> nt        :call the_note#retitle(0)<CR>
-  nnoremap <buffer><silent> <Leader>p :call the_note#paste_links()<CR>
-  nnoremap <buffer><silent> yn        :call the_note#yank_link()<CR>
   nnoremap <buffer><silent> nT        :call the_note#retitle(1)<CR>
   nnoremap <buffer><silent> <Tab>     :call the_note#jump_link(1)<CR>
   nnoremap <buffer><silent> <S-Tab>   :call the_note#jump_link(0)<CR>
   nnoremap <buffer><silent> <BS>      :call the_note#go_back()<CR>
-  nnoremap <buffer><silent> <Leader>. :call the_note#go_forward()<CR>
   nnoremap <buffer><silent> _         :call the_note#go_previous()<CR>
   nnoremap <buffer><silent> <CR>      :call the_note#follow()<CR>
-  nnoremap <buffer><silent> <Leader>? :call the_note#help()<CR>
-  nnoremap <buffer><silent> <Leader>a :call the_note#orphans()<CR>
-  nnoremap <buffer><silent> <Leader>g :call the_note#new_group()<CR>
-  nnoremap <buffer><silent> <Leader>y :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> gs        :call the_note#browse_open()<CR>
-  nnoremap <buffer><silent> <Leader>m :call the_note#browse_marks()<CR>
-  nnoremap <buffer><silent> <Leader>j :call the_note#journal()<CR>
   nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
   nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
   nnoremap <buffer><silent> mg        :call the_note#mark_to_group()<CR>
   nnoremap <buffer><silent> rg        :call the_note#grep_body()<CR>
-  nnoremap <buffer><silent> <Leader>v :call the_note#paste_clipboard('p')<CR>
-  nnoremap <buffer><silent> <Leader>V :call the_note#paste_clipboard('P')<CR>
-  " ノート操作は g で統一。旧 Leader キーは互換のため残す（\d だけ廃止）。
+  " ノート操作は g で統一（Leader キーは使わない）。
   nnoremap <buffer><silent> gn :call the_note#new_note()<CR>
+  xnoremap <buffer><silent> gn :<C-u>call the_note#new_from_selection()<CR>
   nnoremap <buffer><silent> gl :call the_note#insert_link()<CR>
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   nnoremap <buffer><silent> gk :call the_note#link_here()<CR>
   xnoremap <buffer><silent> gk :<C-u>call the_note#link_selection(1)<CR>
-  nnoremap <buffer><silent> gm :call the_note#browse_marks()<CR>
+  nnoremap <buffer><silent> gm :call the_note#open#current()<CR>
   nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
   nnoremap <buffer><silent> gr :call the_note#grep_body()<CR>
-  nnoremap <buffer><silent> gt :call the_note#new_group()<CR>
-  nnoremap <buffer><silent> gp :call the_note#paste_links()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> g. :call the_note#go_forward()<CR>
-  nnoremap <buffer><silent> gY :call the_note#yank_link()<CR>
-  nnoremap <buffer><silent> gP :call the_note#panel_toggle()<CR>
+  nnoremap <buffer><silent> gt :call the_note#panel_toggle()<CR>
+  nnoremap <buffer><silent> gp :call the_note#paste_clipboard('p')<CR>
+  nnoremap <buffer><silent> gP :call the_note#paste_clipboard('P')<CR>
+  nnoremap <buffer><silent> go :call the_note#browse_marks()<CR>
   nnoremap <buffer><silent> gx :call the_note#open#current()<CR>
-  nnoremap <buffer><silent> zl        :call the_note#rename_link(0)<CR>
-  nnoremap <buffer><silent> zL        :call the_note#rename_link(1)<CR>
   " スワップは作らず、こまめに自動で保存する。外（AI など）で書き換えられたら黙って読み直す
   setlocal noswapfile autoread
   augroup the_note_buffer
@@ -856,10 +840,10 @@ function! the_note#help() abort
     return
   endif
   let l:sections = [
-        \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ノート・印を検索して開く'], ['gr / rg', '全文検索'], ['gm', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類'], ['gt', '小グループを作る'], ['gz', 'グループを整理（移す・統合・解体・改名）'], ['ga', '未所属ノート一覧']]],
-        \ ['ノート・リンク', [['gn', 'ノートを作る（子・親・印の子など）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'リンクを検索して追加'], ['gk', 'このノートの印へのリンク'], ['gY / gp', 'リンクをコピー・貼り付け'], ['zl / zL', 'リンクの表示名を変更'], ['go', '未所属ノートを作る']]],
-        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['\v / \V', 'クリップボードから貼り付け'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gx', '外部アプリで開く'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ノート・印を検索して開く'], ['gr / rg', '全文検索'], ['go', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
+        \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類（その場で新しいグループも作れる）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'リンクを検索して追加（このノートの印も出る）'], ['gk', 'このノートの印へのリンク']]],
+        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['\v / \V', 'クリップボードから貼り付け'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -1021,7 +1005,7 @@ function! s:create(title, parent, ...) abort
     let l:lines += s:head_lines([a:parent], a:0 > 1 && a:2 !=# ''
           \ ? {a:parent: [substitute(a:2, '[][]', '', 'g'), s:anchor(a:2)]} : {})
   endif
-  call writefile(l:lines + ['', ''], s:path(l:id))
+  call writefile(l:lines + [''], s:path(l:id))
   if a:parent !=# ''
     call s:update(a:parent)
   endif
@@ -1084,44 +1068,9 @@ function! the_note#jump_link(forward) abort
   call search(s:link_pat, a:forward ? 'W' : 'bW')
 endfunction
 
-" with_link = 1 なら、カーソル行の直下にリンクも入れる（\h）
-" 題は聞かない（あとで nt / nT で付ける）。題を渡せばそれを使う（試験用）
-" \g  今のノートの下にグループ（本文を書かないノート）を作る
-function! the_note#new_group() abort
-  let l:self = expand('%:t:r')
-  let l:parent = s:is_group(l:self) && l:self !=# 'index' && s:title(l:self) !=# '日記' ? l:self : s:topic_root()
-  let l:id = s:create('', l:parent, 1)
-  call s:open(l:id)
-  call s:goto_body_end()
-  echo 'グループを作りました。題は nt で'
-endfunction
-
-" :TheNoteGroup  今のノートをグループにする / やめる
-function! the_note#toggle_group() abort
-  let l:id = expand('%:t:r')
-  let l:lines = s:full_lines(bufnr('%'))
-  let l:n = s:yaml_len(l:lines)
-  if s:is_group(l:id) && l:id !=# 'index'
-    let l:yaml = filter(l:lines[1 : l:n - 2], 'trim(v:val) !=# "type: group"')
-    let l:new = (empty(l:yaml) ? [] : ['---'] + l:yaml + ['---']) + l:lines[l:n :]
-    let l:msg = 'グループをやめました'
-  elseif l:n > 0
-    let l:new = l:lines[: l:n - 2] + ['type: group'] + l:lines[l:n - 1 :]
-    let l:msg = 'グループにしました'
-  else
-    let l:new = ['---', 'type: group', '---'] + l:lines
-    let l:msg = 'グループにしました'
-  endif
-  if !get(b:, 'the_note_show_yaml', 0)
-    let b:the_note_yaml = []
-  endif
-  call s:set_buffer(bufnr('%'), l:new)
-  silent write
-  " 子の context: / group: を振り分け直す
-  for l:c in s:children(l:id)
-    call s:update(l:c)
-  endfor
-  echo l:msg
+" グループを作る（gz の画面や試験から）。parent の下に。作ったグループの ID を返す
+function! the_note#create_group(title, ...) abort
+  return s:create(a:title, a:0 ? a:1 : s:topic_root(), 1)
 endfunction
 
 " 先頭の YAML は画面から外して b:the_note_yaml に覚える（一切表示しない）。保存のときだけファイルに戻す。\y で出す・隠す
@@ -1185,30 +1134,21 @@ function! the_note#toggle_yaml() abort
   endif
 endfunction
 
-" \o  どこにも所属しないノートを作る（あとで \a から、または AI がつなぐ）
-function! the_note#new_orphan() abort
-  let l:id = s:create('', '')
-  call s:open(l:id)
-  call the_note#write_at_end()
-endfunction
-
 " \h は関係も聞く（d: 子 / u: 親 / o: 本文のリンクだけ。Enter は d）。a:2 で関係を渡せば聞かない
 " \n  何を作るか聞く: Enter 子 / m 印の子 / h 子＋この下にリンク / u 親 / o 本文のリンクだけ
 function! the_note#new_note() abort
-  echo '作る  Enter: 子  m: 印の子  h: 子＋この下にリンク  u: 親  o: 本文のリンクだけ  （q / Esc: やめる）'
-  let l:c = getcharstr()
-  redraw
-  if l:c ==# "\r" || l:c ==# "\<CR>" || l:c ==# 'd'
-    call the_note#new_child(0, '', 'd')
-  elseif l:c ==# 'h'
-    call the_note#new_child(1, '', 'd')
-  elseif l:c ==# 'u' || l:c ==# 'o'
-    call the_note#new_child(1, '', l:c)
-  elseif l:c ==# 'm'
-    call s:pick_mark()
+  " 印の行なら、その印の子。ふつうは子ノートを作って、カーソル行の下にリンクを入れる
+  if s:mark_text(getline('.')) !=# '' && !s:in_meta(getline(1, '$'), line('.') - 1)
+    call the_note#new_mark_child(line('.'))
   else
-    echo 'やめました'
+    call the_note#new_child(1, '', 'd')
   endif
+endfunction
+
+" 選んだ文字を題にした子ノートを作り、その文字をリンクにする
+function! the_note#new_from_selection() abort
+  if !s:capture_sel() | return | endif
+  call the_note#link_selection_apply('+', trim(s:sel.text), 'd')
 endfunction
 
 " このノートの印から選ぶ（カーソルの話の印＝カーソルの行かそれより下で一番近い印が先頭）
@@ -1247,7 +1187,7 @@ endfunction
 
 function! the_note#new_child(with_link, ...) abort
   let l:self = expand('%:t:r')
-  let l:rel = a:0 >= 2 ? a:2 : (a:with_link && !a:0 ? s:ask_rel('d') : 'd')
+  let l:rel = a:0 >= 2 ? a:2 : 'd'
   if l:rel ==# '' | return | endif
   let l:id = s:create(a:0 ? a:1 : '', l:rel ==# 'd' ? l:self : '')
   if a:with_link
@@ -1264,7 +1204,7 @@ endfunction
 function! s:ensure_index() abort
   if !filereadable(s:path('index'))
     if !isdirectory(s:dir()) | call mkdir(s:dir(), 'p') | endif
-    call writefile(['# index', '', ''], s:path('index'))
+    call writefile(['# index', ''], s:path('index'))
   endif
 endfunction
 
@@ -1575,8 +1515,14 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     return
   endif
   if a:ctx.purpose ==# 'grouporg'
-    let l:ids = map(filter(copy(l:rows), 'v:val[0] ==# "group"'), 'v:val[1]')
-    if !empty(l:ids) | call s:org_menu(l:ids) | endif
+    let l:ids = uniq(sort(map(filter(copy(l:rows), 'v:val[0] ==# "group"'), 'v:val[1]')))
+    let l:new = filter(copy(l:rows), 'v:val[0] ==# "new"')
+    if !empty(l:new)
+      " 「＋ 新しいグループ」: 今見ている階層の下に作る。選んだグループがあれば、その中に入れる
+      call s:org_run(['make', join(l:ids, ','), l:q, l:new[0][1]])
+    elseif !empty(l:ids)
+      call s:org_menu(l:ids)
+    endif
     return
   endif
   if a:ctx.purpose ==# 'grouppick'
@@ -1632,7 +1578,7 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     call cursor(l:at + len(l:rows), 1)
     return
   endif
-  call s:place(map(copy(l:rows), 'v:val[1]'), a:0 > 1 ? a:2 : s:ask_where(len(l:rows)))
+  call s:place(map(copy(l:rows), 'v:val[1]'), 'h')
 endfunction
 
 " カーソルのある話の印。印は本文のあとに来るので、カーソルの行かそれより下で一番近い印
@@ -1781,18 +1727,23 @@ endfunction
 " 選んだ文字で探す。既存のノートを選べばリンクに、「＋ 新しく作る」なら
 " 選んだ文字を題にしたノートを作ってリンクに。そのあと関係を聞く
 
-function! the_note#link_selection(...) abort
+" 選んだ範囲（1行の中だけ）を s:sel に覚える。使えなければ 0
+function! s:capture_sel() abort
   let [l:l1, l:c1] = getpos("'<")[1:2]
   let [l:l2, l:c2] = getpos("'>")[1:2]
   if l:l1 != l:l2
     echohl WarningMsg | echo '1行の中だけ選んでください' | echohl None
-    return
+    return 0
   endif
   let l:line = getline(l:l1)
   let l:end = l:c2 - 1 + len(matchstr(l:line[l:c2 - 1 :], '.'))
   let s:sel = {'buf': bufnr('%'), 'lnum': l:l1, 'start': l:c1 - 1, 'end': l:end,
         \ 'text': l:line[l:c1 - 1 : l:end - 1]}
-  if trim(s:sel.text) ==# '' | return | endif
+  return trim(s:sel.text) !=# ''
+endfunction
+
+function! the_note#link_selection(...) abort
+  if !s:capture_sel() | return | endif
   if a:0 && a:1
     silent! update
     call the_note#browse#start('visual', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'query': '', 'only_marks': 1})
@@ -1805,8 +1756,7 @@ endfunction
 function! s:link_selection_done(id) abort
   if bufnr('%') != s:sel.buf | return | endif
   let l:new = a:id ==# '+'
-  let l:rel = s:ask_rel(l:new ? 'd' : 'o')
-  if l:rel ==# '' | return | endif
+  let l:rel = l:new ? 'd' : 'o'
   call the_note#link_selection_apply(a:id, l:new ? trim(s:pk.query) : '', l:rel)
 endfunction
 
@@ -1826,17 +1776,6 @@ function! the_note#link_selection_apply(id, title, rel) abort
   silent write
 endfunction
 
-" 関係を聞く: d = down（相手が子）/ u = up（相手が親）/ o = 本文のリンクだけ
-function! s:ask_rel(default) abort
-  let l:names = {'d': 'd', 'u': 'u', 'o': 'o'}
-  echo '関係  d: down（子）  u: 親  o: 本文のリンクだけ  （Enter: ' . a:default . '  q / Esc: やめる）'
-  let l:c = getcharstr()
-  redraw
-  if l:c ==# "\<CR>" || l:c ==# "\r" | return a:default | endif
-  if !has_key(l:names, l:c) | echo 'やめました' | endif
-  return get(l:names, l:c, '')
-endfunction
-
 " 今のノートと相手の関係を書く（d: 相手の up に自分・u: 自分の up に相手）
 function! s:relate(id, rel) abort
   let l:self = expand('%:t:r')
@@ -1852,69 +1791,12 @@ function! s:relate(id, rel) abort
   endif
 endfunction
 
-" \p  ヤンク（コピー）したリンクを全部、置き場所を選んで足す
-" 置き場所を渡せば聞かない（試験用）
-function! the_note#paste_links(...) abort
-  let l:ids = []
-  let l:text = getreg('"')
-  let l:found = s:links_in(split(l:text, "\n"))
-  call substitute(l:text, '\<' . s:id_pat . '\.md\>', '\=add(l:found, submatch(1))', 'g')
-  for l:id in l:found
-    if index(l:ids, l:id) < 0 && filereadable(s:path(l:id))
-      call add(l:ids, l:id)
-    endif
-  endfor
-  if empty(l:ids)
-    echohl WarningMsg | echo 'ヤンクしたものにノートのリンクがありません（yn で今のノートのリンクをヤンクできます）' | echohl None
-    return
-  endif
-  call s:place(l:ids, a:0 ? a:1 : s:ask_where(len(l:ids)))
-endfunction
-
-" yn  今のノートのリンクをヤンクする
-function! the_note#yank_link() abort
-  let l:link = s:link(expand('%:t:r'))
-  call setreg('"', l:link . "\n", 'V')
-  if executable('wl-copy')
-    call system('wl-copy', l:link)
-  endif
-  echo 'ヤンク: ' . l:link
-endfunction
-
-function! s:ask_where(...) abort
-  let l:n = a:0 ? '（' . a:1 . ' 件）' : ''
-  echo '置き場所' . l:n . '  h: 本文のこの下  u: 親  d: down  （q / Esc: やめる）'
-  let l:c = getcharstr()
-  redraw
-  if index(['h', 'u', 'd'], l:c) < 0 | echo 'やめました' | return '' | endif
-  return l:c
-endfunction
-
 function! s:place(ids, where) abort
-  let l:self = expand('%:t:r')
-  let l:ids = filter(copy(a:ids), 'v:val !=# l:self')
-  if a:where ==# '' || empty(l:ids) | return | endif
-  if a:where ==# 'h'
-    let l:at = s:link_anchor()
-    call append(l:at, map(copy(l:ids), 's:link(v:val)'))
-    call cursor(l:at + len(l:ids), 1)
-  elseif a:where ==# 'u'
-    let l:new = s:add_ups(getline(1, '$'), l:ids)
-    let l:view = winsaveview()
-    call s:set_buffer(bufnr('%'), l:new)
-    call winrestview(l:view)
-    silent write
-  else
-    for l:t in l:ids
-      let l:old = s:read(l:t)
-      let l:new = s:add_ups(l:old, [l:self])
-      if l:new !=# l:old
-        call s:store(l:t, l:new)
-      endif
-    endfor
-    silent write
-  endif
-  echo {'h': '本文に', 'u': 'up に', 'd': 'down に'}[a:where] . ' ' . len(l:ids) . ' 件足しました'
+  let l:ids = filter(copy(a:ids), 'v:val !=# expand("%:t:r")')
+  if empty(l:ids) | return | endif
+  let l:at = s:link_anchor()
+  call append(l:at, map(copy(l:ids), 's:link(v:val)'))
+  call cursor(l:at + len(l:ids), 1)
 endfunction
 
 " up: にリンクを足した中身を返す（すでにあるものは足さない。up: が無ければ題の下に作る）
@@ -1923,10 +1805,6 @@ function! s:add_ups(lines, ids) abort
   let l:add = filter(copy(a:ids), 'index(l:have, v:val) < 0')
   if empty(l:add) | return copy(a:lines) | endif
   return s:with_ups(a:lines, l:have + l:add)
-endfunction
-
-function! the_note#find() abort
-  call s:pick('開く: ', {id -> s:open(id)})
 endfunction
 
 " ---------------------------------------------------------------- up/down の窓（\t）
@@ -2117,24 +1995,6 @@ augroup END
 
 " ---------------------------------------------------------------- \a 未所属（up の無いノート）
 
-function! the_note#orphans() abort
-  let l:ids = filter(reverse(s:all_ids()),
-        \ {_, id -> id !=# 'index' && s:title(id) !=# 'AI向けマニュアル' && empty(s:ups_in(s:read(id)))})
-  if empty(l:ids)
-    echo '未所属のノートはありません'
-    return
-  endif
-  let l:items = []
-  for l:id in l:ids
-    let l:lines = s:read(l:id)
-    let l:body = filter(s:body_in(l:lines), 'v:val !~# "^\\s*$" && v:val !~# "^#\\( \\|$\\)"')
-    let l:t = s:title_in(l:lines, l:id)
-    call add(l:items, [l:id, (l:t ==# l:id ? '（題なし）' : l:t)
-          \ . (empty(l:body) ? '' : '  ' . strcharpart(trim(l:body[0]), 0, 40))])
-  endfor
-  call s:pick('未所属（' . len(l:ids) . '）: ', {id -> s:open(id)}, l:items)
-endfunction
-
 " ---------------------------------------------------------------- gs 本文の全文検索
 
 function! the_note#grep_body() abort
@@ -2212,32 +2072,3 @@ function! the_note#paste_clipboard(how) abort
 endfunction
 
 " ---------------------------------------------------------------- zl / zL リンクの表示名を変える
-
-function! the_note#rename_link(keep) abort
-  let l:all = getline(1, '$')
-  let l:r = s:up_range(l:all)
-  let l:d = s:down_start(l:all)
-  let l:i = line('.') - 1
-  if (!empty(l:r) && l:i >= l:r[0] && l:i <= l:r[1]) || (l:d >= 0 && l:i >= l:d)
-    echo 'up と down の名前は、相手の題で決まります（題は相手のノートで nt / nT）'
-    return
-  endif
-  let l:line = getline('.')
-  let l:col = col('.') - 1
-  let l:start = 0
-  while 1
-    let l:m = matchstrpos(l:line, s:link_pat, l:start)
-    if l:m[1] < 0
-      echo 'カーソルの所にリンクがありません'
-      return
-    endif
-    if l:col >= l:m[1] && l:col < l:m[2] | break | endif
-    let l:start = l:m[2]
-  endwhile
-  let l:parts = matchlist(l:m[0], s:link_pat)
-  let l:name = trim(input('表示名: ', a:keep ? l:parts[1] : ''))
-  redraw
-  if l:name ==# '' | return | endif
-  call setline('.', strpart(l:line, 0, l:m[1]) . '[' . l:name . '](' . l:parts[2] . '.md)'
-        \ . strpart(l:line, l:m[2]))
-endfunction
