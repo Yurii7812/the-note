@@ -177,6 +177,35 @@ def migrate(v):
         elif n.id != root and n.is_group and n.title != '日記' and 'index' in n.parents:
             tn.set_parents(notes, n, list(dict.fromkeys(root if p == 'index' else p for p in n.parents)))
             print(f'分類: {n.title} → トピックインデックス')
+    # Normalize the topic groups into two blocks: subgroups and references.
+    notes = tn.load(str(v))
+    for g in notes.values():
+        if not g.is_group or g.id in ('index', diary):
+            continue
+        b = tn._back_at(g.lines)
+        start = tn._down_at(g.lines, b)
+        if start is None:
+            continue
+        blocks = [[], []]
+        seen = set()
+        for line in g.lines[start + 1:b]:
+            if not line.strip():
+                continue
+            m = tn.LINK.fullmatch(line.strip())
+            if not m:
+                # Leave custom content untouched rather than guessing its meaning.
+                blocks = None
+                break
+            key = (m.group(2), tn.anchor_key(m.group(3)))
+            if key in seen:
+                continue
+            seen.add(key)
+            target = notes.get(m.group(2))
+            sub = target is not None and target.is_group and not m.group(3)
+            blocks[0 if sub else 1].append(line)
+        if blocks is not None:
+            merged = blocks[0] + ([''] if all(blocks) else []) + blocks[1]
+            tn.write_lines(g.path, g.lines[:start + 1] + merged + [''] + g.lines[b:])
     notes = tn.load(str(v))
     if manual and not any(n.title == 'ジャーナリング一本化・分類の最新運用 AI' for n in notes.values()):
         tn.create(str(v), notes, 'ジャーナリング一本化・分類の最新運用 AI',
