@@ -553,6 +553,18 @@ TheNoteRebuild
 let s:gl2 = readfile(g:the_note_dir . '/' . s:gid . '.md')
 call Ok(s:gl2[2] ==# '### 印の話' && s:gl2[3] !~# '^\s*$' || s:gl2[3] ==# '', '見出しの直後に空行がない（関係がなければ本文）: ' . string(s:gl2))
 call Ok(index(s:gl2, 'down:') < 0 || s:gl2[index(s:gl2, 'down:') - 1] =~# '^###', '関係の行は見出しの直下: ' . string(s:gl2))
+" ファイルのパスをリンクにする（vault の attachments/ に取り込む。表示名は拡張子つきのファイル名）
+let s:src = fnamemodify(g:the_note_dir, ':h') . '/教科書 稼ぎ方.html'
+call writefile(['<p>x</p>'], s:src)
+let s:fl = the_note#file_links(s:src)
+call Ok(s:fl ==# ['[教科書 稼ぎ方.html](attachments/教科書%20稼ぎ方.html)'], 'パスがリンクになる: ' . string(s:fl))
+call Ok(filereadable(g:the_note_dir . '/attachments/教科書 稼ぎ方.html'), 'ファイルが vault に入る')
+call Ok(the_note#file_links('file://' . substitute(s:src, ' ', '%20', 'g')) ==# s:fl, 'file:// でも同じ')
+call Ok(the_note#file_links('/no/such/file.txt') ==# [], '無いファイルは変えない')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:sid . '.md')
+call append(line('$'), [s:src])
+write
+call Ok(index(getline(1, '$'), s:fl[0]) >= 0 && index(getline(1, '$'), s:src) < 0, '保存でパスだけの行がリンクになる')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

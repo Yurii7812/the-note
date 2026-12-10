@@ -938,7 +938,7 @@ function! the_note#help() abort
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', '全体の検索（題・印・本文）'], ['go', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
         \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類（その場で新しいグループも作れる）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'リンクを検索して追加（このノートの印も出る）'], ['gk', 'このノートの印へのリンク']]],
-        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -1027,13 +1027,32 @@ function! s:relink_vault(id, from, to) abort
   endfor
 endfunction
 
+" パスだけの行（端末へドラッグ・貼り付けしたファイル）は、取り込んでリンクの行にする。コードブロックの中は除く
+function! s:convert_files(lines) abort
+  let l:code = 0
+  let l:out = []
+  for l:line in a:lines
+    if l:line =~# '^\s*```' | let l:code = !l:code | endif
+    if !l:code && l:line =~# '^\s*[''"]\=\(/\|\~/\|file://\)'
+      let l:links = the_note#file_links(l:line)
+      if len(l:links) == 1
+        call add(l:out, l:links[0])
+        continue
+      endif
+    endif
+    call add(l:out, l:line)
+  endfor
+  return l:out
+endfunction
+
 function! s:before_write() abort
   let l:id = expand('%:t:r')
   if s:is_group(l:id) && s:group_name_taken(s:title_in(getline(1, 30), l:id), l:id)
     throw '同じ名前のグループが既にあります'
   endif
   let l:id = expand('<afile>:t:r')
-  let l:old = getline(1, '$')
+  let l:raw = getline(1, '$')
+  let l:old = s:convert_files(l:raw)
   " down に手で書き足したリンクは、相手の up に自分を書いて本当の子にする
   let l:known = get(b:, 'the_note_downs', [])
   for l:c in s:downs_in(l:old)
@@ -1055,7 +1074,7 @@ function! s:before_write() abort
   call s:sync_mark_heads(l:id, get(b:, 'the_note_mark_heads', l:heads), l:heads)
   let b:the_note_mark_heads = l:heads
   let l:new = s:render(l:old, s:children(l:id), s:backlinks_of(l:id), s:mark_rel(l:id))
-  if l:new !=# l:old
+  if l:new !=# l:raw
     let l:view = winsaveview()
     call s:set_buffer(bufnr('%'), l:new)
     call winrestview(l:view)
@@ -2221,7 +2240,7 @@ function! s:paste_image() abort
   endif
   let l:ext = substitute(substitute(l:type, '^image/', '', ''), '[^a-z0-9].*', '', '')
   let l:ext = l:ext ==# 'jpeg' ? 'jpg' : (l:ext ==# '' ? 'png' : l:ext)
-  let l:dir = the_note#vault#current() . '/attachments'
+  let l:dir = s:dir() . '/attachments'
   call mkdir(l:dir, 'p')
   let l:name = strftime('%Y%m%d%H%M%S') . '.' . l:ext
   call system(l:cmd . ' > ' . shellescape(l:dir . '/' . l:name))
@@ -2232,6 +2251,41 @@ function! s:paste_image() abort
   return '![画像](attachments/' . l:name . ')'
 endfunction
 
+" コピー（またはドラッグ）したファイルのパス・file:// を、vault の attachments/ に取り込んでリンクの行にする。
+" 表示名は拡張子つきのファイル名。ファイルでなければ空のリスト
+function! the_note#file_links(text) abort
+  let l:links = []
+  let l:dir = s:dir() . '/attachments'
+  for l:raw in split(a:text, '\r\?\n')
+    let l:p = trim(l:raw)
+    if l:p =~# '^file://'
+      let l:p = substitute(l:p[7:], '^localhost', '', '')
+      let l:p = substitute(l:p, '%\(\x\x\)', '\=nr2char("0x" . submatch(1), 1)', 'g')
+    endif
+    let l:p = substitute(l:p, '^[''"]\(.*\)[''"]$', '\1', '')
+    let l:p = substitute(l:p, '\\\(.\)', '\1', 'g')
+    let l:p = expand(l:p)
+    if l:p ==# '' || l:p !~# '^/' || !filereadable(l:p) | return [] | endif
+    call mkdir(l:dir, 'p')
+    let l:name = fnamemodify(l:p, ':t')
+    let l:dst = l:dir . '/' . l:name
+    let l:k = 0
+    " 同じ名前で中身が違うなら、番号を付けて別のファイルにする（同じ中身なら、そのファイルを使う）
+    while filereadable(l:dst) && readfile(l:dst, 'B') !=# readfile(l:p, 'B')
+      let l:k += 1
+      let l:name = fnamemodify(l:p, ':t:r') . '-' . l:k . (fnamemodify(l:p, ':e') ==# '' ? '' : '.' . fnamemodify(l:p, ':e'))
+      let l:dst = l:dir . '/' . l:name
+    endwhile
+    if !filereadable(l:dst)
+      call system('cp -- ' . shellescape(l:p) . ' ' . shellescape(l:dst))
+      if v:shell_error | return [] | endif
+    endif
+    let l:path = substitute('attachments/' . l:name, '[ ()#%]', '\=printf("%%%02X", char2nr(submatch(0)))', 'g')
+    call add(l:links, '[' . substitute(l:name, '[][]', '', 'g') . '](' . l:path . ')')
+  endfor
+  return l:links
+endfunction
+
 function! the_note#paste_clipboard(how) abort
   let l:img = s:paste_image()
   if l:img !=# ''
@@ -2240,6 +2294,18 @@ function! the_note#paste_clipboard(how) abort
     execute 'normal! "z' . a:how
     call setreg('z', l:save[0], l:save[1])
     echo '画像を保存しました: ' . l:img
+    return
+  endif
+  " ファイルマネージャでコピーしたファイル（text/uri-list）や、パスの文字
+  let l:uris = executable('wl-paste') ? system('wl-paste --type text/uri-list 2>/dev/null') : ''
+  let l:txt = executable('wl-paste') ? system('wl-paste --no-newline 2>/dev/null') : (executable('xclip') ? system('xclip -selection clipboard -o 2>/dev/null') : getreg('+'))
+  let l:files = the_note#file_links(l:uris !=# '' ? l:uris : l:txt)
+  if !empty(l:files)
+    let l:save = [getreg('z'), getregtype('z')]
+    call setreg('z', join(l:files, "\n") . "\n", 'V')
+    execute 'normal! "z' . a:how
+    call setreg('z', l:save[0], l:save[1])
+    echo 'ファイルを取り込みました: ' . join(map(copy(l:files), 'matchstr(v:val, "^\\[\\zs[^]]*")'), ', ')
     return
   endif
   if executable('wl-paste')

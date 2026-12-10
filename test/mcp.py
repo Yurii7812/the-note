@@ -104,7 +104,7 @@ def run():
         r = m.t_attach_file({'id': day, 'filename': '../写真 1.png', 'data': base64.b64encode(b'\x89PNG-test').decode()})
         files = list((p / 'attachments').glob('*'))
         assert len(files) == 1 and files[0].read_bytes() == b'\x89PNG-test' and '..' not in files[0].name, files
-        assert f'![写真 1](attachments/{files[0].name})'.replace('写真 1', files[0].stem.split('-', 1)[1]) in read(day), read(day)
+        assert files[0].name == '写真_1.png' and f'![写真_1.png](attachments/%E5%86%99%E7%9C%9F_1.png)' in read(day), read(day)
         # 全文書き換え
         m.t_write_note({'id': child, 'content': '# 参照\n\n書き換え\n'})
         assert '書き換え' in read(child) and list((p / '.the-note-backups').glob('*/' + child + '.md'))

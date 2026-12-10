@@ -626,15 +626,16 @@ def t_attach_file(a):
         d = v / 'attachments'
         d.mkdir(exist_ok=True)
         stem, ext = os.path.splitext(name)
-        target = d / (datetime.datetime.now().strftime('%Y%m%d%H%M%S') + '-' + name)
-        k = 1
-        while target.exists():
-            target = d / (f'{datetime.datetime.now():%Y%m%d%H%M%S}-{stem}-{k}{ext}')
+        target = d / name
+        k = 0
+        while target.exists() and target.read_bytes() != data:
             k += 1
+            target = d / f'{stem}-{k}{ext}'
         put_bytes(target, data)
     rel = 'attachments/' + target.name
     isimg = ext.lower() in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp')
-    link = ('!' if isimg else '') + f'[{a.get("label") or stem}]({rel})'
+    from urllib.parse import quote
+    link = ('!' if isimg else '') + f'[{a.get("label") or target.name}]({"attachments/" + quote(target.name)})'
     if n:
         if n.is_group:
             raise ValueError('グループに本文は書きません')
