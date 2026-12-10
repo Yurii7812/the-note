@@ -1,0 +1,71 @@
+"""MCP structure operations against temporary notes; no personal vault access."""
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+loader = importlib.machinery.SourceFileLoader('mcp_server', str(ROOT / 'bin/the-note-mcp'))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+m = importlib.util.module_from_spec(spec)
+loader.exec_module(m)
+
+
+def run():
+    with tempfile.TemporaryDirectory() as temp:
+        os.environ['THE_NOTE_VAULT'] = temp
+        p = Path(temp)
+        day, middle, group, child = ('20000101000001', '20000101000002',
+                                     '20000101000003', '20000101000004')
+        def write(i, text):
+            (p / (i + '.md')).write_text(text, encoding='utf-8')
+        def read(i):
+            return (p / (i + '.md')).read_text(encoding='utf-8')
+        write('index', '# index\n')
+        write(day, '# 2000-01-01\n\n### 旧名\n\n本文\n')
+        write(middle, '---\ntype: group\n---\n# 中間\ngroup:\n[index](index.md)\n\n')
+        write(group, f'---\ntype: group\n---\n# 分類\ngroup:\n[中間]({middle}.md)\n\n')
+        write(child, f'# 参照\n\n[旧名]({day}.md#旧名)\n')
+        m.tn.rebuild(temp)
+        m.t_set_mark_groups({'id': day, 'mark': '旧名', 'groups': [group]})
+        assert f'({day}.md#旧名)' in read(group)
+        assert f'[分類]({group}.md)' in read(day)
+        m.t_rename_mark({'id': day, 'mark': '旧名', 'title': '新名'})
+        assert f'({day}.md#新名)' in read(group)
+        assert f'({day}.md#新名)' in read(child)
+        assert '### 新名' in read(day)
+        m.t_rename_note({'id': group, 'title': '分類改名'})
+        assert f'[分類改名]({group}.md)' in read(day)
+        try:
+            m.t_set_parents({'id': middle, 'parents': [group]})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('親子循環が拒否されなかった')
+        m.t_dissolve_group({'id': middle})
+        assert not (p / (middle + '.md')).exists()
+        assert '[index](index.md)' in read(group)
+        assert f'({group}.md)' in read('index')
+        assert f'({day}.md#新名)' in read(group)
+        assert list((p / '.the-note-backups').glob('*/' + middle + '.md'))
+        m.t_set_mark_groups({'id': day, 'mark': '新名', 'groups': []})
+        assert f'({day}.md#新名)' not in read(group)
+        assert f'({group}.md)' not in read(day)
+        assert f'({day}.md#新名)' in read(child)
+        try:
+            m.t_replace_text({'id': day, 'old_text': '本文', 'new_text': '変更'})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('明示的な本文変更指示を要求しなかった')
+        m.t_replace_text({'id': day, 'old_text': '本文', 'new_text': '変更', 'explicit_user_request': True})
+        assert '変更' in read(day)
+        m.t_archive_note({'id': group, 'explicit_user_request': True})
+        assert not (p / (group + '.md')).exists()
+        assert '変更' in read(day)
+    print('mcp: ok')
+
+
+if __name__ == '__main__':
+    run()
