@@ -362,6 +362,23 @@ call system(s:py . ' act ' . shellescape(s:st) . ' deep')
 let s:flat = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
 call Ok(s:deep =~# 'みかん' && s:deep !~# 'りんご', '小グループも含む・全文で絞る: ' . s:deep)
 call Ok(s:flat !~# 'みかん', '直下だけ: ' . s:flat)
+" gs / \l の通常検索では自分自身（印も含む）を出さない
+for s:mode in [0, 1, 2]
+  call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' * ' . s:mode . ' 0 0 ' . s:jid)
+  let s:all = system(s:py . ' list ' . shellescape(s:st) . ' ""')
+  call Ok(stridx(s:all, "\t" . s:jid . "\t") < 0, '全体検索で自分を除外: ' . s:all)
+  call Ok(stridx(s:all, "group\t" . s:group . "\t") >= 0, '全体検索にグループを含める: ' . s:all)
+  call system(s:py . ' act ' . shellescape(s:st) . ' rel')
+  let s:all = system(s:py . ' list ' . shellescape(s:st) . ' ""')
+  call Ok(stridx(s:all, "\t" . s:jid . "\t") < 0, '関係表示でも自分を除外: ' . s:all)
+  call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:group . ' ' . s:mode . ' 1 0 ' . s:jid)
+  let s:scoped = system(s:py . ' list ' . shellescape(s:st) . ' ""')
+  call Ok(stridx(s:scoped, "\t" . s:jid . "\t") < 0, '範囲内でも自分を除外: ' . s:scoped)
+endfor
+" \m / \k は self を指定しないので自分の印を表示する
+call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:jid . ' 1 0')
+let s:own = system(s:py . ' list ' . shellescape(s:st) . ' ""')
+call Ok(stridx(s:own, "mark\t" . s:jid . "\t") >= 0, '印専用画面では自分の印を表示: ' . s:own)
 call delete(s:st)
 %bwipeout!
 
