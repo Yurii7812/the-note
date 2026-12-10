@@ -867,7 +867,7 @@ function! the_note#help() abort
         \ ]
   let l:out = []
   for [l:section, l:rows] in l:sections
-    if !empty(l:out) | call add(l:out, '') | endif
+    if !empty(l:out) | call add(l:out, {'text': ''}) | endif
     call add(l:out, {'text': '■ ' . l:section, 'props': [{'col': 1, 'length': strlen('■ ' . l:section), 'type': 'TheNoteHelpSection'}]})
     for [l:key, l:desc] in l:rows
       let l:line = '  ' . l:key . repeat(' ', max([2, 20 - strdisplaywidth(l:key)])) . l:desc
