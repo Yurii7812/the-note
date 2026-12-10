@@ -531,7 +531,7 @@ let s:sl2 = readfile(g:the_note_dir . '/' . s:sid2 . '.md')
 call Ok(index(s:sl2, 'backlinks:') > 0, '古い形（記号あり）のリンクも印を指す: ' . string(s:sl2))
 let s:sl = readfile(g:the_note_dir . '/' . s:sid . '.md')
 let s:bi = index(s:sl, 'backlinks:')
-call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[自己 › 印の話](' . s:sid . '.md#印の話)', 'ノート内リンクでも印にバックリンク（上の印に遡る）: ' . string(s:sl))
+call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[印の話](' . s:sid . '.md#印の話)', 'ノート内リンクでも印にバックリンク（上の印に遡る）: ' . string(s:sl))
 TheNoteRebuild
 call Ok(readfile(g:the_note_dir . '/' . s:sid . '.md') ==# s:sl, '何度やっても同じ（自己バックリンクで増えない）')
 " 印の名前を手で変えたら、自分のノートと他のノートのリンクも新しい名前になる

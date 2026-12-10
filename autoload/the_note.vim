@@ -179,14 +179,16 @@ function! s:bid(e) abort
 endfunction
 
 " バックリンクの1行: [題 › 印](ID.md#印)（印が見つからなければ [題](ID.md)）
-function! s:blink(e) abort
+function! s:blink(e, ...) abort
   let l:id = s:bid(a:e)
   let l:key = strpart(a:e, len(l:id) + 1)
   if l:key ==# '' | return s:link(l:id) | endif
   for l:line in s:read(l:id)
     let l:t = s:mark_text(l:line)
     if l:t !=# '' && s:anchor_key(l:t) ==# l:key
-      return '[' . s:title(l:id) . ' › ' . substitute(l:t, '[][]', '', 'g') . '](' . l:id . '.md#' . l:key . ')'
+      let l:name = substitute(l:t, '[][]', '', 'g')
+      " 同じノートの中なら、印の名前だけ。ほかのノートなら「題 › 印」
+      return '[' . (a:0 && a:1 ==# l:id ? '' : s:title(l:id) . ' › ') . l:name . '](' . l:id . '.md#' . l:key . ')'
     endif
   endfor
   return s:link(l:id)
@@ -429,6 +431,7 @@ function! s:mark_rel(id) abort
       let l:rel[l:k] = l:e
     endfor
   endfor
+  let l:rel['__self'] = a:id
   return l:rel
 endfunction
 
@@ -488,7 +491,7 @@ function! s:put_mark_meta(lines, rel) abort
     for l:kind in ['context', 'group', 'down', 'backlinks']
       let l:ids = filter(copy(get(l:r, l:kind, [])), 's:exists(s:bid(v:val)) && index(l:own, s:bid(v:val)) < 0')
       if !empty(l:ids)
-        let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), l:kind ==# 'backlinks' ? 's:blink(v:val)' : 's:link(v:val)')
+        let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), l:kind ==# 'backlinks' ? 's:blink(v:val, "' . get(a:rel, '__self', '') . '")' : 's:link(v:val)')
       endif
     endfor
     call add(l:out, l:line)
