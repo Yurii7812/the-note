@@ -534,6 +534,18 @@ let s:bi = index(s:sl, 'backlinks:')
 call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[自己](' . s:sid . '.md)', 'ノート内リンクでも印にバックリンク: ' . string(s:sl))
 TheNoteRebuild
 call Ok(readfile(g:the_note_dir . '/' . s:sid . '.md') ==# s:sl, '何度やっても同じ（自己バックリンクで増えない）')
+" 印の名前を手で変えたら、自分のノートと他のノートのリンクも新しい名前になる
+let s:ra = '20001231235950'
+let s:rb = '20001231235951'
+call writefile(['# 甲', '', '### 旧い名前？', '', '本文', '', '[旧い名前？](' . s:ra . '.md#旧い名前)と[別名](' . s:ra . '.md#旧い名前)'], g:the_note_dir . '/' . s:ra . '.md')
+call writefile(['# 乙', '', '[旧い名前？](' . s:ra . '.md#旧い名前)'], g:the_note_dir . '/' . s:rb . '.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:ra . '.md')
+call setline(3, '### 新しい名前！')
+write
+let s:r1 = readfile(g:the_note_dir . '/' . s:ra . '.md')
+let s:r2 = readfile(g:the_note_dir . '/' . s:rb . '.md')
+call Ok(index(s:r1, '[新しい名前！](' . s:ra . '.md#新しい名前)と[別名](' . s:ra . '.md#新しい名前)') >= 0, '自分のノートのリンクが新しい名前になる: ' . string(s:r1))
+call Ok(index(s:r2, '[新しい名前！](' . s:ra . '.md#新しい名前)') >= 0, '他のノートのリンクが新しい名前になる: ' . string(s:r2))
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

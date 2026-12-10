@@ -786,6 +786,7 @@ function! the_note#setup() abort
   let b:the_note_downs = s:downs_in(getline(1, '$'))
   let b:the_note_links = s:body_links(getline(1, '$'))
   let b:the_note_mark_heads = s:mark_heads(getline(1, '$'))
+  let b:the_note_marks = s:mark_texts(getline(1, '$'))
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
   nnoremap <buffer><silent> nt        :call the_note#retitle(0)<CR>
   nnoremap <buffer><silent> nT        :call the_note#retitle(1)<CR>
@@ -906,6 +907,47 @@ function! s:help_filter(win, key) abort
   return 1
 endfunction
 
+" 印の文字を上から順に（本文にある「### 語」。印の下の関係の行は除く）
+function! s:mark_texts(lines) abort
+  let l:end = s:down_start(a:lines)
+  let l:out = []
+  for l:i in range(l:end < 0 ? len(a:lines) : l:end)
+    let l:t = s:mark_text(a:lines[l:i])
+    if l:t !=# '' && !s:in_meta(a:lines, l:i) | call add(l:out, l:t) | endif
+  endfor
+  return l:out
+endfunction
+
+" 印の名前の変更 [[古, 新], ...]。なくなった名前と増えた名前が同じ数のときだけ、上から順に組にする
+function! s:mark_renames(old, new) abort
+  let l:ok = map(copy(a:old), 's:anchor_key(v:val)')
+  let l:nk = map(copy(a:new), 's:anchor_key(v:val)')
+  let l:gone = filter(copy(a:old), 'index(l:nk, s:anchor_key(v:val)) < 0')
+  let l:came = filter(copy(a:new), 'index(l:ok, s:anchor_key(v:val)) < 0')
+  if empty(l:gone) || len(l:gone) != len(l:came) | return [] | endif
+  return map(range(len(l:gone)), '[l:gone[v:val], l:came[v:val]]')
+endfunction
+
+" 1行の中の、id の印 from へのリンクを to に。表示名が from と同じなら表示名も to に
+function! s:relink(line, id, from, to) abort
+  if a:line !~# s:link_pat | return a:line | endif
+  let l:fk = s:anchor_key(a:from)
+  let l:fl = substitute(a:from, '[][]', '', 'g')
+  let l:tl = substitute(a:to, '[][]', '', 'g')
+  return substitute(a:line, s:link_pat, {m -> m[2] ==# a:id && m[3] !=# '' && s:anchor_key(m[3]) ==# l:fk
+        \ ? '[' . (m[1] ==# l:fl ? l:tl : m[1]) . '](' . a:id . '.md#' . s:anchor(a:to) . ')' : m[0]}, 'g')
+endfunction
+
+" ほかのノートの、id の印 from へのリンクを to に
+function! s:relink_vault(id, from, to) abort
+  for l:c in s:grep('(' . a:id . '.md#', 0)
+    if l:c ==# a:id | continue | endif
+    let l:old = s:read(l:c)
+    let l:new = map(copy(l:old), {_, v -> s:relink(v, a:id, a:from, a:to)})
+    if l:new !=# l:old | call s:store(l:c, l:new) | endif
+  endfor
+endfunction
+
 function! s:before_write() abort
   let l:id = expand('%:t:r')
   if s:is_group(l:id) && s:group_name_taken(s:title_in(getline(1, 30), l:id), l:id)
@@ -923,6 +965,13 @@ function! s:before_write() abort
     endif
   endfor
   " 印の下の context/group を手で変えたら、相手に載せる・外す
+  " 印の名前を手で変えたら、あちこちのリンク（行き先の #印 と、同じ名前の表示名）も新しい名前にする
+  let l:marks = s:mark_texts(l:old)
+  for [l:from, l:to] in s:mark_renames(get(b:, 'the_note_marks', l:marks), l:marks)
+    let l:old = map(l:old, {_, v -> s:relink(v, l:id, l:from, l:to)})
+    call s:relink_vault(l:id, l:from, l:to)
+  endfor
+  let b:the_note_marks = l:marks
   let l:heads = s:mark_heads(l:old)
   call s:sync_mark_heads(l:id, get(b:, 'the_note_mark_heads', l:heads), l:heads)
   let b:the_note_mark_heads = l:heads
