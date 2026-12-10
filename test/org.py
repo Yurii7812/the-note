@@ -138,6 +138,18 @@ with tempfile.TemporaryDirectory() as v:
     if not c:
         fail.append('自分の中に入る並びは断る')
 
+    # 同名グループを別IDで作る・改名することはできない
+    c, o = org(v2, 'make', '', '歴史', 'index')
+    if not c:
+        fail.append('重複したグループ名で新規作成できてしまう')
+    c, o = org(v2, 'rename', '20260101000005', '歴史')
+    if not c:
+        fail.append('重複したグループ名への改名ができてしまう')
+    current = subprocess.run(['python3', '-I', B, 'org', v2, 'tree-dump'], capture_output=True, text=True).stdout
+    c, o = apply(current + '\n歴史\n')
+    if not c:
+        fail.append('木の編集で同名の別グループを作れてしまう')
+
     # ---- gs: 本文の行も出る（選ぶとその行へ）----
     v3 = tempfile.mkdtemp(dir=os.environ.get('TMPDIR'))
     w(v3, 'index', '# index\n\ndown:\n')
