@@ -472,18 +472,13 @@ call Ok(Body(s:b)[-1] ==# '[子A改](' . s:a . '.md)', '作り直し: ' . string
 
 " 10. 自動保存でも YAML と保存フック（印の変換・バックリンク更新）を保つ
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
-call append(1, ['', '自動保存の印*', '[子A改](' . s:a . '.md)'])
+call append(match(getline(1, '$'), '^$') + 1, ['自動保存の印*', '[子A改](' . s:a . '.md)', ''])
 doautocmd <nomodeline> InsertLeave
 call Ok(!&modified && index(Body(s:g1), '### 自動保存の印') >= 0, 'Esc で印を変換して保存')
 call Ok(Body(s:g1)[0:2] ==# ['---', 'type: group', '---'], '自動保存でも YAML を保存')
 call Ok(index(Body(s:a), '[G1](' . s:g1 . '.md)') >= 0, '自動保存でもバックリンクを更新')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:a . '.md')
-call append(line(', $NOTES . '/../result')
-else
-  call writefile(g:fail, $NOTES . '/../result')
-endif
-qall!
-), '移動時の自動保存')
+call append(match(getline(1, '$'), '^$') + 1, ['移動時の自動保存', ''])
 TheNoteIndex
 call Ok(index(Body(s:a), '移動時の自動保存') >= 0, '移動時の自動保存')
 
