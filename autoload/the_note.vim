@@ -1242,13 +1242,8 @@ function! the_note#diary() abort
     let l:id = s:create(l:today, l:group)
   endif
   call s:open(l:id)
-  call s:goto_body_end()
-  " 本文の終わりの次の空行に入力状態で置く（down: などの生成領域の手前）
-  if getline(line('.') + 1) !~# '^\s*$' || line('.') == line('$')
-    call append(line('.'), '')
-  endif
-  call cursor(line('.') + 1, 1)
-  startinsert
+  " 本文との間に空行を1つ空けて入力する（生成領域の手前）
+  call the_note#write_at_end()
 endfunction
 
 " 本文にリンクを入れる行（この行の下に入れる）。ふつうはカーソル行。
