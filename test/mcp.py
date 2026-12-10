@@ -46,6 +46,18 @@ def run():
             pass
         else:
             raise AssertionError('親子循環が拒否されなかった')
+        # 利用者のノートの下に AI のノートを作るときは、印にして結ぶ（本文リンクと down: の重複を作らない）
+        try:
+            m.t_create_note({'title': '会話', 'body': '要点', 'parents': [day], 'ai_kind': 'まとめ'})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('mark_after なしで利用者のノートの下に作れてしまった')
+        m.t_create_note({'title': '会話', 'body': '要点', 'parents': [day], 'ai_kind': 'まとめ', 'mark_after': '本文'})
+        made = [x for x in m.tn.load(temp).values() if x.title == '会話 AI'][0]
+        assert f'### [会話 AI]({made.id}.md)' in read(day), read(day)
+        assert read(day).count(f'({made.id}.md)') == 1, read(day)
+        assert f'({day}.md#会話%20AI)' in read(made.id), read(made.id)
         m.t_dissolve_group({'id': middle})
         assert not (p / (middle + '.md')).exists()
         assert '[index](index.md)' in read(group)

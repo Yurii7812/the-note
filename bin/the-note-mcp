@@ -146,7 +146,22 @@ def t_create_note(a):
         parents = list(a.get('parents') or [])
         for p in parents:
             need(notes, p)
+        after = (a.get('mark_after') or '').strip()
+        plain = [p for p in parents if not notes[p].is_group]
+        if plain and not after:
+            # 利用者のノートの下に直接作ると、本文のリンク＋ down: の重複ができる。印にして結ぶ
+            raise ValueError('利用者のノートを親にするときは mark_after（印を置く話の最後の行。本文の終わりなら "(末尾)"）を指定してください。'
+                             'ノートの印 ### [題](ID.md) として結ばれ、本文リンクや down: は作られません')
+        if after and (len(parents) != 1 or notes[parents[0]].is_group):
+            raise ValueError('mark_after は、親が利用者のノート1つのときだけ指定できます')
         i = tn.create(v, notes, title, '' if a.get('is_group') else (a.get('body') or ''), parents, yaml)
+        if after:
+            par = notes[parents[0]]
+            mark = f'[{title}]({i}.md)'
+            tn.write_lines(par.path, mark_lines(par, mark, after))
+            label = re.sub(r'[\[\]]', '', title)
+            fresh = tn.load(v)
+            tn.set_parents(fresh, fresh[i], [par.id], {par.id: (label, tn.anchor(label))})
         tn.rebuild(v)
     return f'作りました: {i} {title}'
 
@@ -234,6 +249,24 @@ def _vs(x):
     return "'" + x.replace("'", "''") + "'"
 
 
+def mark_lines(n, text, after):
+    """ノート n の after の行（話の最後の行。'(末尾)' なら本文の終わり）のすぐ下に「### text」を足した行の一覧"""
+    end = tn.tail_start(n.lines)
+    lines = list(n.lines)
+    if after.strip() in ('(末尾)', '（末尾）'):
+        k = end
+        while k > n.ylen and not lines[k - 1].strip():
+            k -= 1
+    else:
+        ks = [k for k in range(n.ylen, end) if n.lines[k].strip() == after.strip()]
+        if not ks:
+            raise ValueError(f'その行がありません: {after.strip()}')
+        k = ks[0] + 1
+    # 印は上下を空行で区切る
+    lines[k:k] = ([''] if k > 0 and lines[k - 1].strip() else []) + ['### ' + text] + ([''] if k < len(lines) and lines[k].strip() else [])
+    return lines
+
+
 def t_add_mark(a):
     """利用者のノートに、印になる文を1行差し込む（after の行のすぐ下。印はその話の終わりに置き、手前の本文を指す。利用者の文は変えない）"""
     v = vault()
@@ -244,15 +277,7 @@ def t_add_mark(a):
         notes = tn.load(v)
         n = need(notes, a['id'])
         before = (a.get('after') or a.get('before') or '').strip()
-        end = tn.tail_start(n.lines)
-        ks = [k for k in range(n.ylen, end) if n.lines[k].strip() == before]
-        if not ks:
-            raise ValueError(f'その行がありません: {before}')
-        lines = list(n.lines)
-        k = ks[0]
-        # 印は上下を空行で区切る
-        k += 1
-        lines[k:k] = ([''] if k > 0 and lines[k - 1].strip() else []) + ['### ' + text] + ([''] if k < len(lines) and lines[k].strip() else [])
+        lines = mark_lines(n, text, before)
         tn.write_lines(n.path, lines)
     return f'印を足しました: ### {text}（「{before[:20]}」の下）'
 
@@ -655,9 +680,9 @@ TOOLS = [
     ('list_notes', 'ノートの一覧（ID・種類・題・親）。query で題を絞る', {'query': S('題に含まれる文字'), 'limit': {'type': 'integer'}}, [], t_list_notes, True),
     ('read_note', 'ノートを1つ読む（ファイルの中身そのまま＋処理の状態）', {'id': S('ノートの ID（14桁）か index')}, ['id'], t_read_note, True),
     ('search', '全文検索（ファイル:行:中身）', {'text': S('探す文字'), 'limit': {'type': 'integer'}}, ['text'], t_search, True),
-    ('create_note', 'ノートを作る。切り抜きは ai_kind=切り抜き（本文は利用者の文そのまま・source と lines を付ける）。まとめ・補足は題の最後に「 AI」が付く。is_group=true でグループ（本文なし）。parents は親の ID（相手がグループなら group:、それ以外は context: に入る）',
+    ('create_note', 'ノートを作る。切り抜きは ai_kind=切り抜き（本文は利用者の文そのまま・source と lines を付ける）。まとめ・補足は題の最後に「 AI」が付く。is_group=true でグループ（本文なし）。parents は親の ID（相手がグループなら group:、それ以外は context: に入る）。利用者のノート（日付ノートなど）を親にするときは mark_after が必須: 話の最後の行を渡すと、そこに印 ### [題](ID.md) が足されて結ばれる（本文リンクや down: の重複は作られない。本文の終わりなら "(末尾)"）',
      {'title': S('題'), 'body': S('本文（Markdown）'), 'parents': L('親の ID'), 'is_group': {'type': 'boolean'},
-      'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
+      'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'mark_after': S('親が利用者のノートのとき: 印を置く場所＝話の最後の行（そのまま）。本文の終わりなら (末尾)'), 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
      ['title', 'parents'], t_create_note, False),
     ('add_parents', 'ノートに親を足す（利用者のノートにもしてよい。本文は変えない）', {'id': S('ノートの ID'), 'parents': L('足す親の ID')}, ['id', 'parents'], t_add_parents, False),
     ('add_related', 'ノートの本文の最後に「関連 AI: [題](ID.md) …」の1行を足す（利用者のノートに AI がリンクを足す唯一の方法）', {'id': S('ノートの ID'), 'links': L('リンク先の ID')}, ['id', 'links'], t_add_related, False),
