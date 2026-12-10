@@ -1619,7 +1619,18 @@ function! the_note#groups() abort
     autocmd! * <buffer>
     autocmd BufWriteCmd <buffer> call s:groups_write()
   augroup END
+  nnoremap <buffer><silent> <BS> :call <SID>groups_close()<CR>
   call cursor(4, 1)
+endfunction
+
+" 戻る（⌫）: 直したままなら確認してから、前のノートへ
+function! s:groups_close() abort
+  if &modified && input('反映していない変更があります。捨てて戻る？ y で戻る: ') !=# 'y'
+    redraw | return
+  endif
+  redraw
+  setlocal nomodified
+  if bufexists(0) && bufnr('#') > 0 && buflisted(bufnr('#')) | buffer # | else | enew | endif
 endfunction
 
 function! s:groups_write() abort

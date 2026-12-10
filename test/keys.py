@@ -61,7 +61,7 @@ keys('Go分類X' + ESC, 2.0)
 keys(':w' + CR, 1.5)
 keys('o  分類Y' + ESC, 2.0)          # 字下げ＝分類X の下の小グループ
 keys(':w' + CR, 1.5)
-keys(':bd!' + CR, 0.5)
+keys('\x7f', 1.0)                   # ⌫ で、gz の画面から前のノートへ戻る
 keys('gj', 1.0)                     # 今日のノートを入力状態で開く
 keys('末尾の追記' + ESC, 0.5)
 keys(':qa!' + CR, 1)
