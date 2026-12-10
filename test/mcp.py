@@ -35,6 +35,9 @@ def run():
         assert f'({day}.md#新名)' in read(group)
         assert f'({day}.md#新名)' in read(child)
         assert '### 新名' in read(day)
+        m.t_set_parents({'id': child, 'parents': [day], 'parent_marks': {day: '新名'}})
+        assert f'[{"新名"}]({day}.md#新名)' in read(child)
+        assert f'({child}.md)' in read(day)
         m.t_rename_note({'id': group, 'title': '分類改名'})
         assert f'[分類改名]({group}.md)' in read(day)
         try:
@@ -61,6 +64,8 @@ def run():
             raise AssertionError('明示的な本文変更指示を要求しなかった')
         m.t_replace_text({'id': day, 'old_text': '本文', 'new_text': '変更', 'explicit_user_request': True})
         assert '変更' in read(day)
+        m.t_append_text({'id': day, 'text': '追記', 'explicit_user_request': True})
+        assert '追記' in read(day)
         m.t_archive_note({'id': group, 'explicit_user_request': True})
         assert not (p / (group + '.md')).exists()
         assert '変更' in read(day)
