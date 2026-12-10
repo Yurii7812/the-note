@@ -800,6 +800,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
   nnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
   nnoremap <buffer><silent> mg        :call the_note#mark_to_group()<CR>
+  nnoremap <buffer><silent> rg        :call the_note#grep_body()<CR>
   xnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
   inoremap <buffer><expr>   <CR>      the_note#insert_cr()
   nnoremap <buffer><silent> <Leader>v :call the_note#paste_clipboard('p')<CR>
@@ -1465,7 +1466,8 @@ endfunction
 
 " \m  今のノートの印の一覧
 function! the_note#browse_marks() abort
-  call the_note#browse#start('open', s:dir(), s:here(), 1, 0, {})
+  call s:autosave()
+  call the_note#browse#start('open', s:dir(), s:here(), 1, 0, {'only_marks': 1})
 endfunction
 
 " \l  探してリンクを入れる
@@ -1478,7 +1480,7 @@ endfunction
 " \k  このノートの印へのリンクを入れる（このノートの印だけの一覧）
 function! the_note#link_here() abort
   silent! update
-  call the_note#browse#start('link', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'lnum': line('.')})
+  call the_note#browse#start('link', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'lnum': line('.'), 'only_marks': 1})
 endfunction
 
 function! s:row_link(row, ...) abort
@@ -1503,11 +1505,33 @@ endfunction
 function! the_note#browse_done(ctx, query, rows, ...) abort
   let l:rows = a:rows
   let l:q = trim(a:query)
+  if a:ctx.purpose ==# 'markpick'
+    if empty(l:rows) || bufnr('%') != a:ctx.buf | return | endif
+    let l:r = l:rows[0]
+    let l:t = s:mark_text(get(s:read(l:r[1]), l:r[2] - 1, ''))
+    if l:t ==# '' | return | endif
+    call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
+          \ {'buf': bufnr('%'), 'mark_id': l:r[1], 'mark_text': l:t})
+    return
+  endif
+  if a:ctx.purpose ==# 'groupadd'
+    if bufnr('%') != a:ctx.buf | return | endif
+    if empty(l:rows)
+      if l:q ==# '' || !(a:0 ? a:1 : s:ask_create(l:q)) | return | endif
+      let l:g = s:create(l:q, s:topic_root(), 1)
+    else
+      let l:g = l:rows[0][1]
+    endif
+    if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
+      echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に載せました'
+    endif
+    return
+  endif
   if a:ctx.purpose ==# 'open'
     if empty(l:rows) | return | endif
     let [l:kind, l:id, l:lnum] = l:rows[0]
     call s:open(l:id)
-    if l:kind ==# 'mark' | call cursor(str2nr(l:lnum), 1) | execute 'normal! zz' | endif
+    if l:kind ==# 'mark' | call s:goto_mark(s:mark_text(get(s:read(l:id), str2nr(l:lnum) - 1, ''))) | endif
     return
   endif
   if bufnr('%') != a:ctx.buf | return | endif
@@ -1583,51 +1607,34 @@ function! s:list_mark(group, id, text) abort
   return 1
 endfunction
 
-" mg  印をグループに載せる
+" mg: 自分の印を検索 → 全分類グループを検索 → 追加
 function! the_note#mark_to_group() abort
-  let [l:n, l:t] = s:mark_here()
-  if l:n == 0
-    echo '印がありません（行の最後に * で印）'
-    return
-  endif
-  let s:mg = {'id': expand('%:t:r'), 'text': l:t}
-  let l:groups = filter(reverse(s:all_ids()), 'v:val !=# "index" && s:is_group(v:val)')
-  call s:pick('「' . l:t . '」を載せるグループ: ', function('s:mark_to_group_done'), l:groups, {'create': 1})
+  call s:autosave()
+  call the_note#browse#start('markpick', s:dir(), s:here(), 1, 0, {'buf': bufnr('%')})
 endfunction
 
-function! s:mark_to_group_done(g) abort
-  let l:g = a:g
-  if l:g ==# '+'
+function! s:topic_root() abort
+  let l:id = s:find_by_title('トピックインデックス')
+  if l:id ==# ''
     call s:ensure_index()
-    let l:g = s:create(trim(s:pk.query), 'index', 1)
+    let l:id = s:create('トピックインデックス', 'index', 1)
   endif
-  if the_note#add_mark_to_group(l:g, s:mg.id, s:mg.text)
-    echo '「' . s:mg.text . '」を ' . s:title(l:g) . ' に載せました'
-  else
-    echo 'もう載っています'
-  endif
+  return l:id
 endfunction
 
-" \j  今日の日記の下のジャーナリングを開く（無ければ作る）
+" \j は日付ノートそのものを開く。旧ジャーナルの統合は移行ツールで行う。
 function! the_note#journal() abort
   call the_note#diary()
-  stopinsert
-  let l:day = expand('%:t:r')
-  let l:title = strftime('%Y-%m-%d') . '-ジャーナリング'
-  let l:kids = s:children(l:day)
-  " 手で作った「ジャーナリング」も従来の日付付きの題も認識する。
-  " 両方あれば「ジャーナリング」を優先し、既存のノートは消さない。
-  for l:name in ['ジャーナリング', l:title]
-    for l:id in reverse(copy(l:kids))
-      if !s:is_group(l:id) && s:title(l:id) ==# l:name
-        call s:open(l:id)
-        call s:goto_body_end()
-        return
-      endif
-    endfor
-  endfor
-  call s:open(s:create(l:title, l:day))
-  call s:goto_body_end()
+endfunction
+
+" AI向けマニュアルは分類インデックスではなく、独立した管理ノート
+function! the_note#manual() abort
+  let l:id = s:find_by_title('AI向けマニュアル')
+  if l:id ==# ''
+    echo 'AI向けマニュアルがありません'
+    return
+  endif
+  call s:open(l:id)
 endfunction
 
 " ---------------------------------------------------------------- 置く（\l・\p）
@@ -1653,7 +1660,7 @@ function! the_note#link_selection(...) abort
   if trim(s:sel.text) ==# '' | return | endif
   if a:0 && a:1
     silent! update
-    call the_note#browse#start('visual', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'query': ''})
+    call the_note#browse#start('visual', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'query': '', 'only_marks': 1})
     return
   endif
   call the_note#browse#start('visual', s:dir(), s:home_group(s:here()), '-', '-',
@@ -1994,6 +2001,7 @@ endfunction
 " ---------------------------------------------------------------- gs 本文の全文検索
 
 function! the_note#grep_body() abort
+  call s:autosave()
   let l:q = trim(input('全文検索: '))
   redraw
   if l:q ==# '' | return | endif
