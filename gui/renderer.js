@@ -254,59 +254,159 @@ async function insertLink(selected) {
 $('selbtn').addEventListener('click', () => { const ta = $('text'); const s = ta.value.slice(ta.selectionStart, ta.selectionEnd); hideFloat(); insertLink(s); });
 $('linkbtn').addEventListener('click', () => { const ta = $('text'); insertLink(ta.value.slice(ta.selectionStart, ta.selectionEnd)); });
 
-// ---------------------------------------------------------------- グループを編集
-function renderGroups() {
-  const keep = new Set([...document.querySelectorAll('#glist input:checked')].map((c) => c.dataset.id));
-  const out = [];
-  const walk = (id, d, path) => kids(id).filter((n) => n.isGroup).sort(newest).forEach((n) => {
-    if (path.has(n.id)) return;
-    out.push(`<label style="padding-left:${6 + d * 20}px"><input type="checkbox" data-id="${n.id}" ${keep.has(n.id) ? 'checked' : ''}>${esc(n.title)}</label>`);
-    walk(n.id, d + 1, new Set([...path, n.id]));
-  });
-  walk('index', 0, new Set(['index']));
-  $('glist').innerHTML = out.join('') || '<div class="sub">まだグループがありません。「新しいグループを作る」を押してください</div>';
-  gstate();
+// ---------------------------------------------------------------- グループを編集（同じ下書きをツリーとテキストで編集）
+let gBase='', gModel=new Map(), gMode='visual', gSel=null, gDrag=null, gBusy=false;
+const gClosed=new Set();
+const gSay=m=>{ $('gstatus').textContent=m; };
+const gKey=(id,p)=>JSON.stringify([id,p]);
+function gParse(text) {
+  const map=new Map(), stack=[], names=new Map();
+  for(const raw of text.split(/\r?\n/)) {
+    const b=raw.trim(); if(!b||b.startsWith('#')) continue;
+    const ind=raw.match(/^[ \t]*/)[0].replace(/\t/g,'  ').length,d=ind/2;
+    if(ind%2||d>stack.length) throw Error('字下げは半角スペース2つ単位: '+b);
+    stack.length=d;
+    const m=b.match(/^(.*?)\s*〔(\d{14})〕$/), name=m?m[1].trim():b,id=m?m[2]:'new:'+name;
+    if(!name||/[\[\]〔〕]/.test(name)|| (m&&!all.some(n=>n.id===id&&n.isGroup))) throw Error('使えないグループ行: '+b);
+    if((names.has(name)&&names.get(name)!==id)||(map.has(id)&&map.get(id).name!==name)) throw Error('グループ名またはIDが重複: '+name);
+    names.set(name,id);
+    if(!map.has(id)) map.set(id,{id,name,parents:new Set()});
+    map.get(id).parents.add(d?stack[d-1]:'index'); stack.push(id);
+  }
+  const visiting=new Set(),done=new Set();
+  function visit(id) {
+    if(id==='index'||done.has(id)) return;
+    if(visiting.has(id)) throw Error('所属が循環しています: '+map.get(id).name);
+    visiting.add(id); for(const p of map.get(id).parents) visit(p); visiting.delete(id); done.add(id);
+  }
+  for(const id of map.keys()) visit(id);
+  return map;
 }
-const selected = () => [...document.querySelectorAll('#glist input:checked')].map((c) => c.dataset.id).filter((v, i, a) => a.indexOf(v) === i);
-function gstate() {
-  const n = selected().length;
-  const en = { new: true, gather: n >= 1, addp: n >= 1, move: n >= 1, merge: n >= 2, rename: n === 1, dissolve: n >= 1 };
-  document.querySelectorAll('#gbar button').forEach((b) => { b.disabled = !en[b.dataset.op]; });
-}
-$('glist').addEventListener('change', gstate);
-$('editgroups').addEventListener('click', async () => { if (dirty) await save(); show('groups'); $('gstatus').textContent = ''; renderGroups(); });
-$('gdone').addEventListener('click', () => { show(cur ? 'note' : 'empty'); renderTree(); });
-$('gbar').addEventListener('click', async (e) => {
-  const b = e.target.closest('button'); if (!b || b.disabled) return;
-  const ids = selected();
-  const names = ids.map(title).join('、');
-  const say = (m) => { $('gstatus').textContent = m; };
-  try {
-    if (b.dataset.op === 'new') {
-      const t = await ask('新しいグループの名前'); if (!t) return;
-      const parent = ids.length === 1 ? ids[0] : 'index';
-      await window.tn.makeGroup({ title: t, parents: [parent] }); say(`「${t}」を作りました（${title(parent)} の下）`);
-    } else if (b.dataset.op === 'gather') {
-      const t = await ask(`「${names}」をまとめる、新しいグループの名前`); if (!t) return;
-      await window.tn.makeGroup({ title: t, parents: ['index'], members: ids }); say(`「${t}」にまとめました`);
-    } else if (b.dataset.op === 'addp' || b.dataset.op === 'move') {
-      const move = b.dataset.op === 'move';
-      const g = await pickGroup(move ? `「${names}」を移す先` : `「${names}」を所属させるグループ（今の所属は残る）`, { exclude: ids }); if (!g) return;
-      await window.tn.addParents(ids, g, move); say(`${move ? '移しました' : '所属させました'}（${title(g)}）`);
-    } else if (b.dataset.op === 'merge') {
-      const keep = await pickGroup('ひとつにまとめる。どのグループに残す？（ほかは、中身がここに集まって消えます）', { only: ids }); if (!keep) return;
-      if (!await sure(`「${names}」を「${title(keep)}」に統合します`)) return;
-      await window.tn.mergeGroups(ids, keep); say('統合しました');
-    } else if (b.dataset.op === 'rename') {
-      const t = await ask('新しい名前', title(ids[0])); if (!t) return;
-      await window.tn.renameNote(ids[0], t); say('名前を変えました');
-    } else if (b.dataset.op === 'dissolve') {
-      if (!await sure(`「${names}」を解体します（中のノートと印は、ひとつ上のグループへ移ります）`)) return;
-      await window.tn.dissolveGroups(ids); say('解体しました');
+function gSerialize() {
+  const seen=new Set(),out=[];
+  function walk(p,d) {
+    for(const n of gModel.values()) if(n.parents.has(p)) {
+      out.push('  '.repeat(d)+n.name+(n.id.startsWith('new:')?'':'  〔'+n.id+'〕'));
+      if(!seen.has(n.id)){seen.add(n.id);walk(n.id,d+1);}
     }
-  } catch (er) { say(er.message); }
-  await refreshList();
+  }
+  walk('index',0);
+  return out.join('\n');
+}
+const gText=()=>gMode==='text'?$('gtext').value:gSerialize();
+const gKids=p=>[...gModel.values()].filter(n=>n.parents.has(p));
+const gName=id=>id==='index'?'最上位':(gModel.get(id)||{}).name||id;
+function gNameCheck(name,except) {
+  if(!name||name.startsWith('#')||/[\[\]〔〕\r\n]/.test(name)||['index','日記','トピックインデックス'].includes(name)) throw Error('使えないグループ名です');
+  if([...gModel.values()].some(n=>n.id!==except&&n.name===name)||all.some(n=>n.isGroup&&n.id!==except&&n.title.trim()===name)) throw Error('同じ名前のグループが既にあります: '+name);
+}
+function gCanMove(id,p) {
+  if(id===p) return false;
+  const visited=new Set();
+  function up(x){if(x===id)return true;if(x==='index'||visited.has(x))return false;visited.add(x);return [...(gModel.get(x)||{parents:[]}).parents].some(up);}
+  return !up(p);
+}
+function renderGroups() {
+  if(gMode!=='visual') return;
+  const q=$('gq').value.trim().toLowerCase(),out=[],seen=new Set();
+  const row=(n,parent,d,trail,root=false)=>{
+    const key=gKey(n.id,parent),has=gKids(n.id).length,sel=gSel&&gSel.id===n.id&&gSel.parent===parent;
+    out.push('<div class="grow '+(root?'groot ':'')+(sel?'gselected':'')+'" data-gid="'+esc(n.id)+'" data-parent="'+esc(parent)+'" draggable="'+(!root)+'" tabindex="0" style="--depth:'+d+'">'
+      +'<button data-act="toggle" aria-label="展開・折りたたみ">'+(root?'':has?(gClosed.has(key)?'▸':'▾'):'·')+'</button>'
+      +'<span aria-hidden="true">'+(root?'▤':'▣')+'</span><span class="gname">'+esc(n.name)+(q&&!root?'<span class="gpath">　'+esc(trail)+'</span>':'')+'</span>'
+      +(!root&&n.parents.size>1?'<span class="gcount">↗ '+n.parents.size+'</span>':'')
+      +'<button data-act="new" title="下位グループを作る" aria-label="下位グループを作る">＋</button>'
+      +(!root?'<button data-act="more" title="操作" aria-label="操作">⋯</button>':'')+'</div>');
+  };
+  function walk(p,d,trail) {
+    for(const n of gKids(p)) {
+      const alias=seen.has(n.id);
+      if(!q||(n.name+' '+trail).toLowerCase().includes(q))row(n,p,q?0:d,trail);
+      if(!alias&&(q||!gClosed.has(gKey(n.id,p)))) {seen.add(n.id);walk(n.id,d+1,trail+' › '+n.name);}
+    }
+  }
+  row({id:'index',name:'index（最上位）',parents:new Set()},'',0,'',true);walk('index',0,'index');
+  $('glist').innerHTML=out.join('');
+  const n=gSel&&gModel.get(gSel.id);
+  if(!n){$('gdetail').innerHTML='<span class="hint">行を選ぶと操作できます。＋で下位グループを作ります。</span>';return;}
+  const b=(a,t,cl='')=>'<button data-act="'+a+'" class="'+cl+'">'+t+'</button>';
+  $('gdetail').innerHTML='<b>'+esc(n.name)+'</b>　<span class="hint">所属：'+esc([...n.parents].map(gName).join('、'))+'</span><div class="gactions">'
+    +b('rename','名前変更')+b('move','移動')+b('add','別の親にも所属')+(n.parents.size>1?b('detach','この所属を解除'):'')+b('dissolve','解体','danger')+'</div>';
+}
+function gChanged(){renderGroups();gSay('未反映の変更があります');}
+async function gNew(parent) {
+  const t=await ask('グループ名'); if(!t)return;
+  gNameCheck(t,null);const id='new:'+t;gModel.set(id,{id,name:t,parents:new Set([parent])});gSel={id,parent};gChanged();
+}
+function gPick(id,label) {
+  return modal('<h3>'+esc(label)+'</h3><input id="v" type="search" placeholder="グループを検索"><div id="l" class="list"></div><div class="btns"><button id="no">やめる</button></div>',(b,done)=>{
+    const i=b.querySelector('#v'),l=b.querySelector('#l');
+    const choices=[{id:'index',name:'index（最上位）'},...gModel.values()].filter(x=>gCanMove(id,x.id));
+    function draw(){const q=i.value.trim().toLowerCase();l.innerHTML=choices.filter(x=>x.name.toLowerCase().includes(q)).map(x=>'<div class="item" data-id="'+esc(x.id)+'">'+esc(x.name)+'</div>').join('');}
+    draw();i.focus();i.oninput=draw;l.onclick=e=>{const x=e.target.closest('[data-id]');if(x)done(x.dataset.id);};b.querySelector('#no').onclick=()=>done(null);i.onkeydown=e=>{if(e.key==='Escape')done(null);};
+  });
+}
+function gMove(id,from,to,add) {
+  if(gBusy)return;
+  if(!gCanMove(id,to))throw Error('自分の下には移せません');
+  const n=gModel.get(id);if(!n)return;
+  if(!add&&from!==to)n.parents.delete(from);
+  n.parents.add(to);gSel={id,parent:to};gChanged();
+}
+async function gAction(a,id,parent) {
+  if(gBusy)return;
+  try{
+    if(a==='new'){await gNew(id);return;}
+    const n=gModel.get(id);if(!n)return;
+    if(a==='rename'){
+      const t=await ask('新しい名前',n.name);if(!t||t===n.name)return;gNameCheck(t,id);
+      if(id.startsWith('new:')){const next='new:'+t;gModel.delete(id);n.id=next;gModel.set(next,n);for(const x of gModel.values())if(x.parents.delete(id))x.parents.add(next);gSel={id:next,parent};}
+      n.name=t;gChanged();
+    }else if(a==='move'||a==='add'){
+      const to=await gPick(id,a==='move'?'移動先':'追加する所属先');if(to)gMove(id,parent,to,a==='add');
+    }else if(a==='detach'&&n.parents.size>1){n.parents.delete(parent);gSel=null;gChanged();}
+    else if(a==='dissolve'){
+      for(const x of gModel.values())if(x.parents.delete(id))for(const p of n.parents)if(p!==x.id)x.parents.add(p);
+      gModel.delete(id);gSel=null;gChanged();
+    }
+  }catch(e){gSay(e.message);}
+}
+$('glist').addEventListener('click',e=>{
+  const row=e.target.closest('[data-gid]');if(!row)return;const id=row.dataset.gid,p=row.dataset.parent,a=e.target.closest('[data-act]')?.dataset.act;
+  if(a==='toggle'){const k=gKey(id,p);if(gClosed.has(k))gClosed.delete(k);else gClosed.add(k);renderGroups();return;}
+  gSel={id,parent:p};renderGroups();if(a==='new')gAction('new',id,p);
 });
+$('glist').addEventListener('dblclick',e=>{const row=e.target.closest('[data-gid]');if(row&&row.dataset.gid!=='index'&&!e.target.closest('button'))gAction('rename',row.dataset.gid,row.dataset.parent);});
+$('glist').addEventListener('dragstart',e=>{const row=e.target.closest('[data-gid]');if(!row||row.dataset.gid==='index'||gBusy){e.preventDefault();return;}gDrag={id:row.dataset.gid,parent:row.dataset.parent};e.dataTransfer.setData('text/plain',gDrag.id);e.dataTransfer.effectAllowed='copyMove';});
+$('glist').addEventListener('dragover',e=>{const row=e.target.closest('[data-gid]');if(!row||!gDrag||!gCanMove(gDrag.id,row.dataset.gid))return;e.preventDefault();e.dataTransfer.dropEffect=e.ctrlKey||e.metaKey?'copy':'move';document.querySelectorAll('.gdrop').forEach(x=>x.classList.remove('gdrop'));row.classList.add('gdrop');});
+$('glist').addEventListener('drop',e=>{const row=e.target.closest('[data-gid]');if(!row||!gDrag)return;e.preventDefault();try{gMove(gDrag.id,gDrag.parent,row.dataset.gid,e.ctrlKey||e.metaKey);}catch(er){gSay(er.message);}gDrag=null;});
+$('glist').addEventListener('dragend',()=>{gDrag=null;document.querySelectorAll('.gdrop').forEach(x=>x.classList.remove('gdrop'));});
+$('gdetail').addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(a&&gSel)gAction(a.dataset.act,gSel.id,gSel.parent);});
+$('gnew').onclick=()=>gAction('new','index','');
+$('gq').oninput=renderGroups;
+function gSwitch(mode) {
+  if(gBusy||mode===gMode)return;
+  try{if(mode==='text')$('gtext').value=gSerialize();else gModel=gParse($('gtext').value);}
+  catch(e){gSay(e.message);return;}
+  gMode=mode;$('gvisualpane').hidden=mode!=='visual';$('gtextpane').hidden=mode!=='text';
+  $('gvisual').setAttribute('aria-pressed',String(mode==='visual'));$('gtextmode').setAttribute('aria-pressed',String(mode==='text'));
+  if(mode==='visual')renderGroups();else $('gtext').focus();
+}
+$('gvisual').onclick=()=>gSwitch('visual');$('gtextmode').onclick=()=>gSwitch('text');
+$('gtext').oninput=()=>gSay('未反映の変更があります');
+$('gtext').onkeydown=e=>{if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();const t=$('gtext');t.setRangeText('  ',t.selectionStart,t.selectionEnd,'end');gSay('未反映の変更があります');}};
+$('editgroups').onclick=async()=>{if(editing)return;try{if(dirty)await save();gBase=await window.tn.groupTreeDump();gModel=gParse(gBase);gSel=null;$('gq').value='';$('gtext').value=gBase;show('groups');gSay('');renderGroups();}catch(e){gSay(e.message);status(e.message);}};
+async function gClose(){if(gBusy)return false;if(gText()!==gBase&&!await sure('未反映の変更を破棄しますか？'))return false;show(cur?'note':'empty');renderTree();if(cur)await openNote(cur.id);return true;}
+$('gdone').onclick=gClose;
+async function gApply(){
+  if(gBusy)return;gBusy=true;$('gapply').disabled=true;$('gtext').readOnly=true;
+  try{
+    const text=gText();let r=await window.tn.groupTreeApply(gBase,text,false);
+    if(r.confirm){if(!await sure('次のグループを解体します（子と印は親へ）：'+r.confirm.join('、')))return;r=await window.tn.groupTreeApply(gBase,text,true);}
+    gBase=r.text;all=await window.tn.list();if(cur&&!all.some(n=>n.id===cur.id)){cur=null;dirty=false;}gModel=gParse(gBase);$('gtext').value=gBase;gSel=null;await refreshList();gSay(r.message);
+  }catch(e){gSay(e.message);}finally{gBusy=false;$('gapply').disabled=false;$('gtext').readOnly=false;}
+}
+$('gapply').onclick=gApply;
 
 // ---------------------------------------------------------------- 配線
 $('title').addEventListener('input', touch);
@@ -316,10 +416,11 @@ $('tree').addEventListener('click', (e) => {
   const tw = e.target.closest('[data-tw]');
   if (tw) { const id = tw.dataset.tw; if (open.has(id)) open.delete(id); else open.add(id); renderTree(); e.stopPropagation(); return; }
   const r = e.target.closest('[data-id]');
-  if (r) { if (editing) show(cur ? 'note' : 'empty'); openNote(r.dataset.id, Number(r.dataset.line) || 0); }
+  if (r) { const id=r.dataset.id,line=Number(r.dataset.line)||0; if(editing){gClose().then(ok=>{if(ok)openNote(id,line);});}else openNote(id,line); }
 });
 $('rel').addEventListener('click', (e) => { const a = e.target.closest('[data-go]'); if (a) openNote(a.dataset.go); });
 $('today').addEventListener('click', async () => {
+  if(editing && !await gClose()) return;
   const id = await window.tn.today();
   await refreshList(); await openNote(id);
   const ta = $('text'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -330,7 +431,7 @@ $('title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preve
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key === 'f') { e.preventDefault(); $('q').focus(); $('q').select(); }
-  if (mod && e.key === 's') { e.preventDefault(); save(); }
+  if (mod && e.key === 's') { e.preventDefault(); if(editing)gApply();else save(); }
   if (mod && e.key === 'l' && cur && !editing) { e.preventDefault(); const ta = $('text'); insertLink(ta.value.slice(ta.selectionStart, ta.selectionEnd)); }
 });
 

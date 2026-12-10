@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const core = require('./core');
+const groupTree = require('./group-tree');
 
 const configDir = process.env.THE_NOTE_CONFIG || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'the-note');
 const vault = process.env.THE_NOTE_VAULT || core.defaultVault(os.homedir(), configDir);
@@ -60,6 +61,8 @@ ipcMain.handle('renameNote', wrap((id, t) => core.renameNote(vault, id, t)));
 ipcMain.handle('makeGroup', wrap((d) => core.makeGroup(vault, d)));
 ipcMain.handle('targets', wrap((q, cur) => core.searchTargets(vault, q, cur)));
 ipcMain.handle('linkFor', wrap((item) => core.linkFor(item)));
+ipcMain.handle('groupTreeDump', wrap(() => groupTree.dump(vault)));
+ipcMain.handle('groupTreeApply', wrap((base, text, yes) => groupTree.apply(vault, base, text, yes)));
 ipcMain.handle('today', wrap(() => core.today(vault)));
 
 app.whenReady().then(() => { createWindow(); watch(); });

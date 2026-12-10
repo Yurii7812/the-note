@@ -17,7 +17,7 @@
   "build": {
     "appId": "jp.yurii.the-note",
     "productName": "the-note",
-    "files": ["main.js", "preload.js", "core.js", "index.html", "renderer.js", "style.css"],
+    "files": ["main.js", "preload.js", "core.js", "group-tree.js", "index.html", "renderer.js", "style.css"],
     "linux": { "target": ["AppImage"], "category": "Office" },
     "win": { "target": ["nsis"] },
     "mac": { "target": ["dmg"] }

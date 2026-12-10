@@ -25,8 +25,14 @@ module.exports = async (win, vault) => {
   // グループを編集 → 作る
   await click('#editgroups'); await sleep(300);
   ok(await ev("!document.getElementById('groups').hidden"), 'グループ編集の画面');
-  await click('#gbar [data-op=new]'); await sleep(200);
-  await typeInto('#v', 'くだもの'); await click('#yes'); await sleep(700);
+  await click('#gnew'); await sleep(200);
+  await typeInto('#v', 'くだもの'); await click('#yes'); await sleep(200);
+  ok(!find('# くだもの'), '反映前には保存しない');
+  await click('#gtextmode'); await sleep(100);
+  ok((await ev("document.getElementById('gtext').value")).includes('くだもの'), 'ツリーの編集がテキストに反映');
+  await click('#gvisual'); await sleep(100);
+  ok((await ev("document.getElementById('glist').textContent")).includes('くだもの'), 'テキストからツリーに戻る');
+  await click('#gapply'); await sleep(800);
   ok(find('# くだもの') && find('# くだもの')[1].includes('type: group') && find('# くだもの')[1].includes('[index](index.md)'), 'グループが作れる（index の下）');
   await click('#gdone'); await sleep(200);
   // 印をクリック → グループに入れる

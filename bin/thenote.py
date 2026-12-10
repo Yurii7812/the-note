@@ -259,6 +259,8 @@ def write_lines(path, lines):
 
 
 def create(v, notes, title, body, parents, yaml):
+    if (yaml or {}).get('type') == 'group' and any(n.is_group and n.title.strip() == title.strip() for n in notes.values()):
+        raise ValueError(f'同じ名前のグループが既にあります: {title}')
     i = new_id(v)
     y = ['---'] + [f'{k}: {val}' for k, val in yaml.items()] + ['---'] if yaml else []
     head = head_lines(notes, [p for p in parents if p in notes])

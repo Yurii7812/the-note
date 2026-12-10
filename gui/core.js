@@ -157,6 +157,7 @@ function saveNote(vault, id, { title, text }) {
   while (body.length && !body[0].trim()) body.shift();
   while (body.length && !body[body.length - 1].trim()) body.pop();
   const pre = n.lines.slice(0, n.preEnd);
+  if (n.isGroup && title !== undefined && title.trim() && title.trim() !== n.title) assertGroupName(loadAll(vault), title.trim().replace(/[[\]\n]/g, ''), id);
   if (title !== undefined && n.titleAt >= 0 && title.trim() && title.trim() !== n.title) {
     pre[n.titleAt] = '# ' + title.trim().replace(/[[\]\n]/g, '');
   }
@@ -241,11 +242,16 @@ function ensureIndex(vault) {
   if (!fs.existsSync(p)) writeLines(p, ['# index', '', 'down:', '']);
 }
 
+function assertGroupName(notes, title, except = null) {
+  if ([...notes.values()].some(n => n.isGroup && n.id !== except && n.title.trim() === title.trim())) throw new Error('同じ名前のグループが既にあります: ' + title);
+}
+
 function createNote(vault, { title, body = '', parents = [], isGroup = false }) {
   ensureIndex(vault);
   const notes = loadAll(vault);
   const id = newId(vault);
   const t = String(title || '').trim().replace(/[[\]\n]/g, '') || '無題';
+  if (isGroup) assertGroupName(notes, t);
   const ps = parents.filter((p) => notes.has(p));
   const lines = [...(isGroup ? ['---', 'type: group', '---'] : []), `# ${t}`, ...headLines(notes, ps), '', ...(body.trim() ? body.replace(/\n+$/, '').split('\n') : [])];
   writeLines(path.join(vault, id + '.md'), normalizeEnd(lines));
@@ -462,6 +468,7 @@ function renameNote(vault, id, title) {
   const p = path.join(vault, id + '.md');
   const n = parse(id, fs.readFileSync(p, 'utf8'));
   if (n.titleAt < 0 || t === n.title) return;
+  if (n.isGroup) assertGroupName(loadAll(vault), t, id);
   const lines = [...n.lines];
   lines[n.titleAt] = '# ' + t;
   writeLines(p, normalizeEnd(lines));

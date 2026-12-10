@@ -98,5 +98,34 @@ tn.rebuild(${JSON.stringify(v2)})
 const after = fs.readFileSync(path.join(v2, G1 + '.md'), 'utf8');
 ok(after.includes('[りんごの理由](' + N1 + '.md#'), 'CUI の rebuild のあとも、印が残る: ' + after);
 void before;
+// ---- ツリーとテキスト共通のグループ編集
+const tree = require('../group-tree');
+const v3 = fs.mkdtempSync(path.join(os.tmpdir(), 'tn-tree-'));
+core.ensureIndex(v3);
+const H = core.makeGroup(v3,{title:'歴史'}), P = core.makeGroup(v3,{title:'哲学'}), C = core.makeGroup(v3,{title:'中国史',parents:[H]});
+const diary3 = core.today(v3);
+let rejected=false;
+try { core.makeGroup(v3,{title:'中国史',parents:[P]}); } catch(e) { rejected=true; }
+ok(rejected,'同名の別グループを作れない');
+rejected=false;try { core.renameNote(v3,P,'歴史'); }catch(e){rejected=true;}
+ok(rejected,'同名への改名を拒否');
+const base=tree.dump(v3);
+const row=(name,id)=>name+'  〔'+id+'〕';
+const draft=[row('歴史',H),'  '+row('中国史',C),row('哲学',P),'  '+row('中国史',C),'  新しい分類'].join('\n');
+tree.apply(v3,base,draft);
+ok(core.readNote(v3,C).parents.map(x=>x.id).sort().join() === [H,P].sort().join(),'同じIDを複数の親に所属');
+ok(core.listAll(v3).filter(n=>n.title==='中国史').length===1,'同じ分類のファイルは一つ');
+ok(core.listAll(v3).some(n=>n.title==='新しい分類'),'新しい行で作成');
+ok(core.readNote(v3,diary3).title !== '', '日記が残る');
+let base2=tree.dump(v3);
+rejected=false;try{tree.apply(v3,base2,base2+'\n歴史');}catch(e){rejected=true;}
+ok(rejected&&tree.dump(v3)===base2,'テキストからの重複作成を拒否');
+const newId=core.listAll(v3).find(n=>n.title==='新しい分類').id;
+const remove=base2.split('\n').filter(l=>!l.includes(newId)).join('\n');
+const pending=tree.apply(v3,base2,remove);
+ok(pending.confirm&&core.listAll(v3).some(n=>n.id===newId),'解体は確認まで変更なし');
+tree.apply(v3,base2,remove,true);
+ok(!core.listAll(v3).some(n=>n.id===newId),'確認後に解体');
+fs.rmSync(v3,{recursive:true,force:true});
 console.log(fail.length ? fail.join('\n') : 'ok');
 process.exit(fail.length ? 1 : 0);

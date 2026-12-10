@@ -1,0 +1,17 @@
+name: Group editor checks
+on:
+  push:
+    branches: [main, gui-group-text-editor]
+  pull_request:
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update && sudo apt-get install -y vim
+      - run: node --check gui/renderer.js && node --check gui/group-tree.js && node --check gui/main.js
+      - run: node gui/test/core-test.js
+      - run: python3 -I test/org.py

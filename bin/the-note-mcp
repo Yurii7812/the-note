@@ -513,6 +513,8 @@ def t_rename_note(a):
         n = need(notes, a['id'])
         if n.id == 'index':
             raise ValueError('index は改名できません')
+        if n.is_group and any(x.is_group and x.id != n.id and x.title.strip() == title for x in notes.values()):
+            raise ValueError(f'同じ名前のグループが既にあります: {title}')
         old, new = tn.link(notes, n.id), f'[{title}]({n.id}.md)'
         for x in notes.values():
             lines = [l if (m := tn.MARK.match(l)) and tn.LINK.fullmatch(m.group(1)) else l.replace(old, new) for l in x.lines]
