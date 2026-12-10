@@ -505,6 +505,21 @@ if !empty(s:pop)
   call call(s:filter, [s:help, 'h'])
   call Ok(empty(popup_getpos(s:help)), 'gh で閉じる')
 endif
+" コピーしたリンクで選択範囲をリンクにする（gp・選択中）
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
+let g:the_note_no_clipboard = 1
+call append(line('$'), ['りんごの話をする'])
+let s:ln = line('$')
+call setreg('"', '[元の長い題](' . s:a . '.md#印の名)' . "\n", 'V')
+call cursor(s:ln, 1)
+execute "normal! 0vll\<Esc>"
+call the_note#link_from_register()
+call Ok(getline(s:ln) =~# '^\[りんご\](' . s:a . '\.md#印の名)の話をする$', '選択がコピーしたリンクになる: ' . getline(s:ln))
+call setreg('"', 'ただの文字', 'v')
+call setline(s:ln, 'りんごの話をする')
+execute "normal! 0vll\<Esc>"
+silent! call the_note#link_from_register()
+call Ok(getline(s:ln) ==# 'りんごの話をする', 'リンクでなければ変えない')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

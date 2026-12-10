@@ -804,6 +804,7 @@ function! the_note#setup() abort
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   nnoremap <buffer><silent> gk :call the_note#link_here()<CR>
   xnoremap <buffer><silent> gk :<C-u>call the_note#link_selection(1)<CR>
+  xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
   nnoremap <buffer><silent> gm :call the_note#open#current()<CR>
   nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
@@ -854,7 +855,7 @@ function! the_note#help() abort
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', '全体の検索（題・印・本文）'], ['go', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
         \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類（その場で新しいグループも作れる）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'リンクを検索して追加（このノートの印も出る）'], ['gk', 'このノートの印へのリンク']]],
-        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -1760,6 +1761,31 @@ function! s:capture_sel() abort
   let s:sel = {'buf': bufnr('%'), 'lnum': l:l1, 'start': l:c1 - 1, 'end': l:end,
         \ 'text': l:line[l:c1 - 1 : l:end - 1]}
   return trim(s:sel.text) !=# ''
+endfunction
+
+" 範囲選択を、コピー（dd・yy・クリップボード）しておいたリンクにする。表示名は選んだ文字、行き先（#印も）はコピーしたリンク
+function! the_note#link_from_register() abort
+  if !s:capture_sel() | return | endif
+  let l:re = '^\[[^\]]*\](\(\(\d\{14}\|index\)\.md\(#[^)]*\)\?\))$'
+  let l:found = ''
+  for l:src in get(g:, 'the_note_no_clipboard', 0) ? ['"'] : ['"', '+']
+    let l:t = l:src ==# '+' && executable('wl-paste') ? system('wl-paste --no-newline 2>/dev/null') : getreg(l:src)
+    let l:t = trim(substitute(l:t, '\n\+$', '', ''))
+    if l:t =~# l:re
+      let l:found = l:t
+      break
+    endif
+  endfor
+  if l:found ==# ''
+    echohl WarningMsg | echo 'コピーしたリンクがありません（dd・yy・クリップボードに、リンク1つだけの行を入れてください）' | echohl None
+    return
+  endif
+  let l:target = matchlist(l:found, l:re)[1]
+  let l:line = getline(s:sel.lnum)
+  call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start)
+        \ . '[' . s:sel.text . '](' . l:target . ')' . strpart(l:line, s:sel.end))
+  silent write
+  echo 'リンクにしました: ' . l:target
 endfunction
 
 function! the_note#link_selection(...) abort
