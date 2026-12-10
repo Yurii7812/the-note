@@ -12,6 +12,7 @@ module.exports = async (win, vault) => {
   const typeInto = (sel, v) => ev(`(() => { const t = document.querySelector(${JSON.stringify(sel)}); t.value = ${JSON.stringify(v)}; t.dispatchEvent(new Event('input')); })()`);
   const mouseup = (x, y) => ev(`document.getElementById('text').dispatchEvent(new MouseEvent('mouseup', {clientX: ${x}, clientY: ${y}, bubbles: true}))`);
   await sleep(500);
+  ok(require('electron').BrowserWindow.getAllWindows().length === 1, '起動時に開く窓は1つだけ');
   ok(await ev("!!document.querySelector('#tree .row[data-id=\"index\"]')"), '左に index がある');
   ok(await ev("!document.getElementById('new')"), '「新しいノート」のボタンは無い');
   await click('#today'); await sleep(600);

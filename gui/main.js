@@ -10,7 +10,10 @@ const vault = process.env.THE_NOTE_VAULT || core.defaultVault(os.homedir(), conf
 fs.mkdirSync(vault, { recursive: true });
 core.ensureIndex(vault);
 
+// 二重に開かない（もう開いていれば、その窓を前に出す）
+if (!process.env.THE_NOTE_E2E && !app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 let win;
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 720, title: 'the-note', show: !process.env.THE_NOTE_E2E, backgroundColor: '#ffffff',
