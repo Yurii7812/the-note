@@ -689,6 +689,8 @@ def org_make(v, ids, name, parent='index'):
     name = name.strip()
     if not name or any(c in name for c in '[]') or '\n' in name:
         raise OrgError('題が使えません')
+    if any(n.is_group and n.title.strip() == name for n in notes.values()):
+        raise OrgError(f'同じ名前のグループが既にあります: {name}')
     org_check_ids(notes, ids)
     if parent not in notes or not notes[parent].is_group:
         raise OrgError('親がグループではありません')
@@ -780,6 +782,8 @@ def org_rename(v, i, title):
         raise OrgError('題が使えません')
     if i not in notes or i == 'index':
         raise OrgError('改名できません')
+    if notes[i].is_group and any(n.is_group and n.id != i and n.title.strip() == title for n in notes.values()):
+        raise OrgError(f'同じ名前のグループが既にあります: {title}')
     org_backup(v, notes.keys(), notes)
     n = notes[i]
     old, new = tn.link(notes, i), f'[{title}]({i}.md)'
@@ -847,6 +851,17 @@ def org_tree_parse(notes, text):
 def org_tree_apply(v, text, yes=False):
     notes = tn.load(v)
     ents = org_tree_parse(notes, text)
+    # 同一IDの複数所属は許すが、別IDの同名・既存名での新規作成は拒否する。
+    names, by_id = {}, {}
+    for title, gid, _ in ents:
+        key = gid or ('new:' + title)
+        if key in by_id and by_id[key] != title:
+            raise OrgError(f'同じIDの題が一致しません: {title}')
+        if title in names and names[title] != key:
+            raise OrgError(f'同じ名前のグループが既にあります: {title}')
+        if any(n.is_group and n.id != gid and n.title.strip() == title for n in notes.values()):
+            raise OrgError(f'同じ名前のグループが既にあります: {title}')
+        names[title], by_id[key] = key, title
     shown = {e[1] for e in ents if e[1]}
     missing = [i for i, n in notes.items() if n.is_group and i != 'index' and i not in shown and n.title not in HIDDEN_GROUPS]
     if missing and not yes:
