@@ -524,6 +524,11 @@ call Ok(getline(s:ln) ==# 'りんごの話をする', 'リンクでなければ�
 let s:sid = '20001231235959'
 call writefile(['# 自己', '', '### 印の話', '', '本文', '', '[印の話](' . s:sid . '.md#印の話)', '続き'], g:the_note_dir . '/' . s:sid . '.md')
 TheNoteRebuild
+let s:sid2 = '20001231235958'
+call writefile(['# 記号', '', '### なぜ？（だ）', '', '本文', '', '[なぜ？（だ）](' . s:sid2 . '.md#なぜ？（だ）)'], g:the_note_dir . '/' . s:sid2 . '.md')
+TheNoteRebuild
+let s:sl2 = readfile(g:the_note_dir . '/' . s:sid2 . '.md')
+call Ok(index(s:sl2, 'backlinks:') > 0, '古い形（記号あり）のリンクも印を指す: ' . string(s:sl2))
 let s:sl = readfile(g:the_note_dir . '/' . s:sid . '.md')
 let s:bi = index(s:sl, 'backlinks:')
 call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[自己](' . s:sid . '.md)', 'ノート内リンクでも印にバックリンク: ' . string(s:sl))

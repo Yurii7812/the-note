@@ -57,7 +57,7 @@ def run():
         made = [x for x in m.tn.load(temp).values() if x.title == '会話 AI'][0]
         assert f'### [会話 AI]({made.id}.md)' in read(day), read(day)
         assert read(day).count(f'({made.id}.md)') == 1, read(day)
-        assert f'({day}.md#会話%20AI)' in read(made.id), read(made.id)
+        assert f'({day}.md#会話-ai)' in read(made.id), read(made.id)
         m.t_dissolve_group({'id': middle})
         assert not (p / (middle + '.md')).exists()
         assert '[index](index.md)' in read(group)
@@ -95,6 +95,10 @@ def run():
         m.t_remove_mark({'id': day, 'mark': '要約', 'explicit_user_request': True})
         assert '要約' not in read(day) and '要約' not in read(group), read(day)
         assert '本文' in read(day) or '変更' in read(day)
+        # リンクの # は記号なし・小文字・空白 -（古い形も同じ印を指す）
+        assert m.tn.anchor('なぜ？（その、理由）') == 'なぜその理由', m.tn.anchor('なぜ？（その、理由）')
+        assert m.tn.anchor('Foo Bar!') == 'foo-bar'
+        assert m.tn.anchor_key('なぜ？') == m.tn.anchor_key('なぜ') and m.tn.anchor_key('Foo%20Bar') == m.tn.anchor_key('foo-bar')
         # 添付: 画像を attachments/ に保存し、本文末尾にリンクを足す
         import base64
         r = m.t_attach_file({'id': day, 'filename': '../写真 1.png', 'data': base64.b64encode(b'\x89PNG-test').decode()})

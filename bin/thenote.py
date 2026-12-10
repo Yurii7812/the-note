@@ -89,13 +89,25 @@ def mark_label(t):
     return m.group(1) if m else t
 
 
+# 印へのリンクの # のあとは、Markdown ビューアと同じ形（スラッグ）にする: 小文字・記号なし・空白は -
+_PUNCT = re.compile('[\\x00-\\x1f\\x21-\\x2c\\x2e\\x2f\\x3a-\\x40\\x5b-\\x5e\\x60\\x7b-\\x7f'
+                    '\\u00a1-\\u00a9\\u00ab-\\u00b4\\u00b6-\\u00b9\\u00bb-\\u00bf\\u2000-\\u206f'
+                    '\\u3000-\\u3004\\u3008-\\u3020\\u3030\\u30fb\\uff01-\\uff0f\\uff1a-\\uff20'
+                    '\\uff3b-\\uff40\\uff5b-\\uff65]')
+
+
+def slug(t):
+    return _PUNCT.sub('', t.replace('%20', ' ').lower()).replace(' ', '-')
+
+
 def anchor(t):
-    """印へのリンクの # のあと（[]()# は除く・空白は %20）"""
-    return re.sub(r'[\[\]()#]', '', mark_label(t)).replace(' ', '%20')
+    """印へのリンクの # のあと（スラッグ。表示名は元の文字のまま）"""
+    return slug(mark_label(t))
 
 
 def anchor_key(a):
-    return re.sub(r'[\[\]()#]', '', mark_label(a or '').replace('%20', ' '))
+    """くらべるとき用。古い形（記号あり・%20）のリンクも同じ印を指す"""
+    return slug(mark_label(a or ''))
 
 
 def vault():

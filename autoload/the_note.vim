@@ -577,7 +577,7 @@ function! s:rescue_tail(lines) abort
   return l:base + [''] + l:text + [''] + l:rest[l:d :]
 endfunction
 
-" 印: 「語*」の行は「### 語」に。印の上と下は空行で区切る。印へのリンクの空白は %20 に
+" 印: 「語*」の行は「### 語」に。印の上と下は空行で区切る。印へのリンクの # は記号なし・小文字・空白 - の形に
 function! s:convert_marks(lines) abort
   let l:d = s:down_start(a:lines)
   let l:end = l:d < 0 ? len(a:lines) : l:d
@@ -594,7 +594,7 @@ function! s:convert_marks(lines) abort
       let l:line = '### ' . trim(substitute(l:line, '\*\s*$', '', ''))
     endif
     if l:line =~# s:link_pat
-      let l:line = substitute(l:line, s:link_pat, '\=submatch(3) =~# " " ? "[" . submatch(1) . "](" . submatch(2) . ".md#" . substitute(submatch(3), " ", "%20", "g") . ")" : submatch(0)', 'g')
+      let l:line = substitute(l:line, s:link_pat, '\=submatch(3) !=# "" && s:anchor(submatch(3)) !=# submatch(3) ? "[" . submatch(1) . "](" . submatch(2) . ".md#" . s:anchor(submatch(3)) . ")" : submatch(0)', 'g')
     endif
     let l:mark = l:body && l:line =~# '^###\s\+\S'
     if l:mark && !empty(l:out) && l:out[-1] !~# '^\s*$' && l:out[-1] !~# '^\(context\|group\|up\):$' && l:out[-1] !~# '^# '
@@ -1445,14 +1445,19 @@ function! s:mark_text(line) abort
   return empty(l:m) ? l:t : l:m[1]
 endfunction
 
-" 印へのリンクの # のあと（[]()# は除き、空白は %20）
+" 印へのリンクの # のあと。Markdown ビューアと同じ形（スラッグ: 小文字・記号なし・空白は -）
 function! s:anchor(text) abort
-  return substitute(substitute(a:text, '[][()#]', '', 'g'), ' ', '%20', 'g')
+  let l:t = tolower(substitute(a:text, '%20', ' ', 'g'))
+  let l:t = substitute(l:t, '[\x00-\x1f\x21-\x2c\x2e\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f'
+        \ . '\u00a1-\u00a9\u00ab-\u00b4\u00b6-\u00b9\u00bb-\u00bf\u2000-\u206f'
+        \ . '\u3000-\u3004\u3008-\u3020\u3030\u30fb\uff01-\uff0f\uff1a-\uff20'
+        \ . '\uff3b-\uff40\uff5b-\uff65]', '', 'g')
+  return substitute(l:t, ' ', '-', 'g')
 endfunction
 
-" くらべるとき用（%20 と空白を同じに）
+" くらべるとき用（古い形のリンク: 記号あり・%20 も同じ印を指す）
 function! s:anchor_key(a) abort
-  return substitute(substitute(a:a, '%20', ' ', 'g'), '[][()#]', '', 'g')
+  return s:anchor(a:a)
 endfunction
 
 function! s:goto_mark(anchor) abort
