@@ -17,7 +17,8 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   let l:multi = a:purpose ==# 'link'
   call system(join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
         \ a:mode, type(a:deep) == v:t_string ? a:deep : (a:deep ? 1 : 0), l:multi ? 1 : 0,
-        \ shellescape(get(a:ctx, 'self', ''))]))
+        \ shellescape(get(a:ctx, 'self', '')),
+        \ shellescape(a:purpose ==# 'groupadd' ? 'groupadd' : (a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0) ? 'ownmarks' : ''))]))
   let l:py = s:py() . ' '
   let l:list = 'reload(' . l:py . 'list ' . shellescape(l:st) . ' {q})'
   let l:head = 'transform-header(' . l:py . 'header ' . shellescape(l:st) . ')'
@@ -25,7 +26,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   \" 中へ・上へは、検索の文字を消してから
   let l:Move = {a -> 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' ' . a . ')+clear-query+' . l:list . '+' . l:head}
   let l:opts = ['--ansi', '--disabled', '--delimiter=\t', '--with-nth=4', '--print-query',
-        \ '--prompt=' . (a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
+        \ '--prompt=' . (a:purpose ==# 'groupadd' ? '分類先> ' : a:purpose ==# 'markpick' ? '印> ' : a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
         \ '--color=hl:red:bold,hl+:red:bold,header:italic',
         \ '--preview=' . l:py . 'preview ' . shellescape(l:st) . ' {1} {2} {3} {q}',
         \ '--preview-window=right:50%:wrap:+{3}/2',
@@ -40,6 +41,9 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
         \ '--bind=left:' . l:Move('up'),
         \ '--bind=ctrl-l:' . l:Move('enter {2}'),
         \ '--bind=load:transform(' . l:py . 'focus ' . shellescape(l:st) . ')']
+  if a:purpose ==# 'groupadd' || a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0)
+    call filter(l:opts, 'v:val !~# "^--bind=\\%(tab\\|btab\\|ctrl-t\\|ctrl-d\\|ctrl-a\\|right\\|left\\|ctrl-l\\|load\\):"')
+  endif
   if l:multi | call extend(l:opts, ['--multi', '--bind=ctrl-space:toggle+down']) | endif
   if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
   let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
