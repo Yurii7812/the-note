@@ -71,7 +71,7 @@ def run():
         write(target, f'# まとめ\ncontext:\n[まとめ印]({day}.md#まとめ印)\n\n要点\n')
         m.t_append_text({'id': day, 'text': '追加本文', 'explicit_user_request': True})
         m.t_add_mark({'id': day, 'before': '追加本文', 'text': 'まとめ印'})
-        m.t_replace_text({'id': day, 'old_text': '追加本文', 'new_text': f'[まとめ]({target}.md)\n\n追加本文', 'explicit_user_request': True})
+        m.t_replace_text({'id': day, 'old_text': '追加本文', 'new_text': f'追加本文\n\n[まとめ]({target}.md)', 'explicit_user_request': True})
         m.t_set_parents({'id': target, 'parents': [day], 'parent_marks': {day: 'まとめ印'}})
         m.t_set_mark_groups({'id': day, 'mark': 'まとめ印', 'groups': [group]})
         m.t_rename_mark({'id': day, 'mark': 'まとめ印', 'title': f'[まとめ]({target}.md)', 'deduplicate': True})

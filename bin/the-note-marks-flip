@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""印の向きを入れ替える（旧: ### 印 → 本文 / 新: 本文 → ### 印）。
+
+  the-note-marks-flip VAULT            どのノートがどう変わるか見るだけ
+  the-note-marks-flip VAULT --apply    変換する（先に VAULT/.the-note-backups/flip-日時 へ写しを取る）
+
+各印の「印のすぐ下の関係（context/group/down/backlinks）」は印と一緒に動く。
+最初の印より前にある本文（題の下）は、最初の印の話に含まれる。
+"""
+import datetime
+import os
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import thenote as tn  # noqa: E402
+
+
+def flip(n):
+    lines = n.lines
+    end = tn.tail_start(lines)
+    start = n.head[1] if n.head != (0, 0) else next(
+        (k + 1 for k in range(n.ylen, end) if lines[k].startswith('# ')), n.ylen)
+    marks = [k for k in range(start, end) if tn.MARK.match(lines[k]) and not tn.in_meta(lines, k)]
+    if not marks:
+        return None
+    out = list(lines[:start])
+    pre = lines[start:marks[0]]
+    # 旧: 印 k の話 = 印 k のあと〜次の印の手前
+    bounds = marks + [end]
+    for i, k in enumerate(marks):
+        me = tn.meta_end(lines, k)
+        seg = lines[me + 1:bounds[i + 1]]
+        if i == 0:
+            seg = pre + seg
+        while seg and not seg[0].strip():
+            seg.pop(0)
+        while seg and not seg[-1].strip():
+            seg.pop()
+        out += [''] + seg + [''] + lines[k:me + 1] if seg else [''] + lines[k:me + 1]
+    out += [''] + lines[end:]
+    # 空行の重なりをまとめる
+    tidy = []
+    for l in out:
+        if not l.strip() and tidy and not tidy[-1].strip():
+            continue
+        tidy.append(l)
+    return tidy
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        print(__doc__)
+        return 1
+    v, apply_ = a[0], '--apply' in a
+    notes = tn.load(v)
+    todo = {}
+    for n in notes.values():
+        if n.is_group:
+            continue
+        new = flip(n)
+        if new is not None and new != n.lines:
+            todo[n.id] = new
+    for i in todo:
+        print(f'{i}  {notes[i].title}')
+    print(f'{len(todo)} 個のノート' + ('' if apply_ else '（確認のみ。変換するには --apply）'))
+    if not apply_ or not todo:
+        return 0
+    d = os.path.join(v, '.the-note-backups', 'flip-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+    os.makedirs(d)
+    for i in todo:
+        shutil.copy2(os.path.join(v, i + '.md'), d)
+        tn.write_lines(notes[i].path, todo[i])
+    tn.rebuild(v)
+    print('変換しました。写し: ' + d)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -20,4 +20,6 @@ for t in run keys; do
   fi
 done
 python3 -I test/mcp.py || fail=1
+o=$(python3 -I test/org.py) || fail=1
+echo "org: $o"
 exit $fail

@@ -34,17 +34,20 @@ def save_state(p, s):
 
 
 def marks_of(n):
-    """[(行番号 1 から, 印の文, 範囲の文)]（印から次の印の手前まで）"""
+    """[(行番号 1 から, 印の文, 範囲の文)]。印は本文のあとに来て、手前の本文（前の印のあと〜この印）を指す"""
     end = tn.tail_start(n.lines)
-    rows = []
-    for k in range(n.ylen, end):
-        m = tn.MARK.match(n.lines[k])
-        if m:
-            rows.append([k + 1, tn.mark_label(m.group(1))])
+    start = n.head[1] if n.head != (0, 0) else next(
+        (k + 1 for k in range(n.ylen, end) if n.lines[k].startswith('# ')), n.ylen)
     out = []
-    for i, (k, t) in enumerate(rows):
-        stop = rows[i + 1][0] - 1 if i + 1 < len(rows) else end
-        out.append((k, t, '\n'.join(n.lines[k - 1:stop])))
+    k = n.ylen
+    while k < end:
+        m = tn.MARK.match(n.lines[k])
+        if m and not tn.in_meta(n.lines, k):
+            out.append((k + 1, tn.mark_label(m.group(1)), '\n'.join(n.lines[start:k + 1])))
+            start = tn.meta_end(n.lines, k) + 1
+            k = start
+            continue
+        k += 1
     return out
 
 
@@ -184,12 +187,110 @@ def rel_rows(notes, n, pos, ch, mgroups, mbacks, mark_kids, ms, full=True):
     return out
 
 
+GROUP_SPECIALS = ('groupadd', 'grouporg', 'grouppick')
+HIDDEN_GROUPS = ('日記', 'トピックインデックス')
+GRN = '\x1b[32;1m'
+
+
+def group_ok(g, hidden):
+    return g.is_group and g.id != 'index' and g.title not in HIDDEN_GROUPS and not g.title.endswith('まとめ一覧') \
+        and g.id not in hidden
+
+
+def ancestors(notes, i):
+    """全部の親をたどった題（複数の親も全部）"""
+    seen, todo, out = {i}, list(notes[i].parents) if i in notes else [], []
+    while todo:
+        p = todo.pop()
+        if p in seen or p not in notes or p == 'index':
+            continue
+        seen.add(p)
+        out.append(notes[p].title)
+        todo += notes[p].parents
+    return out
+
+
+def paths_of(notes, i, limit=3):
+    """歴史 › 古代 の形（親が複数なら全部の道）"""
+    res = []
+
+    def walk(j, tail, depth):
+        ps = [p for p in notes[j].parents if p in notes and p != 'index' and notes[p].is_group] if j in notes else []
+        if not ps or depth > 6:
+            res.append(' › '.join(reversed(tail)))
+            return
+        for p in ps:
+            walk(p, tail + [notes[p].title], depth + 1)
+    walk(i, [notes[i].title], 0)
+    return res[:limit]
+
+
+def descendants(notes, i):
+    ch = children_map(notes)
+    seen, todo = set(), list(ch.get(i, []))
+    while todo:
+        x = todo.pop()
+        if x not in seen:
+            seen.add(x)
+            todo += ch.get(x, [])
+    return seen
+
+
+def group_rows(s, q, notes, pos, neg, query):
+    """グループを選ぶ画面。検索が空なら今いる所の直下だけ・検索したら全体からヒット"""
+    sc = s['scope'] if s['scope'] in notes and notes[s['scope']].is_group else 'index'
+    hidden = set(x for x in s.get('self', '').split(',') if x)
+    for x in list(hidden):
+        hidden |= descendants(notes, x)   # 選んだものの中へは移せない
+    ch = children_map(notes)
+    out = []
+    if not query:
+        for c in sorted(ch.get(sc, []), reverse=True):
+            g = notes.get(c)
+            if g and group_ok(g, hidden):
+                subs = sum(1 for k in ch.get(c, []) if k in notes and group_ok(notes[k], hidden))
+                cnt = len(ch.get(c, [])) + len(group_marks(notes, c))
+                more = f' {DIM}›{subs}{OFF}' if subs else ''
+                out.append(('group', c, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{cnt}{OFF}{more}'))
+        return out
+    scored = []
+    for g in sorted(notes.values(), key=lambda n: n.id, reverse=True):
+        if not group_ok(g, hidden):
+            continue
+        anc = ancestors(notes, g.id)
+        texts = [g.title, *g.body]
+        for child in ch.get(g.id, []):
+            if child in notes:
+                texts += [notes[child].title, *notes[child].body]
+        for n, k, t in group_marks(notes, g.id):
+            texts += [body for line, _, body in marks_of(n) if line == k]
+        if hit(g.title, pos, neg):
+            rank = 0
+        elif anc and hit(' '.join(anc), pos, neg):
+            rank = 1
+        elif hit('\n'.join(texts), pos, neg):
+            rank = 2
+        else:
+            continue
+        path = paths_of(notes, g.id)
+        label = '   '.join(hl(x, pos) for x in path) if len(path) > 1 or ' › ' in path[0] else hl(g.title, pos)
+        scored.append((rank, ('group', g.id, 1, f'{YEL}▣ {label}{OFF}')))
+    out = [r for _, r in sorted(scored, key=lambda x: x[0])]
+    where = path_of(notes, dict(s, scope=sc)) if sc != 'index' else 'index'
+    name = q.strip()
+    if name:
+        out.insert(0, ('new', sc, 1, f'{GRN}＋ 新しいグループ「{name}」を作る{OFF}  {DIM}（{where} の下）{OFF}'))
+    return out
+
+
 def rows(s, q, notes=None):
     """一覧の行 [(種類, ID, 行, 表示)]。ノートの題が上、その下にそのノートの印"""
     notes = notes or tn.load(s['vault'])
     pos, neg = terms(q)
     query = bool(pos or neg)
     special = s.get('special')
+    if special in GROUP_SPECIALS:
+        return group_rows(s, q, notes, pos, neg, query)
     if special == 'ownmarks':
         n = notes.get(s['scope'])
         if not n:
@@ -314,6 +415,13 @@ def path_of(notes, s):
 
 
 def do_header(s):
+    if s.get('special') in GROUP_SPECIALS:
+        notes = tn.load(s['vault'])
+        sc = s['scope'] if s['scope'] in notes and notes[s['scope']].is_group else 'index'
+        what = {'groupadd': '分類先', 'grouporg': '整理するグループ', 'grouppick': '移す先'}[s['special']]
+        multi = '  C-Space 複数' if s.get('multi') else ''
+        print(f'{BLD}{what}: {path_of(notes, dict(s, scope=sc))}{OFF}\n{DIM}→ 中へ  ← 上へ  文字を打つと全体から検索  ＋ で新しく作る{multi}{OFF}')
+        return
     if s.get('special'):
         print('分類先を検索（名前優先）' if s['special'] == 'groupadd' else 'このノートの印を検索（印の名前優先）')
         return
@@ -343,7 +451,7 @@ def do_act(s, a, arg):
             s.setdefault('stack', []).append(s['scope'])
             s['focus'] = None
             s['scope'] = '*'
-    elif a == 'enter' and arg in notes and arg != s['scope']:
+    elif a == 'enter' and arg in notes and arg != s['scope'] and (s.get('special') not in GROUP_SPECIALS or notes[arg].is_group):
         s.setdefault('stack', []).append(s['scope'])
         s['scope'] = arg
     elif a == 'up':
@@ -393,8 +501,189 @@ def do_preview(s, kind, i, line, q):
         print(body)
 
 
+# ---------------------------------------------------------------- グループの整理（the-note-browse org）
+#   org VAULT move    IDS 移す先        親を移す先だけにする
+#   org VAULT make    IDS 名前 [親]     新しいグループを作り、IDS をその下へ（IDS が空なら作るだけ）
+#   org VAULT merge   IDS 統合先        IDS の中身（子と印）を統合先へ集め、IDS は退避
+#   org VAULT dissolve IDS              IDS を解体（子と印は IDS の親へ）
+#   org VAULT rename  ID 新しい題
+#   org VAULT root    IDS               index 直下へ
+# IDS はカンマ区切り。直す前に .the-note-backups/org-日時 へ写しを取る。
+
+
+class OrgError(Exception):
+    pass
+
+
+def org_backup(v, ids, notes):
+    import shutil
+    import datetime
+    d = os.path.join(v, '.the-note-backups', 'org-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
+    os.makedirs(d, exist_ok=True)
+    for x in notes:
+        shutil.copy2(os.path.join(v, x + '.md'), d)
+    return d
+
+
+def org_check_ids(notes, ids):
+    for i in ids:
+        if i not in notes or not notes[i].is_group or i == 'index':
+            raise OrgError('グループではありません: ' + i)
+
+
+def org_move(v, ids, target):
+    notes = tn.load(v)
+    org_check_ids(notes, ids)
+    if target not in notes or not notes[target].is_group:
+        raise OrgError('移す先がグループではありません')
+    for i in ids:
+        if i == target or target in descendants(notes, i):
+            raise OrgError(f'「{notes[i].title}」を自分の中へは移せません')
+    org_backup(v, notes.keys(), notes)
+    for i in ids:
+        tn.set_parents(notes, notes[i], [target], {})
+    tn.rebuild(v)
+    return f'{len(ids)} 個を「{notes[target].title}」の下へ移しました'
+
+
+def org_make(v, ids, name, parent='index'):
+    notes = tn.load(v)
+    name = name.strip()
+    if not name or any(c in name for c in '[]') or '\n' in name:
+        raise OrgError('題が使えません')
+    org_check_ids(notes, ids)
+    if parent not in notes or not notes[parent].is_group:
+        raise OrgError('親がグループではありません')
+    for i in ids:
+        if i == parent or parent in descendants(notes, i):
+            raise OrgError(f'「{notes[i].title}」の中には作れません')
+    org_backup(v, notes.keys(), notes)
+    g = tn.create(v, notes, name, '', [parent], {'type': 'group'})
+    notes = tn.load(v)
+    for i in ids:
+        tn.set_parents(notes, notes[i], [g], {})
+    tn.rebuild(v)
+    print(g)
+    return f'グループ「{name}」を作りました' + (f'（{len(ids)} 個を入れました）' if ids else '')
+
+
+def org_put_down(n, rows_):
+    lines = list(n.lines)
+    b = tn._back_at(lines)
+    d = tn._down_at(lines, b)
+    if d is None:
+        if rows_:
+            lines[b:b] = ['', 'down:', *rows_, '']
+    else:
+        lines[d:b] = ['down:', *rows_, ''] if rows_ else []
+    tn.write_lines(n.path, lines)
+
+
+def org_absorb(v, notes, src, targets):
+    """src の子と印を targets へ渡して、src を消す"""
+    g = notes[src]
+    if g.body:
+        raise OrgError(f'「{g.title}」に本文があります')
+    for x in notes.values():
+        if x.id != src and any(m.group(2) == src for l in x.body for m in tn.LINK.finditer(l)):
+            raise OrgError(f'本文から「{g.title}」を参照しているノートがあります: {x.title}')
+    marks = [l for l in tn.down_lines(g.lines) if l.strip() and (m := tn.LINK.fullmatch(l.strip())) and m.group(3)]
+    if marks and 'index' in targets:
+        raise OrgError('index に印を直接移せません。移す先のグループを選んでください')
+    for x in notes.values():
+        if x.id == src or src not in x.parents:
+            continue
+        ups = list(dict.fromkeys(q for p in x.parents for q in (targets if p == src else [p])))
+        ups = [u for u in ups if u != x.id]
+        anchors = {k: val for k, val in x.anchors.items() if k != src}
+        if src in x.anchors:
+            raise OrgError('グループの印を親にしたノートがあります: ' + x.title)
+        tn.set_parents(notes, x, ups, anchors)
+    notes2 = tn.load(v)
+    for t in targets:
+        old = list(tn.down_lines(notes2[t].lines))
+        org_put_down(notes2[t], old + [l for l in marks if l not in old])
+    os.unlink(g.path)
+
+
+def org_merge(v, ids, target):
+    notes = tn.load(v)
+    org_check_ids(notes, ids)
+    if target not in notes or not notes[target].is_group:
+        raise OrgError('統合先がグループではありません')
+    if target in ids:
+        ids = [i for i in ids if i != target]
+    for i in ids:
+        if target in descendants(notes, i):
+            raise OrgError(f'「{notes[i].title}」の中のグループへは統合できません')
+    org_backup(v, notes.keys(), notes)
+    for i in ids:
+        org_absorb(v, tn.load(v), i, [target])
+    tn.rebuild(v)
+    return f'{len(ids)} 個を「{notes[target].title}」に統合しました'
+
+
+def org_dissolve(v, ids):
+    notes = tn.load(v)
+    org_check_ids(notes, ids)
+    org_backup(v, notes.keys(), notes)
+    for i in ids:
+        cur = tn.load(v)
+        ps = [p for p in cur[i].parents if p in cur] or ['index']
+        org_absorb(v, cur, i, ps)
+    tn.rebuild(v)
+    return f'{len(ids)} 個を解体しました（子は元の親へ）'
+
+
+def org_rename(v, i, title):
+    notes = tn.load(v)
+    title = title.strip()
+    if not title or any(c in title for c in '[]'):
+        raise OrgError('題が使えません')
+    if i not in notes or i == 'index':
+        raise OrgError('改名できません')
+    org_backup(v, notes.keys(), notes)
+    n = notes[i]
+    old, new = tn.link(notes, i), f'[{title}]({i}.md)'
+    for x in notes.values():
+        lines = [l if (m := tn.MARK.match(l)) and tn.LINK.fullmatch(m.group(1)) else l.replace(old, new) for l in x.lines]
+        if x.id == i:
+            k = next(k for k, l in enumerate(lines) if k >= x.ylen and l.startswith('# '))
+            lines[k] = '# ' + title
+        if lines != x.lines:
+            tn.write_lines(x.path, lines)
+    tn.rebuild(v)
+    return f'「{n.title}」を「{title}」に改名しました'
+
+
+def do_org(a):
+    v, op = a[0], a[1]
+    ids = [x for x in (a[2] if len(a) > 2 else '').split(',') if x]
+    try:
+        if op == 'move':
+            msg = org_move(v, ids, a[3])
+        elif op == 'make':
+            msg = org_make(v, ids, a[3], a[4] if len(a) > 4 and a[4] else 'index')
+        elif op == 'merge':
+            msg = org_merge(v, ids, a[3])
+        elif op == 'dissolve':
+            msg = org_dissolve(v, ids)
+        elif op == 'rename':
+            msg = org_rename(v, ids[0], a[3])
+        elif op == 'root':
+            msg = org_move(v, ids, 'index')
+        else:
+            raise OrgError('知らない操作: ' + op)
+    except OrgError as e:
+        print('ERR ' + str(e))
+        sys.exit(1)
+    print('MSG ' + msg)
+
+
 def main():
     a = sys.argv[1:]
+    if a and a[0] == 'org':
+        return do_org(a[1:])
     cmd, st = a[0], a[1]
     if cmd == 'init':
         pr = load_prefs()

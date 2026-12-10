@@ -98,6 +98,12 @@ call the_note#jump_link(1)
 call Ok(getline('.') =~# s:a, 'Tab 2: ' . getline('.'))
 call the_note#jump_link(0)
 call Ok(line('.') == 3, 'Shift+Tab: ' . line('.'))
+normal! G
+let s:lastpos = line('.')
+call the_note#jump_link(1)
+let s:p1 = line('.')
+call the_note#jump_link(1)
+call Ok(line('.') == s:p1 && s:p1 >= 3, 'Tab は最後で止まる ' . s:p1 . ' ' . line('.') . ' ' . getline('.'))
 
 " 8c. 題なしで作り、あとで付ける
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
@@ -161,20 +167,6 @@ stopinsert
 let s:dl = getline(1, '$')
 let s:dd = index(s:dl, 'down:')
 call Ok(line('.') == s:dd - 1 && s:dl[s:dd - 2] ==# '' && s:dl[s:dd - 4] !=# '', 'zw: ' . line('.') . ' ' . string(s:dl))
-call setline('.', 'やること')
-call the_note#toggle_check()
-call Ok(getline('.') ==# '- [ ] やること', 'mx 1: ' . getline('.'))
-call the_note#toggle_check()
-call Ok(getline('.') ==# '- [x] やること', 'mx 2: ' . getline('.'))
-call the_note#toggle_check()
-call Ok(getline('.') ==# '- [ ] やること', 'mx 3: ' . getline('.'))
-set virtualedit=onemore
-call cursor(line('.'), len(getline('.')) + 1)
-call Ok(the_note#insert_cr() ==# "\<CR>- [ ] ", 'Enter で次の項目')
-call setline('.', '- [ ] ')
-call cursor(line('.'), 7)
-call Ok(the_note#insert_cr() ==# "\<C-u>", '空の項目で Enter はやめる')
-set virtualedit=
 call setline('.', '')
 write
 
@@ -337,7 +329,7 @@ call the_note#journal()
 stopinsert
 let s:jid = expand('%:t:r')
 call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j は日付ノートそのものを開く')
-call append(match(getline(1, '$'), '^$') + 1, ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい', ''])
+call append(match(getline(1, '$'), '^$') + 1, ['あかいから', 'りんごの理由*', '', 'すっぱい', 'みかん(の)話*', ''])
 silent update
 call Ok(index(getline(1, '$'), '### りんごの理由') > 0 && index(getline(1, '$'), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(getline(1, '$')))
 let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))

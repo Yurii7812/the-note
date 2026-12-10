@@ -795,13 +795,9 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
-  nnoremap <buffer><silent> <Leader>D a<C-r>=strftime('%Y-%m-%d')<CR><Esc>
   nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
-  nnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
   nnoremap <buffer><silent> mg        :call the_note#mark_to_group()<CR>
   nnoremap <buffer><silent> rg        :call the_note#grep_body()<CR>
-  xnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
-  inoremap <buffer><expr>   <CR>      the_note#insert_cr()
   nnoremap <buffer><silent> <Leader>v :call the_note#paste_clipboard('p')<CR>
   nnoremap <buffer><silent> <Leader>V :call the_note#paste_clipboard('P')<CR>
   " ノート操作は g で統一。旧 Leader キーは互換のため残す（\d だけ廃止）。
@@ -812,6 +808,7 @@ function! the_note#setup() abort
   xnoremap <buffer><silent> gk :<C-u>call the_note#link_selection(1)<CR>
   nnoremap <buffer><silent> gm :call the_note#browse_marks()<CR>
   nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
+  nnoremap <buffer><silent> gz :call the_note#groups()<CR>
   nnoremap <buffer><silent> gr :call the_note#grep_body()<CR>
   nnoremap <buffer><silent> gt :call the_note#new_group()<CR>
   nnoremap <buffer><silent> gp :call the_note#paste_links()<CR>
@@ -860,9 +857,9 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ノート・印を検索して開く'], ['gr / rg', '全文検索'], ['gm', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類'], ['gt', '小グループを作る'], ['ga', '未所属ノート一覧']]],
+        \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類'], ['gt', '小グループを作る'], ['gz', 'グループを整理（移す・統合・解体・改名）'], ['ga', '未所属ノート一覧']]],
         \ ['ノート・リンク', [['gn', 'ノートを作る（子・親・印の子など）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'リンクを検索して追加'], ['gk', 'このノートの印へのリンク'], ['gY / gp', 'リンクをコピー・貼り付け'], ['zl / zL', 'リンクの表示名を変更'], ['go', '未所属ノートを作る']]],
-        \ ['編集・表示', [['zw', '本文末尾から書く'], ['mx', 'チェックボックス切替'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['\v / \V', 'クリップボードから貼り付け'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gx', '外部アプリで開く'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['\v / \V', 'クリップボードから貼り付け'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gx', '外部アプリで開く'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -1083,9 +1080,8 @@ endfunction
 
 " Tab / Shift+Tab 次の / 前のリンクへ
 function! the_note#jump_link(forward) abort
-  if search(s:link_pat, a:forward ? 'w' : 'bw') == 0
-    echo 'リンクがありません'
-  endif
+  " 端まで来たら止まる（ぐるっと回らない）
+  call search(s:link_pat, a:forward ? 'W' : 'bW')
 endfunction
 
 " with_link = 1 なら、カーソル行の直下にリンクも入れる（\h）
@@ -1215,7 +1211,7 @@ function! the_note#new_note() abort
   endif
 endfunction
 
-" このノートの印から選ぶ（カーソルより上で一番近い印が先頭）
+" このノートの印から選ぶ（カーソルの話の印＝カーソルの行かそれより下で一番近い印が先頭）
 function! s:pick_mark() abort
   let l:marks = []
   let l:near = -1
@@ -1224,13 +1220,14 @@ function! s:pick_mark() abort
     let l:t = s:mark_text(getline(l:n))
     if l:t !=# ''
       call add(l:marks, [string(l:n), '・' . l:t])
-      if l:n <= line('.') | let l:near = len(l:marks) - 1 | endif
+      if l:n >= line('.') && l:near < 0 | let l:near = len(l:marks) - 1 | endif
     endif
   endfor
   if empty(l:marks)
-    echo 'このノートに印がありません（行の最後に * で印）'
+    echo 'このノートに印がありません（話のあとの行に 語* で印）'
     return
   endif
+  if l:near < 0 | let l:near = len(l:marks) - 1 | endif
   let l:items = reverse(copy(l:marks))
   if l:near >= 0
     call filter(l:items, 'v:val[0] !=# l:marks[l:near][0]')
@@ -1304,6 +1301,12 @@ function! the_note#diary() abort
   endif
   call s:open(l:id)
   call s:goto_body_end()
+  " 本文の終わりの次の空行に入力状態で置く（down: などの生成領域の手前）
+  if getline(line('.') + 1) !~# '^\s*$' || line('.') == line('$')
+    call append(line('.'), '')
+  endif
+  call cursor(line('.') + 1, 1)
+  startinsert
 endfunction
 
 " 本文にリンクを入れる行（この行の下に入れる）。ふつうはカーソル行。
@@ -1560,12 +1563,30 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     if empty(l:rows)
       if l:q ==# '' || !(a:0 ? a:1 : s:ask_create(l:q)) | return | endif
       let l:g = s:create(l:q, s:topic_root(), 1)
+    elseif l:rows[0][0] ==# 'new'
+      " 「＋ 新しいグループ」の行。今見ている階層（行の ID）の下に作る
+      let l:g = s:create(l:q, l:rows[0][1], 1)
     else
       let l:g = l:rows[0][1]
     endif
     if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
       echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に載せました'
     endif
+    return
+  endif
+  if a:ctx.purpose ==# 'grouporg'
+    let l:ids = map(filter(copy(l:rows), 'v:val[0] ==# "group"'), 'v:val[1]')
+    if !empty(l:ids) | call s:org_menu(l:ids) | endif
+    return
+  endif
+  if a:ctx.purpose ==# 'grouppick'
+    if empty(l:rows) | return | endif
+    let l:t = l:rows[0][1]
+    if l:rows[0][0] ==# 'new'
+      let l:t = s:org_run(['make', '', l:q, l:rows[0][1]])
+      if l:t ==# '' | return | endif
+    endif
+    call a:ctx.then(l:t)
     return
   endif
   if a:ctx.purpose ==# 'open'
@@ -1614,10 +1635,16 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
   call s:place(map(copy(l:rows), 'v:val[1]'), a:0 > 1 ? a:2 : s:ask_where(len(l:rows)))
 endfunction
 
-" 印の行（無ければカーソルより上で一番近い印）。[行, 印の文字]
+" カーソルのある話の印。印は本文のあとに来るので、カーソルの行かそれより下で一番近い印
+" （最後の印より下なら、一番近い上の印）。[行, 印の文字]
 function! s:mark_here() abort
   let l:d = s:down_start(getline(1, '$'))
-  for l:n in range(min([line('.'), l:d < 0 ? line('$') : l:d]), 1, -1)
+  let l:last = min([line('$'), l:d < 0 ? line('$') : l:d])
+  for l:n in range(line('.'), l:last)
+    let l:t = s:mark_text(getline(l:n))
+    if l:t !=# '' && !s:in_meta(getline(1, '$'), l:n - 1) | return [l:n, l:t] | endif
+  endfor
+  for l:n in range(min([line('.'), l:last]), 1, -1)
     let l:t = s:mark_text(getline(l:n))
     if l:t !=# '' | return [l:n, l:t] | endif
   endfor
@@ -1652,6 +1679,77 @@ endfunction
 function! the_note#mark_to_group() abort
   call s:autosave()
   call the_note#browse#start('markpick', s:dir(), s:here(), 1, 0, {'buf': bufnr('%')})
+endfunction
+
+" ---------------------------------------------------------------- グループの整理（gz）
+" 画面（→中へ ←上へ・文字で全体検索・Ctrl+Space で複数）で選んだグループに、操作を選ぶ。
+" 中身は bin/the-note-browse org（直す前に .the-note-backups へ写しを取る）
+
+function! the_note#groups() abort
+  call s:autosave()
+  call the_note#browse#start('grouporg', s:dir(), 'index', 0, 0, {'buf': bufnr('%')})
+endfunction
+
+" org の呼び出し。成功なら最後の行（作ったときは ID）を返す。失敗なら ''
+function! s:org_run(args) abort
+  silent! wall
+  let l:cmd = 'python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' org ' . shellescape(s:dir()) . ' '
+        \ . join(map(copy(a:args), 'shellescape(v:val)'), ' ')
+  let l:out = systemlist(l:cmd)
+  let l:err = filter(copy(l:out), 'v:val =~# "^ERR "')
+  let l:msg = filter(copy(l:out), 'v:val =~# "^MSG "')
+  let l:id = filter(copy(l:out), 'v:val =~# "^\\d\\{14}$"')
+  silent! checktime
+  if !empty(l:err)
+    echohl ErrorMsg | echo l:err[0][4:] | echohl None
+    return ''
+  endif
+  if empty(l:msg)
+    echohl ErrorMsg | echo '失敗しました: ' . join(l:out, ' ') | echohl None
+    return ''
+  endif
+  " 開いている画面を読み直す
+  if filereadable(expand('%:p')) | silent! edit | else | silent! edit index | endif
+  echo l:msg[0][4:]
+  return empty(l:id) ? 'ok' : l:id[0]
+endfunction
+
+let s:root_dir = expand('<sfile>:p:h:h')
+function! s:root() abort
+  return s:root_dir
+endfunction
+
+function! s:org_menu(ids) abort
+  let l:names = join(map(copy(a:ids), 's:title(v:val)'), '、')
+  let l:items = ['別のグループの下へ移す', '新しいグループを作って、その下にまとめる',
+        \ '1つに統合する（中身を合わせる）', '解体する（子と印は親へ）', 'index の直下へ出す']
+  if len(a:ids) == 1 | call add(l:items, '名前を変える') | endif
+  let l:menu = ['整理: ' . l:names . '（0 でやめる）'] + map(copy(l:items), '(v:key + 1) . ". " . v:val')
+  let l:n = inputlist(l:menu)
+  redraw
+  if l:n < 1 || l:n > len(l:items) | return | endif
+  let l:ids = join(a:ids, ',')
+  if l:n == 1
+    call the_note#browse#start('grouppick', s:dir(), 'index', 0, 0,
+          \ {'self': l:ids, 'buf': bufnr('%'), 'then': {t -> s:org_run(['move', l:ids, t])}})
+  elseif l:n == 2
+    let l:name = trim(input('新しいグループの題: '))
+    redraw
+    if l:name !=# '' | call s:org_run(['make', l:ids, l:name, 'index']) | endif
+  elseif l:n == 3
+    call the_note#browse#start('grouppick', s:dir(), 'index', 0, 0,
+          \ {'self': l:ids, 'buf': bufnr('%'), 'then': {t -> s:org_run(['merge', l:ids, t])}})
+  elseif l:n == 4
+    let l:c = input('「' . l:names . '」を解体する？ y で実行: ')
+    redraw
+    if l:c ==# 'y' | call s:org_run(['dissolve', l:ids]) | endif
+  elseif l:n == 5
+    call s:org_run(['root', l:ids])
+  else
+    let l:name = trim(input('新しい題: ', s:title(a:ids[0])))
+    redraw
+    if l:name !=# '' | call s:org_run(['rename', l:ids, l:name]) | endif
+  endif
 endfunction
 
 function! s:topic_root() abort
@@ -2091,38 +2189,6 @@ function! the_note#write_at_end() abort
   call append(l:last, l:d < 0 ? ['', ''] : ['', '', ''])
   call cursor(l:last + 2, 1)
   startinsert
-endfunction
-
-" ---------------------------------------------------------------- mx チェックボックス
-
-function! the_note#toggle_check() range abort
-  for l:n in range(a:firstline, a:lastline)
-    let l:line = getline(l:n)
-    if l:line =~# '^\s*[-*] \[ \]'
-      let l:line = substitute(l:line, '\[ \]', '[x]', '')
-    elseif l:line =~# '^\s*[-*] \[[xX]\]'
-      let l:line = substitute(l:line, '\[[xX]\]', '[ ]', '')
-    elseif l:line =~# '^\s*[-*] '
-      let l:line = substitute(l:line, '^\(\s*[-*]\) ', '\1 [ ] ', '')
-    else
-      let l:line = substitute(l:line, '^\(\s*\)', '\1- [ ] ', '')
-    endif
-    call setline(l:n, l:line)
-  endfor
-endfunction
-
-" 挿入モードの Enter: - [ ] の行なら次の行にも - [ ] 。空の項目なら消してやめる
-function! the_note#insert_cr() abort
-  let l:line = getline('.')
-  let l:m = matchlist(l:line, '^\(\s*[-*] \)\[[ xX]\] \?\(.*\)$')
-  " 行の途中で押したときは、ふつうの Enter
-  if empty(l:m) || col('.') <= len(l:line)
-    return "\<CR>"
-  endif
-  if trim(l:m[2]) ==# ''
-    return "\<C-u>"
-  endif
-  return "\<CR>" . l:m[1] . '[ ] '
 endfunction
 
 " ---------------------------------------------------------------- \v \V PC のクリップボードを貼る

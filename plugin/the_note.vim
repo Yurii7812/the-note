@@ -52,6 +52,7 @@ command! -nargs=? TheNoteOpenApp call the_note#open#set(<q-args>)
 
 " 今のノートをグループにする / やめる
 command! TheNoteGroup call the_note#toggle_group()
+command! TheNoteGroups call the_note#groups()
 
 " ほかの AI がノートを読み書きできる入口（MCP）。the-note として起動したときだけ動く
 command! TheNoteMcp call the_note#mcp#info()
