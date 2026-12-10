@@ -334,7 +334,7 @@ call the_note#journal()
 stopinsert
 let s:jid = expand('%:t:r')
 call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j は日付ノートそのものを開く')
-call append(line('$'), ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい'])
+call append(match(getline(1, '$'), '^$') + 1, ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい', ''])
 silent update
 call Ok(index(getline(1, '$'), '### りんごの理由') > 0 && index(getline(1, '$'), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(getline(1, '$')))
 let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
