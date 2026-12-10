@@ -192,7 +192,7 @@ def rel_rows(notes, n, pos, ch, mgroups, mbacks, mark_kids, ms, full=True):
     return out
 
 
-GROUP_SPECIALS = ('groupadd', 'grouporg', 'grouppick')
+GROUP_SPECIALS = ('groupadd', 'grouporg')
 HIDDEN_GROUPS = ('日記', 'トピックインデックス')
 GRN = '\x1b[32;1m'
 
@@ -245,11 +245,17 @@ def group_rows(s, q, notes, pos, neg, query):
     """グループを選ぶ画面。検索が空なら今いる所の直下だけ・検索したら全体からヒット"""
     sc = s['scope'] if s['scope'] in notes and notes[s['scope']].is_group else 'index'
     hidden = set(x for x in s.get('self', '').split(',') if x)
+    sel = [x for x in s.get('sel', []) if x in notes]
+    pick = s['special'] == 'grouporg' and bool(s.get('op'))
+    if pick:
+        hidden |= set(sel)   # 移す先に、選んだもの自身は出さない
     for x in list(hidden):
         hidden |= descendants(notes, x)   # 選んだものの中へは移せない
     ch = children_map(notes)
     out = []
-    if not query and s['special'] == 'grouporg':
+    if pick and not query and sc == 'index':
+        out.append(('group', 'index', 1, f'{BLD}▣ 一番上（index の直下）{OFF}'))
+    if not query and s['special'] == 'grouporg' and not pick:
         def walk(i, depth, path):
             for c in sorted(ch.get(i, []), reverse=True):
                 g = notes.get(c)
@@ -258,7 +264,8 @@ def group_rows(s, q, notes, pos, neg, query):
                 cnt = len([k for k in ch.get(c, []) if k in notes and not notes[k].is_group]) + len(group_marks(notes, c))
                 subs = len([k for k in ch.get(c, []) if k in notes and group_ok(notes[k], hidden)])
                 tail = f'  {DIM}ノート・印 {cnt}' + (f' ／ 小グループ {subs}' if subs else '') + OFF
-                out.append(('group', c, 1, '　' * depth + ('└ ' if depth else '') + f'{YEL}▣ {g.title}{OFF}{tail}'))
+                mark = f'{GRN}✔{OFF} ' if c in sel else '  '
+                out.append(('group', c, 1, mark + '　' * depth + ('└ ' if depth else '') + f'{YEL}▣ {g.title}{OFF}{tail}'))
                 walk(c, depth + 1, path | {c})
         walk(sc, 0, {sc})
         return out
@@ -292,12 +299,15 @@ def group_rows(s, q, notes, pos, neg, query):
             continue
         path = paths_of(notes, g.id)
         label = '   '.join(hl(x, pos) for x in path) if len(path) > 1 or ' › ' in path[0] else hl(g.title, pos)
-        scored.append((rank, ('group', g.id, 1, f'{YEL}▣ {label}{OFF}')))
+        mark = f'{GRN}✔{OFF} ' if g.id in sel else ('  ' if s['special'] == 'grouporg' and not pick else '')
+        scored.append((rank, ('group', g.id, 1, f'{mark}{YEL}▣ {label}{OFF}')))
     out = [r for _, r in sorted(scored, key=lambda x: x[0])]
     where = path_of(notes, dict(s, scope=sc)) if sc != 'index' else 'index'
     name = q.strip()
-    if name:
-        out.insert(0, ('new', sc, 1, f'{GRN}＋ 新しいグループ「{name}」を作る{OFF}  {DIM}（{where} の下）{OFF}'))
+    exact = any(g.title == name for g in notes.values() if g.is_group and g.id != 'index')
+    if name and not exact and s.get('op') != 'merge':
+        extra = f'、選んだ {len(sel)} 個を入れる' if sel else ''
+        out.insert(0, ('new', sc, 1, f'{GRN}＋ 新しいグループ「{name}」を作る{OFF}  {DIM}（{where} の下{extra}）{OFF}'))
     return out
 
 
@@ -437,12 +447,19 @@ def do_header(s):
         sc = s['scope'] if s['scope'] in notes and notes[s['scope']].is_group else 'index'
         where = path_of(notes, dict(s, scope=sc))
         if s['special'] == 'grouporg':
-            print(f'{BLD}グループの整理{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n'
-                  f'{DIM}Ctrl+Space … 選ぶ（複数可）   Enter … 選んだものの操作（移す・統合・解体・改名・まとめる）\n'
-                  f'→ … その中だけ見る   ← … 上へ   名前を打つ … 検索   新しい名前なら一番上の ＋ で作る{OFF}')
+            sel = [notes[x].title for x in s.get('sel', []) if x in notes]
+            chosen = '、'.join(sel) if sel else 'なし（カーソルの行が対象）'
+            if s.get('op'):
+                verb = {'move': '移す', 'merge': '統合する'}[s['op']]
+                print(f'{BLD}{verb}: {chosen}{OFF}\n'
+                      f'{BLD}→ {"統合先" if s["op"] == "merge" else "移す先"}を選んで Enter{OFF}   {DIM}（見ている階層: {where}）\n'
+                      f'→ 中へ  ← 上へ  名前を打つと検索{"" if s["op"] == "merge" else "（新しい名前なら一番上の ＋ で作って入れる）"}  Esc で戻る{OFF}')
+            else:
+                print(f'{BLD}グループの整理{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}  ｜ 選択中({len(sel)}): {BLD}{chosen}{OFF}\n'
+                      f'{DIM}Tab 選ぶ/外す   Ctrl+O 移す   Ctrl+G 統合   Ctrl+N 名前を打って新グループにまとめる\n'
+                      f'Ctrl+R 改名   Ctrl+X 解体   Ctrl+U 一番上へ   → 中へ  ← 上へ   名前を打つと検索（新しい名前は一番上の ＋ で作る）{OFF}')
         else:
-            what = {'groupadd': '印を載せるグループ', 'grouppick': '移す先のグループ'}[s['special']]
-            print(f'{BLD}{what}{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n'
+            print(f'{BLD}印を載せるグループ{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n'
                   f'{DIM}Enter … 決める   → … 中へ   ← … 上へ   名前を打つ … 検索   新しい名前なら一番上の ＋ で作る{OFF}')
         return
     if s.get('special'):
@@ -477,6 +494,17 @@ def do_act(s, a, arg):
     elif a == 'enter' and arg in notes and arg != s['scope'] and (s.get('special') not in GROUP_SPECIALS or notes[arg].is_group):
         s.setdefault('stack', []).append(s['scope'])
         s['scope'] = arg
+    elif a == 'toggle' and arg in notes and notes[arg].is_group and arg != 'index':
+        sel = s.setdefault('sel', [])
+        if arg in sel:
+            sel.remove(arg)
+        else:
+            sel.append(arg)
+        rs = [r[1] for r in rows(s, '', notes) if r[0] == 'group']
+        if arg in rs and rs.index(arg) + 1 < len(rs):
+            s['focus'] = rs[rs.index(arg) + 1]   # 選んだら、一つ下に進む
+        else:
+            s['focus'] = arg
     elif a == 'up':
         prev = s['scope']
         if s.get('stack'):
@@ -487,6 +515,57 @@ def do_act(s, a, arg):
                 return
             s['scope'] = u
         s['focus'] = prev
+
+
+def do_op(s, a):
+    """a: [opstart, 操作, カーソルの行の ID] / [opend, 操作, カーソルの行の ID, 検索の文字]"""
+    notes = tn.load(s['vault'])
+    cur = a[2] if len(a) > 2 else ''
+    sel = [x for x in s.get('sel', []) if x in notes]
+    if not sel and cur in notes and notes[cur].is_group and cur != 'index':
+        sel = [cur]
+    if not sel:
+        return
+    if a[0] == 'opstart':
+        s['sel'], s['op'], s['scope'], s['stack'], s['focus'] = sel, a[1], 'index', [], 'index'
+    else:
+        s['result'] = {'op': a[1], 'ids': sel, 'q': a[3] if len(a) > 3 else '', 'scope': s['scope']}
+
+
+def reload_actions(st):
+    import shlex
+    py = 'python3 -I ' + shlex.quote(os.path.realpath(__file__))
+    return f"clear-query+reload({py} list {shlex.quote(st)} '')+transform-header({py} header {shlex.quote(st)})"
+
+
+def do_key(s, st, name, kind='', i='', q=''):
+    """Enter / Esc。fzf の transform が、この出力（動作）をそのまま実行する"""
+    notes = tn.load(s['vault'])
+    sel = [x for x in s.get('sel', []) if x in notes]
+    if name == 'esc':
+        if s.get('op'):
+            s['op'] = ''
+            save_state(st, s)
+            print(reload_actions(st))
+        else:
+            print('abort')
+        return
+    op = s.get('op')
+    if kind == 'new':
+        s['result'] = ({'op': op, 'ids': sel, 'new': q.strip(), 'parent': i} if op
+                       else {'op': 'make', 'ids': sel, 'q': q.strip(), 'scope': i})
+    elif op and kind == 'group':
+        s['result'] = {'op': op, 'ids': sel, 'target': i}
+    elif kind == 'group' and i in notes and i != s['scope']:
+        s.setdefault('stack', []).append(s['scope'])
+        s['scope'] = i
+        save_state(st, s)
+        print(reload_actions(st))
+        return
+    else:
+        return   # 何もしない
+    save_state(st, s)
+    print('accept')
 
 
 def do_focus(s, st):
@@ -503,6 +582,21 @@ def do_focus(s, st):
 
 
 def do_preview(s, kind, i, line, q):
+    if s.get('special') == 'grouporg' and s.get('op') and kind in ('group', 'new'):
+        notes = tn.load(s['vault'])
+        sel = [notes[x].title for x in s.get('sel', []) if x in notes]
+        title = '一番上（index の直下）' if i == 'index' else (notes[i].title if i in notes else '')
+        verb = '統合' if s['op'] == 'merge' else '移動'
+        print(f'{BLD}実行すると（{verb}）{OFF}\n')
+        name = f'新しいグループ「{q.strip()}」' if kind == 'new' else f'「{title}」'
+        print(f'{YEL}▣ {name}{OFF}' + (f'  {DIM}（{title} の下に作る）{OFF}' if kind == 'new' else ''))
+        base = i if kind == 'group' else None
+        for c in sorted(children_map(notes).get(base, []), reverse=True) if base else []:
+            if c in notes and c not in s.get('sel', []):
+                print(f'  {DIM}{"▣" if notes[c].is_group else "・"} {notes[c].title}{OFF}')
+        for t in sel:
+            print(f'  {GRN}＋ {t}{OFF}' + (f'  {DIM}（中身を合わせて、元は消える）{OFF}' if s['op'] == 'merge' else '  （ここに移る）'))
+        return
     if kind == 'group':
         sub = dict(s, scope=i, mode=2, deep=False, special='')
         for r in rows(sub, ''):
@@ -714,7 +808,7 @@ def main():
         save_state(st, {'vault': a[2], 'scope': a[3], 'mode': int(a[4]) if fixed else pr.get('mode', 2),
                         'deep': (a[5] == '1') if a[5] != '-' else pr.get('deep', False), 'fixed': fixed,
                         'multi': len(a) > 6 and a[6] == '1', 'stack': [], 'focus': None,
-                        'self': a[7] if len(a) > 7 else '', 'special': a[8] if len(a) > 8 else '', 'rel': (not fixed) and pr.get('rel', False)})
+                        'self': a[7] if len(a) > 7 else '', 'special': a[8] if len(a) > 8 else '', 'sel': [], 'op': '', 'result': None, 'rel': (not fixed) and pr.get('rel', False)})
         return
     s = load_state(st)
     if cmd == 'list':
@@ -722,8 +816,13 @@ def main():
     elif cmd == 'header':
         do_header(s)
     elif cmd == 'act':
-        do_act(s, a[2], a[3] if len(a) > 3 else '')
+        if a[2] in ('opstart', 'opend'):
+            do_op(s, a[2:])
+        else:
+            do_act(s, a[2], a[3] if len(a) > 3 else '')
         save_state(st, s)
+    elif cmd == 'key':
+        do_key(s, st, a[2], *(a[3:6] + [''] * (3 - len(a[3:6]))))
     elif cmd == 'focus':
         do_focus(s, st)
     elif cmd == 'preview':

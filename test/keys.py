@@ -60,6 +60,14 @@ keys('gz', 1.2)                     # グループ整理の画面。新しい名
 keys('分類X', 1.0)
 keys(CR, 1.0)
 keys(':w' + CR, 0.5)
+keys('gz', 1.2)                     # もう一つ作って、Tab で選び → Ctrl+O で移す → 移す先を選ぶ
+keys('分類Y', 1.0)
+keys(CR, 1.0)
+keys('gz', 1.2)
+keys('\t', 0.6)                     # いちばん上（新しい 分類Y）を選ぶ
+keys('\x0f', 2.0)                   # Ctrl+O: 移す先を選ぶ画面へ
+keys('分類X', 1.0)                   # 移す先を名前で探す（一番上に分類X）
+keys(CR, 1.5)
 keys('gj', 1.0)                     # 今日のノートを入力状態で開く
 keys('末尾の追記' + ESC, 0.5)
 keys(':qa!' + CR, 1)
@@ -78,6 +86,8 @@ try:
     gid, group = n['分類X']
     if group[0:3] != ['---', 'type: group', '---'] or group[4:6] != ['group:', '[index](index.md)']:
         fail.append(f'gz で作ったグループ: {group}')
+    yid, ygroup = n['分類Y']
+    if ygroup[4:6] != ['group:', f'[分類X]({gid}.md)']: fail.append(f'Ctrl+O で 分類Y が 分類X の下へ移る: {ygroup}')
     index = open(notes + '/index.md', encoding='utf-8').read()
     if f'[分類X]({gid}.md)' not in index: fail.append('index の下にグループがない')
     for name, (_, lines) in n.items():

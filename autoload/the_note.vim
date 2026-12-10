@@ -1512,24 +1512,7 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     return
   endif
   if a:ctx.purpose ==# 'grouporg'
-    let l:ids = uniq(sort(map(filter(copy(l:rows), 'v:val[0] ==# "group"'), 'v:val[1]')))
-    let l:new = filter(copy(l:rows), 'v:val[0] ==# "new"')
-    if !empty(l:new)
-      " 「＋ 新しいグループ」: 今見ている階層の下に作る。選んだグループがあれば、その中に入れる
-      call s:org_run(['make', join(l:ids, ','), l:q, l:new[0][1]])
-    elseif !empty(l:ids)
-      call s:org_menu(l:ids)
-    endif
-    return
-  endif
-  if a:ctx.purpose ==# 'grouppick'
-    if empty(l:rows) | return | endif
-    let l:t = l:rows[0][1]
-    if l:rows[0][0] ==# 'new'
-      let l:t = s:org_run(['make', '', l:q, l:rows[0][1]])
-      if l:t ==# '' | return | endif
-    endif
-    call a:ctx.then(l:t)
+    if type(get(a:ctx, 'result', v:null)) == v:t_dict | call s:org_do(a:ctx.result) | endif
     return
   endif
   if a:ctx.purpose ==# 'open'
@@ -1662,36 +1645,34 @@ function! s:root() abort
   return s:root_dir
 endfunction
 
-function! s:org_menu(ids) abort
-  let l:names = join(map(copy(a:ids), 's:title(v:val)'), '、')
-  let l:items = ['別のグループの下へ移す', '新しいグループを作って、その下にまとめる',
-        \ '1つに統合する（中身を合わせる）', '解体する（子と印は親へ）', 'index の直下へ出す']
-  if len(a:ids) == 1 | call add(l:items, '名前を変える') | endif
-  let l:menu = ['整理: ' . l:names . '（0 でやめる）'] + map(copy(l:items), '(v:key + 1) . ". " . v:val')
-  let l:n = inputlist(l:menu)
-  redraw
-  if l:n < 1 || l:n > len(l:items) | return | endif
-  let l:ids = join(a:ids, ',')
-  if l:n == 1
-    call the_note#browse#start('grouppick', s:dir(), 'index', 0, 0,
-          \ {'self': l:ids, 'buf': bufnr('%'), 'then': {t -> s:org_run(['move', l:ids, t])}})
-  elseif l:n == 2
-    let l:name = trim(input('新しいグループの題: '))
-    redraw
-    if l:name !=# '' | call s:org_run(['make', l:ids, l:name, 'index']) | endif
-  elseif l:n == 3
-    call the_note#browse#start('grouppick', s:dir(), 'index', 0, 0,
-          \ {'self': l:ids, 'buf': bufnr('%'), 'then': {t -> s:org_run(['merge', l:ids, t])}})
-  elseif l:n == 4
-    let l:c = input('「' . l:names . '」を解体する？ y で実行: ')
-    redraw
-    if l:c ==# 'y' | call s:org_run(['dissolve', l:ids]) | endif
-  elseif l:n == 5
+" 整理の画面で決まった操作を行う（r: {op, ids, ...}）
+function! s:org_do(r) abort
+  let l:ids = join(a:r.ids, ',')
+  let l:names = join(map(copy(a:r.ids), 's:title(v:val)'), '、')
+  let l:op = a:r.op
+  if l:op ==# 'move' && has_key(a:r, 'new')
+    if a:r.new !=# '' | call s:org_run(['make', l:ids, a:r.new, a:r.parent]) | endif
+  elseif l:op ==# 'move'
+    call s:org_run(['move', l:ids, a:r.target])
+  elseif l:op ==# 'merge'
+    call s:org_run(['merge', l:ids, a:r.target])
+  elseif l:op ==# 'make'
+    if trim(a:r.q) ==# ''
+      echohl WarningMsg | echo '新しいグループの名前を打ってから Ctrl+N（または一番上の ＋ で作れます）' | echohl None
+    else
+      call s:org_run(['make', l:ids, trim(a:r.q), a:r.scope])
+    endif
+  elseif l:op ==# 'root'
     call s:org_run(['root', l:ids])
-  else
-    let l:name = trim(input('新しい題: ', s:title(a:ids[0])))
+  elseif l:op ==# 'dissolve'
+    if input('「' . l:names . '」を解体する？（子と印は親へ）  y で実行: ') ==# 'y'
+      call s:org_run(['dissolve', l:ids])
+    endif
     redraw
-    if l:name !=# '' | call s:org_run(['rename', l:ids, l:name]) | endif
+  elseif l:op ==# 'rename'
+    let l:name = trim(input('新しい題: ', s:title(a:r.ids[0])))
+    redraw
+    if l:name !=# '' | call s:org_run(['rename', a:r.ids[0], l:name]) | endif
   endif
 endfunction
 

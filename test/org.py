@@ -48,14 +48,36 @@ with tempfile.TemporaryDirectory() as v:
     if sub != ['20260101000002']:
         fail.append(f'中へ: {sub}')
     # 検索すると、親の名前でも小グループが出る。新しく作る行が先頭
-    found = listing(v, 'groupadd', '歴史')
+    found = listing(v, 'groupadd', '歴')
     ids = [x[1] for x in found]
     if found[0][0] != 'new' or '20260101000002' not in ids:
         fail.append(f'検索: {found}')
-    # 選んだものの中は出ない
-    ids = [x[1] for x in listing(v, 'grouppick', '歴史', self='20260101000001')]
-    if '20260101000002' in ids or '20260101000001' in ids:
-        fail.append(f'除外: {ids}')
+    # 選ぶ → 移す先を選ぶ画面: 選んだもの自身と、その中は出ない。先頭は「一番上」
+    st = tempfile.mktemp()
+    subprocess.run(['python3', '-I', B, 'init', st, v, 'index', '0', '0', '0', '', 'grouporg'], check=True)
+    run = lambda *a: subprocess.run(['python3', '-I', B, *a], capture_output=True, text=True).stdout  # noqa: E731
+    run('act', st, 'toggle', '20260101000001')
+    if '✔' not in run('list', st, ''):
+        fail.append('選ぶと ✔ が付く')
+    run('act', st, 'opstart', 'move', '')
+    pick = [l.split('\t') for l in run('list', st, '').splitlines()]
+    pids = [x[1] for x in pick]
+    if pids[0] != 'index' or '20260101000001' in pids or '20260101000002' in pids:
+        fail.append(f'移す先の一覧: {pids}')
+    named = [l.split('\t')[0] for l in run('list', st, '新規X').splitlines()]
+    if named[0] != 'new':
+        fail.append(f'移す先でも ＋ が先頭: {named}')
+    if run('key', st, 'enter', 'group', '20260101000003', '') != 'accept\n':
+        fail.append('Enter で決める')
+    import json
+    res = json.load(open(st))['result']
+    if res != {'op': 'move', 'ids': ['20260101000001'], 'target': '20260101000003'}:
+        fail.append(f'結果: {res}')
+    if 'clear-query+reload' not in run('key', st, 'esc'):
+        fail.append('Esc で選ぶ画面へ戻る')
+    if run('key', st, 'esc') != 'abort\n':
+        fail.append('戻ったあとの Esc は閉じる')
+    os.unlink(st)
     # 移す
     code, out = org(v, 'move', '20260101000003', '20260101000001')
     if code or '20260101000003' not in r(v, '20260101000001') or '[歴史](20260101000001.md)' not in r(v, '20260101000003'):
