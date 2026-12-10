@@ -37,9 +37,14 @@ def notes_by_title():
 ESC, CR = '\x1b', '\r'
 fail = []
 drain(1.5)
-keys('Go本文' + ESC)                # 日記に本文を書く
+keys('Go本文', 2.5)                 # 挿入モードのまま無操作で保存
+if not any('本文' in lines for _, lines in notes_by_title().values()):
+    fail.append('挿入中のデバウンス自動保存が働かない')
+keys(ESC)                          # 日記に本文を書く
 keys('\\nh')                       # \n → h: 子を作り、直下にリンク（題はまだ）
-keys('子の本文' + ESC + ':w' + CR)
+keys('子の本文' + ESC, 0.3)        # Esc だけで即保存
+if not any('子の本文' in lines for _, lines in notes_by_title().values()):
+    fail.append('Esc で即時保存されない')
 keys('nt新しい子' + CR)              # あとで題を付ける
 keys(':TheNoteFind' + CR + '日記', 0.8)
 keys(CR)                           # 検索で「日記」を開く

@@ -813,7 +813,10 @@ function! the_note#setup() abort
     autocmd! * <buffer>
     autocmd BufWritePre  <buffer> call s:before_write() | call s:yaml_put_back()
     autocmd BufWritePost <buffer> call s:yaml_take_out() | call s:after_write()
-    autocmd BufLeave,FocusLost,CursorHold <buffer> call s:autosave()
+    " nested: 自動保存でも BufWritePre/Post（YAML と関係の同期）を必ず通す
+    autocmd TextChanged,TextChangedI,TextChangedP <buffer> call s:schedule_autosave()
+    autocmd InsertLeave,BufLeave,WinLeave,FocusLost <buffer> nested call s:autosave()
+    autocmd BufUnload <buffer> call s:cancel_autosave(str2nr(expand('<abuf>')))
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
     autocmd FileChangedShellPost,BufEnter <buffer> call s:hide_yaml()
   augroup END
@@ -1456,6 +1459,7 @@ endfunction
 
 " gs  探して開く
 function! the_note#browse_open() abort
+  call s:autosave()
   call the_note#browse#start('open', s:dir(), s:home_group(s:here()), '-', '-', {'self': s:here()})
 endfunction
 
@@ -1466,6 +1470,7 @@ endfunction
 
 " \l  探してリンクを入れる
 function! the_note#insert_link() abort
+  call s:autosave()
   call the_note#browse#start('link', s:dir(), s:home_group(s:here()), '-', '-',
         \ {'buf': bufnr('%'), 'lnum': line('.'), 'self': s:here()})
 endfunction
@@ -1850,24 +1855,79 @@ endfunction
 
 " ---------------------------------------------------------------- 自動で保存
 
-function! s:autosave() abort
-  if &modified && !&readonly && expand('%:p') !=# '' && mode() ==# 'n'
-    silent! update
+" Gnosis と同じく、最後の変更から少し待つ（挿入中も）＋離れるとき即保存。
+let s:autosave_timers = {}
+let s:autosave_busy = 0
+
+function! s:cancel_autosave(buf) abort
+  let l:key = string(a:buf)
+  if has_key(s:autosave_timers, l:key)
+    call timer_stop(remove(s:autosave_timers, l:key))
   endif
 endfunction
 
+function! s:schedule_autosave() abort
+  if !has('timers') || s:autosave_busy || !&modified || &readonly || &buftype !=# '' || !s:is_note(expand('%:p'))
+    return
+  endif
+  let l:buf = bufnr('%')
+  call s:cancel_autosave(l:buf)
+  let s:autosave_timers[string(l:buf)] = timer_start(
+        \ max([100, get(g:, 'the_note_autosave_delay', 1500)]), function('s:autosave_now', [l:buf]))
+endfunction
+
+function! s:autosave_now(buf, timer) abort
+  let l:key = string(a:buf)
+  if get(s:autosave_timers, l:key, -1) != a:timer | return | endif
+  call remove(s:autosave_timers, l:key)
+  " 別バッファへの移動は BufLeave / WinLeave で保存する
+  if bufnr('%') != a:buf || !&modified | return | endif
+  " 選択中・コマンド入力中・オペレータ待ちは編集位置を壊さないように延期
+  if mode(1) !~# '^\%(n$\|i\|R\)' || pumvisible()
+    call s:schedule_autosave()
+    return
+  endif
+  call s:autosave()
+endfunction
+
+function! s:autosave() abort
+  if s:autosave_busy || !&modified || &readonly || &buftype !=# '' || !s:is_note(expand('%:p'))
+    return
+  endif
+  call s:cancel_autosave(bufnr('%'))
+  let s:autosave_busy = 1
+  try
+    " 強制上書きはしない。通常の保存フックを通す
+    silent update
+  catch
+    echohl WarningMsg
+    echomsg 'the-note: 自動保存できません: ' . v:exception
+    echohl None
+  finally
+    let s:autosave_busy = 0
+  endtry
+endfunction
+
 function! s:save_all_notes() abort
+  " 終了時は隠れている変更済みノートも保存する。移動だけは autocmd を抑え、
+  " 保存そのものには通常のフックを使う。
   for l:b in getbufinfo({'bufmodified': 1})
     if s:is_note(l:b.name)
-      silent! execute 'buffer' l:b.bufnr
-      silent! update
+      try
+        execute 'noautocmd keepalt hide buffer' l:b.bufnr
+        call s:autosave()
+      catch
+        echohl WarningMsg
+        echomsg 'the-note: 終了時の保存に失敗: ' . v:exception
+        echohl None
+      endtry
     endif
   endfor
 endfunction
 
 augroup the_note_autosave
   autocmd!
-  autocmd VimLeavePre * call s:save_all_notes()
+  autocmd VimLeavePre * nested call s:save_all_notes()
 augroup END
 
 " ---------------------------------------------------------------- リンクの見た目
