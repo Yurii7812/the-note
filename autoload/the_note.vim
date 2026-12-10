@@ -809,12 +809,12 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gn :call the_note#new_note()<CR>
   nnoremap <buffer><silent> gl :call the_note#insert_link()<CR>
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
-  nnoremap <buffer><silent> gL :call the_note#link_here()<CR>
-  xnoremap <buffer><silent> gL :<C-u>call the_note#link_selection(1)<CR>
+  nnoremap <buffer><silent> gk :call the_note#link_here()<CR>
+  xnoremap <buffer><silent> gk :<C-u>call the_note#link_selection(1)<CR>
   nnoremap <buffer><silent> gm :call the_note#browse_marks()<CR>
   nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
   nnoremap <buffer><silent> gr :call the_note#grep_body()<CR>
-  nnoremap <buffer><silent> gG :call the_note#new_group()<CR>
+  nnoremap <buffer><silent> gt :call the_note#new_group()<CR>
   nnoremap <buffer><silent> gb :call the_note#backlinks()<CR>
   nnoremap <buffer><silent> gp :call the_note#paste_links()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
