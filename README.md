@@ -162,4 +162,8 @@ the-note（`the-note` コマンドで起動した Vim）が動いている間だ
 
 ### 旧日付ボードからの移行
 
-Vim をすべて閉じて `the-note --migrate` を実行すると変更予定を表示します。`the-note --migrate --apply` でバックアップを作り、旧ジャーナリングと通常ノートの本文・参照を日付ノートへ移し、分類グループをトピックインデックスにまとめ、AI向けマニュアルを独立させます。
+Vim をすべて閉じて `the-note --migrate` を実行すると変更予定を表示します。`the-note --migrate --apply` でバックアップを作り、旧ジャーナリングと通常ノートの本文・参照を日付ノートへ移し、分類グループは index 直下のままにし、AI向けマニュアルを独立させます。
+
+### MCP での構造操作
+
+`set_parents` / `remove_parents`（親の変更）、`set_mark_groups`（印の分類の追加・解除・移動）、`reorder_children`（順序変更）、`rename_note` / `rename_mark`（参照を保った改名）、`dissolve_group`（不要な階層を一段解体）、`replace_text` / `archive_note`（利用者が個別に明示した場合のみ）を利用できる。新しい操作はステージングしてから反映し、変更前のファイルを `.the-note-backups` に保持する。利用者の指示なしに整理・本文編集・退避しない。index 自体をトピックインデックスとし、中間グループは自動作成しない。
