@@ -241,8 +241,8 @@ def t_add_mark(a):
             raise ValueError(f'その行がありません: {before}')
         lines = list(n.lines)
         k = ks[0]
-        # 印の上は空行で区切る
-        lines[k:k] = ([''] if k > 0 and lines[k - 1].strip() else []) + [text + '*']
+        # 印は上下を空行で区切る
+        lines[k:k] = ([''] if k > 0 and lines[k - 1].strip() else []) + [text + '*', '']
         tn.write_lines(n.path, lines)
     return f'印を足しました: {text}*（「{before[:20]}」の上）'
 
