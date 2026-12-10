@@ -389,7 +389,7 @@ def mark_location(n, value):
     name = re.sub(r'^#+\s*', '', value.strip())
     key = tn.anchor_key(name)
     end = tn.tail_start(n.lines)
-    found = [(i, m.group(1)) for i, line in enumerate(n.lines[:end])
+    found = [(i, tn.mark_label(m.group(1))) for i, line in enumerate(n.lines[:end])
              if (m := tn.MARK.match(line)) and tn.anchor_key(m.group(1)) == key]
     if len(found) != 1:
         raise ValueError('印が存在しないか、名前が重複しています: ' + name)
@@ -484,13 +484,20 @@ def t_rename_note(a):
 
 def t_rename_mark(a):
     title = valid_title(a['title'])
-    key = tn.anchor_key(title)
+    label_title = tn.mark_label(title)
+    key = tn.anchor_key(label_title)
     if not key:
         raise ValueError('印の名前が無効です')
     with staged_edit() as v:
         notes = tn.load(v)
         n = need(notes, a['id'])
         i, old = mark_location(n, a['mark'])
+        current = tn.LINK.fullmatch(tn.MARK.match(n.lines[i]).group(1))
+        requested = tn.LINK.fullmatch(title)
+        if requested and requested.group(2) not in notes:
+            raise ValueError('リンク先のノートがありません')
+        if current and not requested:
+            title = f'[{label_title}]({current.group(2)}.md' + ('#' + current.group(3) if current.group(3) else '') + ')'
         for k, l in enumerate(n.lines[:tn.tail_start(n.lines)]):
             m = tn.MARK.match(l)
             if k != i and m and tn.anchor_key(m.group(1)) == key:
@@ -498,8 +505,8 @@ def t_rename_mark(a):
         def repl(m):
             if m.group(2) != n.id or not m.group(3) or tn.anchor_key(m.group(3)) != tn.anchor_key(old):
                 return m.group(0)
-            label = re.sub(r'[\[\]]', '', title) if m.group(1) == re.sub(r'[\[\]]', '', old) else m.group(1)
-            return f'[{label}]({n.id}.md#{tn.anchor(title)})'
+            label = re.sub(r'[\[\]]', '', label_title) if m.group(1) == re.sub(r'[\[\]]', '', old) else m.group(1)
+            return f'[{label}]({n.id}.md#{tn.anchor(label_title)})'
         for x in notes.values():
             lines = [tn.LINK.sub(repl, l) for l in x.lines]
             if x.id == n.id:
