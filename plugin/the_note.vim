@@ -22,6 +22,12 @@ augroup END
 command! TheNoteManual call the_note#manual()
 nnoremap <silent> <Leader>i :TheNoteIndex<CR>
 nnoremap <silent> <Leader>j :call the_note#journal()<CR>
+nnoremap <silent> gj :call the_note#journal()<CR>
+nnoremap <silent> gi :TheNoteIndex<CR>
+nnoremap <silent> go :call the_note#new_orphan()<CR>
+nnoremap <silent> ga :call the_note#orphans()<CR>
+nnoremap <silent> g? :call the_note#help()<CR>
+nnoremap <silent> gC :TheNoteAi<CR>
 nnoremap <silent> <Leader>o :call the_note#new_orphan()<CR>
 nnoremap <silent> <Leader>? :call the_note#help()<CR>
 nnoremap <silent> <Leader>a :call the_note#orphans()<CR>
