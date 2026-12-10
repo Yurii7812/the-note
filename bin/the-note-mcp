@@ -159,7 +159,7 @@ def t_add_parents(a):
         add = [p for p in a['parents'] if p not in n.parents]
         for p in add:
             need(notes, p)
-        tn.set_parents(notes, n, n.parents + add)
+        tn.set_parents(notes, n, validate_parents(notes, n, n.parents + add))
         tn.rebuild(v)
     return f'親を足しました: {n.title} ← ' + ', '.join(notes[p].title for p in add) if add else 'もう親になっています'
 
@@ -427,6 +427,9 @@ def t_set_mark_groups(a):
                 # 小グループのかたまりの後、印・ノートのかたまりの先頭。
                 pos = next((i for i, l in enumerate(rows) if (m := tn.LINK.fullmatch(l.strip()))
                             and (m.group(3) or not notes.get(m.group(2)) or not notes[m.group(2)].is_group)), len(rows))
+                if pos == len(rows) and rows and rows[-1].strip():
+                    rows.append('')
+                    pos += 1
                 rows[pos:pos] = [link]
                 put_down(g, rows)
     return f'分類先を変更しました: {title} → ' + (', '.join(notes[g].title for g in a['groups']) or '（なし）')
@@ -513,8 +516,14 @@ def t_replace_text(a):
         body = '\n'.join(n.lines[start:end])
         if body.count(old) != 1:
             raise ValueError('元の文章が一意に一致しません')
-        # 構造操作は専用の道具を使う。関係行・印はここでは編集しない。
-        if any(tn.META.match(l) or tn.MARK.match(l) for l in (old + '\n' + new).splitlines()):
+        # 構造操作は専用の道具を使う。印の行や生成された関係行の一部にも触れない。
+        pos = body.index(old)
+        first = start + body[:pos].count('\n')
+        last = first + old.count('\n')
+        for k in range(first, min(last + 1, end)):
+            if tn.MARK.match(n.lines[k]) or tn.META.match(n.lines[k]) or tn.in_meta(n.lines, k):
+                raise ValueError('印や関係の行は専用の操作を使ってください')
+        if any(tn.META.match(l) or tn.MARK.match(l) for l in new.splitlines()):
             raise ValueError('印や関係の行は専用の操作を使ってください')
         tn.write_lines(n.path, n.lines[:start] + body.replace(old, new, 1).split('\n') + n.lines[end:])
     return f'指定された本文を変更しました: {n.title}'
@@ -572,8 +581,9 @@ def t_archive_note(a):
         if any(l.strip() for l in tn.down_lines(n.lines)):
             raise ValueError('下位項目が残っています。先に移動してください')
         if any(m.group(2) == n.id for x in notes.values() if x.id != n.id
-               for l in x.body + tn.down_lines(x.lines) for m in tn.LINK.finditer(l)
-               if l in x.body or m.group(3)):
+               for l in x.body for m in tn.LINK.finditer(l)) or any(
+               m.group(2) == n.id and m.group(3) for x in notes.values() if x.id != n.id
+               for l in tn.down_lines(x.lines) for m in tn.LINK.finditer(l)):
             raise ValueError('本文または分類から参照されています。先にリンクを変更してください')
         Path(n.path).unlink()
     return f'退避しました: {n.title}（原本は .the-note-backups に保存）'
