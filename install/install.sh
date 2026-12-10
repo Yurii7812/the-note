@@ -9,17 +9,15 @@ DIR=$(cd "$(dirname "$0")/.." && pwd)
 #     --vault フォルダ   ノートの置き場も決める（~/.config/the-note/vaults の1行目）
 #     --yes              確認せずに進める（足りないものを OS のパッケージで入れる）
 #     --no-system        OS のパッケージは入れない（足りないものは表示だけ）
-#     --gui              GUI（Electron）も入れる（node と npm が要る）。CUI と同じ vault を同時に使える
 # 足りないものは、OS のパッケージ管理（apt / dnf / pacman / zypper / brew）で入れる（確認してから）。
 #   必須 … Vim（+terminal +popupwin）・Python 3　　推奨 … fzf（無ければ the-note 専用に取得）・ripgrep・クリップボード
 # Vim のプラグインは the-note 自身（~/the-note）で、ふだんの ~/.vimrc は変えない。他の Vim プラグインは要らない。
-VAULT=; YES=0; NO_SYSTEM=0; GUI=0
+VAULT=; YES=0; NO_SYSTEM=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --vault) shift; VAULT=${1:-} ;;
     --yes|-y) YES=1 ;;
     --no-system) NO_SYSTEM=1 ;;
-    --gui) GUI=1 ;;
     -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "不明なオプション: $1" >&2; exit 2 ;;
   esac
@@ -125,32 +123,19 @@ if [ ! -e "$HOME/.vimrc-the-note" ] || grep -q 'the-note' "$HOME/.vimrc-the-note
   printf '" the-note（中身は %s/vimrc）\nsource %s/vimrc\n' "$DIR" "$DIR" > "$HOME/.vimrc-the-note"
 fi
 
-# アプリのメニュー（GUI が入っていれば「the-note」＝GUI・「the-note（Vim版）」＝Vim。無ければ「the-note」＝Vim）
+# アプリのメニュー（the-note の窓（Konsole）は the-note 自身が開くので、端末は付けない）
 mkdir -p "$HOME/.local/share/applications"
-APPS="$HOME/.local/share/applications"
-write_desktop() { # ファイル名 表示名 実行するもの
-  cat > "$APPS/$1" <<DESK
+rm -f "$HOME/.local/share/applications/the-note-gui.desktop" "$HOME/.local/share/applications/the-note-vim.desktop"
+cat > "$HOME/.local/share/applications/the-note.desktop" <<DESK
 [Desktop Entry]
 Type=Application
-Name=$2
+Name=the-note
 Comment=up と down だけのノート
-Exec=$3
+Exec=$DIR/bin/the-note
 Terminal=false
 Icon=accessories-text-editor
 Categories=Office;
 DESK
-}
-menu() {
-  rm -f "$APPS/the-note-gui.desktop" "$APPS/the-note-vim.desktop"
-  if [ -x "$DIR/gui/node_modules/.bin/electron" ]; then
-    write_desktop the-note.desktop "the-note" "$DIR/bin/the-note-gui"
-    write_desktop the-note-vim.desktop "the-note（Vim版）" "$DIR/bin/the-note"
-  else
-    # the-note の窓（Konsole）は the-note 自身が開くので、端末は付けない
-    write_desktop the-note.desktop "the-note" "$DIR/bin/the-note"
-  fi
-}
-menu
 
 if [ -n "$VAULT" ]; then
   mkdir -p "$VAULT" && v=$(cd "$VAULT" && pwd)
@@ -158,18 +143,6 @@ if [ -n "$VAULT" ]; then
   { echo "$v"; [ -f "$HOME/.config/the-note/vaults" ] && grep -vxF "$v" "$HOME/.config/the-note/vaults"; } > "$HOME/.config/the-note/vaults.tmp" || true
   mv "$HOME/.config/the-note/vaults.tmp" "$HOME/.config/the-note/vaults"
   echo "ノートの置き場: $v"
-fi
-
-if [ "$GUI" = 1 ]; then
-  if have npm; then
-    echo "== GUI を入れます（Electron のダウンロードに少し時間がかかります）"
-    (cd "$DIR/gui" && npm install --no-audit --no-fund) || echo "GUI を入れられませんでした" >&2
-    ln -sf "$DIR/bin/the-note-gui" "$HOME/.local/bin/the-note-gui"
-    menu
-    echo "GUI: アプリのメニューの「the-note」が GUI（Vim 版は「the-note（Vim版）」）。コマンドは the-note-gui"
-  else
-    echo "GUI には node と npm が要ります（例: sudo apt install nodejs npm）" >&2
-  fi
 fi
 
 echo "入れました。起動: the-note（index から）・更新: the-note --update"
