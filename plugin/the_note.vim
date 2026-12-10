@@ -49,5 +49,7 @@ command! TheNoteGroup call the_note#toggle_group()
 
 " ほかの AI がノートを読み書きできる入口（MCP）。the-note として起動したときだけ動く
 command! TheNoteMcp call the_note#mcp#info()
+command! TheNoteAi call the_note#mcp#screen()
+nnoremap <silent> <Leader>c :call the_note#mcp#screen()<CR>
 command! TheNoteMcpStart call the_note#mcp#start()
 command! TheNoteMcpStop call the_note#mcp#stop()

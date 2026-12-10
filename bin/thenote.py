@@ -7,6 +7,36 @@ import sys
 
 LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md(?:#([^)]*))?\)')
 HEAD = re.compile(r'^(context|group|up):\s*$')
+MARK = re.compile(r'^###\s+(\S.*?)\s*$')
+
+
+def tail_start(lines):
+    """プログラムが書く所（down: と backlinks:）の始まり。無ければ len"""
+    backs = [k for k, l in enumerate(lines) if l == 'backlinks:']
+    b = backs[-1] if backs else len(lines)
+    downs = [k for k, l in enumerate(lines[:b]) if l == 'down:']
+    return downs[-1] if downs else b
+
+
+def down_lines(lines):
+    backs = [k for k, l in enumerate(lines) if l == 'backlinks:']
+    b = backs[-1] if backs else len(lines)
+    downs = [k for k, l in enumerate(lines[:b]) if l == 'down:']
+    return lines[downs[-1] + 1:b] if downs else []
+
+
+def back_lines(lines):
+    backs = [k for k, l in enumerate(lines) if l == 'backlinks:']
+    return lines[backs[-1] + 1:] if backs else []
+
+
+def anchor(t):
+    """印へのリンクの # のあと（[]()# は除く・空白は %20）"""
+    return re.sub(r'[\[\]()#]', '', t).replace(' ', '%20')
+
+
+def anchor_key(a):
+    return re.sub(r'[\[\]()#]', '', (a or '').replace('%20', ' '))
 
 
 def vault():
@@ -58,8 +88,7 @@ class Note:
                             for m in LINK.finditer(l) if m.group(3)}
             self.head = (i, j + 1)
         # 本文（YAML・題・親・down を除く）
-        downs = [k for k, l in enumerate(self.lines) if l == 'down:']
-        end = downs[-1] if downs else len(self.lines)
+        end = tail_start(self.lines)
         self.body = [l for k, l in enumerate(self.lines[:end])
                      if k >= self.ylen and not (self.head[0] <= k < self.head[1])
                      and not (k < (self.head[0] or end) and l.startswith('# '))]
@@ -195,8 +224,7 @@ def set_parents(notes, n, parents):
 def insert_before_down(n, new_lines):
     """本文の最後（down: の前）に行を足す"""
     lines = list(n.lines)
-    downs = [k for k, l in enumerate(lines) if l == 'down:']
-    end = downs[-1] if downs else len(lines)
+    end = tail_start(lines)
     k = end
     while k > 0 and not lines[k - 1].strip():
         k -= 1

@@ -69,8 +69,8 @@ keys('\x01', 0.8)
 keys('新しい子', 1.2)
 keys(CR, 0.8)
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../gs")' + CR)
-keys('Go目印の行*' + ESC + ':w' + CR)   # 印を付けて \m で一覧 → その行へ
-keys('gg\\m', 1.5)
+keys('Go目印の行*' + ESC + ':w' + CR)   # 保存で「### 目印の行」になる   # 印を付けて \m で一覧 → その行へ
+keys('gg\\m', 3.0)
 keys(CR, 0.8)
 keys(':call writefile([getline(".")], "' + notes + '/../mark")' + CR)
 keys('\\i')                         # index で
@@ -82,6 +82,12 @@ keys('y', 0.5)
 keys('\\n')                         # \n → u（親）
 keys('u')
 keys('上の本文' + ESC + ':w' + CR)
+keys('\\i')                         # index で gs → → で「日記」の中へ → ← で戻る → Enter
+keys('gs', 1.5)
+keys('\x1b[C', 1.0)
+keys('\x1b[D', 1.0)
+keys(CR, 0.8)
+keys(':call writefile([expand("%:t:r")], "' + notes + '/../arrow")' + CR)
 keys(':qa!' + CR, 1)
 
 n = notes_by_title()
@@ -107,9 +113,11 @@ c1, c2 = (open(notes + f'/../count{k}').read().strip() for k in (1, 2))
 before = len(glob.glob(notes + '/*.md'))
 if c1 != c2: fail.append(f'\\h を q / Esc でやめる: {c1} {c2}')
 gs = open(notes + '/../gs').read().strip()
+arrow = open(notes + '/../arrow').read().strip()
+if arrow != gid: fail.append(f'→ ← で中へ・上へ: {arrow}')
 mark = open(notes + '/../mark').read().strip()
 if gs != cid: fail.append(f'gs で開く: {gs}')
-if mark != '目印の行*': fail.append(f'\\m で印へ: {mark}')
+if mark != '### 目印の行': fail.append(f'\\m で印へ: {mark}')
 if where != gid: fail.append(f'Tab→Enter→⌫ で日記ノートに戻らない: {where}')
 try:
     n = notes_by_title()

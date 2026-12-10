@@ -24,3 +24,26 @@ endif
 if get(g:, 'the_note_mcp', 1)
   autocmd VimEnter * call the_note#mcp#start()
 endif
+
+" 折り返した行の中も 1 画面行ずつ動く（Gnosis と同じ）
+set wrap linebreak breakindent
+nnoremap j gj
+nnoremap k gk
+nnoremap <Up> gk
+nnoremap <Down> gj
+xnoremap j gj
+xnoremap k gk
+xnoremap <Up> gk
+xnoremap <Down> gj
+" 挿入モードでも画面行で動く。<Cmd> は挿入モードを抜けないので、日本語入力も切れない
+function! s:insert_screen_move(down) abort
+  let l:ve = &virtualedit
+  set virtualedit=onemore
+  try
+    execute 'normal! ' . (a:down ? 'gj' : 'gk')
+  finally
+    let &virtualedit = l:ve
+  endtry
+endfunction
+inoremap <silent> <Up> <Cmd>call <SID>insert_screen_move(0)<CR>
+inoremap <silent> <Down> <Cmd>call <SID>insert_screen_move(1)<CR>

@@ -11,6 +11,7 @@ import contextlib
 import hmac
 import io
 import json
+import re
 import os
 import signal
 import subprocess
@@ -35,8 +36,9 @@ stopping = False
 INSTRUCTIONS = """the-note は利用者のメインのノート（Vim の小さなノート。1ファイル1ノート・Markdown）。
 - 何かする前に、必ず read_manual で「AI向けマニュアル」を読み、その決まりに従う。
 - 整理するのは、利用者が「整理して」と言ったときだけ。まず status で、処理が要るノートと未所属を見る。
-- 利用者が書いた本文は書き換えない・消さない。AI ができるのは、印の文（「〜*」の1行）を差し込む・印をグループに載せる・ノートを作る（まとめ・補足）・親（context/group）を足す・「関連 AI:」の1行を足す・AI が作ったノートを直す/消す・処理済みの印を付けること。
-- 整理は切り抜きではなく「印」で行う: 話の始まりに add_mark で印の文を差し込み（利用者が付けた印があればそれを使う）、add_mark_to_group でグループに載せる。
+- 利用者が書いた本文は書き換えない・消さない。AI ができるのは、印（「### 文」の1行）を差し込む・印をグループに載せる・ノートを作る（まとめ・補足）・親（context/group）を足す・「関連 AI:」の1行を足す・AI が作ったノートを直す/消す・処理済みの印を付けること。
+- 整理は切り抜きではなく、所属と「印」で行う。ノートが丸ごとそのグループの話なら、add_parents でグループを親にするだけ（ノートのリンクだけ。印は載せない）。
+- 印をグループに載せるのは、ノートはそのグループに属さないが、その中の一部の話だけが属すとき（日記・ジャーナルの中の話など）だけ。そのときは add_mark で印（### の見出し）を差し込み（利用者が付けた印があればそれを使う）、add_mark_to_group で載せる。印は少なく、話のまとまりごとに1つ。
 - 作ったノートや変えた所は、題とグループの一覧で利用者に報告する。
 - 利用者は日本語で書く。新しく書くものも日本語で。"""
 
@@ -181,8 +183,7 @@ def t_edit_ai_note(a):
             k = next(k for k in range(n.ylen, len(lines)) if lines[k].startswith('# '))
             lines[k] = '# ' + t
         if 'body' in a:
-            downs = [k for k, l in enumerate(lines) if l == 'down:']
-            end = downs[-1] if downs else len(lines)
+            end = tn.tail_start(lines)
             start = n.head[1] if n.head != (0, 0) else next(k for k in range(n.ylen, len(lines)) if lines[k].startswith('#')) + 1
             body = a['body'].rstrip('\n').split('\n') if a['body'].strip() else []
             lines[start:end] = [''] + body + ([''] if downs else [''])
@@ -234,17 +235,16 @@ def t_add_mark(a):
         notes = tn.load(v)
         n = need(notes, a['id'])
         before = a['before'].strip()
-        downs = [k for k, l in enumerate(n.lines) if l == 'down:']
-        end = downs[-1] if downs else len(n.lines)
+        end = tn.tail_start(n.lines)
         ks = [k for k in range(n.ylen, end) if n.lines[k].strip() == before]
         if not ks:
             raise ValueError(f'その行がありません: {before}')
         lines = list(n.lines)
         k = ks[0]
         # 印は上下を空行で区切る
-        lines[k:k] = ([''] if k > 0 and lines[k - 1].strip() else []) + [text + '*', '']
+        lines[k:k] = ([''] if k > 0 and lines[k - 1].strip() else []) + ['### ' + text, '']
         tn.write_lines(n.path, lines)
-    return f'印を足しました: {text}*（「{before[:20]}」の上）'
+    return f'印を足しました: ### {text}（「{before[:20]}」の上）'
 
 
 def t_add_mark_to_group(a):
@@ -254,7 +254,9 @@ def t_add_mark_to_group(a):
         need(notes, a['id'])
         if not notes[a['group']].is_group:
             raise ValueError('載せる先はグループにしてください')
-        r = _vim_call('the_note#add_mark_to_group(' + ', '.join(_vs(x) for x in (a['group'], a['id'], a['mark'].rstrip('*').strip())) + ')')
+        if a['group'] in notes[a['id']].parents:
+            raise ValueError('そのノートはもうこのグループに属しています。ノートのリンクだけでよいので、印は載せません')
+        r = _vim_call('the_note#add_mark_to_group(' + ', '.join(_vs(x) for x in (a['group'], a['id'], re.sub(r'^#+\\s*', '', a['mark'].rstrip('*').strip()))) + ')')
     return f'載せました: {a["mark"]} → {notes[a["group"]].title}' if r == '1' else 'もう載っています（またはできませんでした）'
 
 
@@ -285,8 +287,8 @@ TOOLS = [
     ('add_related', 'ノートの本文の最後に「関連 AI: [題](ID.md) …」の1行を足す（利用者のノートに AI がリンクを足す唯一の方法）', {'id': S('ノートの ID'), 'links': L('リンク先の ID')}, ['id', 'links'], t_add_related, False),
     ('edit_ai_note', 'AI が作ったノート（YAML に ai:）の題・本文を直す。利用者のノートは直せない', {'id': S('ノートの ID'), 'title': S('新しい題'), 'body': S('新しい本文（親と down は変わらない）')}, ['id'], t_edit_ai_note, False),
     ('delete_ai_note', 'AI が作ったノート（YAML に ai:）を消す。利用者のノートは消せない', {'id': S('ノートの ID')}, ['id'], t_delete_ai_note, False),
-    ('add_mark', '利用者のノートに「印」を足す: 印になる短い文を1行（最後に * が付く）、before の行のすぐ上に差し込む。印は「このあたりにこういう話がある」という目印。利用者の文は変えない', {'id': S('ノートの ID'), 'before': S('印を置く場所: この行（文そのまま）のすぐ上'), 'text': S('印の文（短く。* は自動で付く）')}, ['id', 'before', 'text'], t_add_mark, False),
-    ('add_mark_to_group', '印をグループに載せる（グループの down に [印](ID.md#印) が入る）。切り抜きの代わりにこれを使う', {'group': S('グループの ID'), 'id': S('印のあるノートの ID'), 'mark': S('印の文字（行末の * は無くてよい）')}, ['group', 'id', 'mark'], t_add_mark_to_group, False),
+    ('add_mark', '利用者のノートに「印」を足す: 印になる短い文を1行（「### 文」の見出しになる）、before の行のすぐ上に差し込む。印は「このあたりにこういう話がある」という目印。利用者の文は変えない', {'id': S('ノートの ID'), 'before': S('印を置く場所: この行（文そのまま）のすぐ上'), 'text': S('印の文（短く。### は自動で付く）')}, ['id', 'before', 'text'], t_add_mark, False),
+    ('add_mark_to_group', '印をグループに載せる（グループの down に [印](ID.md#印) が入る）。切り抜きの代わりにこれを使う', {'group': S('グループの ID'), 'id': S('印のあるノートの ID'), 'mark': S('印の文字（### は無くてよい）')}, ['group', 'id', 'mark'], t_add_mark_to_group, False),
     ('mark_done', 'ノートを処理済みにする（until を渡すと、その行まで）。整理し終えたノートに必ず付ける', {'id': S('ノートの ID'), 'until': S('最後に処理した行の文（省くと本文の最後まで）')}, ['id'], t_mark_done, False),
 ]
 BY = {t[0]: t for t in TOOLS}
@@ -429,7 +431,7 @@ def main():
     signal.signal(signal.SIGHUP, stop)
     state['local'] = f'http://127.0.0.1:{port}/mcp/{H.token}'
     save_state()
-    if conf.get('ngrok', {}).get('domain') and conf['ngrok'].get('authtoken') and '--local' not in sys.argv:
+    if conf.get('outside', True) and conf.get('ngrok', {}).get('domain') and conf['ngrok'].get('authtoken') and '--local' not in sys.argv:
         threading.Thread(target=run_ngrok, args=(port, conf['ngrok']), daemon=True).start()
     parent = os.getppid()
 

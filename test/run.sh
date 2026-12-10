@@ -5,12 +5,13 @@ cd "$(dirname "$0")/.."
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fail=0
+export THE_NOTE_BROWSE_PREFS="$T/browse.json"  # 本物の設定に触らない
 for t in run keys; do
   rm -rf "$T/notes" "$T/result"; mkdir -p "$T/notes"
   if [ $t = run ]; then
     NOTES=$T/notes timeout 60 vim -Nu NONE -i NONE -n -es -S test/run.vim || true
   else
-    timeout 60 python3 -I test/keys.py "$T/notes" > "$T/result" || true
+    timeout 120 python3 -I test/keys.py "$T/notes" > "$T/result" || true
   fi
   if [ "$(cat "$T/result" 2>/dev/null)" = ok ]; then
     echo "$t: ok"

@@ -337,18 +337,20 @@ call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') . '-ジャーナリング', '
 call Ok(getline(3) =~# strftime('%Y-%m-%d'), '\j は今日の日記の下: ' . string(getline(1, 4)))
 call append(line('$'), ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい'])
 silent update
-let s:ml = index(getline(1, '$'), 'りんごの理由*') + 1
+call Ok(index(getline(1, '$'), '### りんごの理由') > 0 && index(getline(1, '$'), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(getline(1, '$')))
+let s:ml = index(getline(1, '$'), '### りんごの理由') + 1
+let s:ml2 = index(getline(1, '$'), '### みかん(の)話') + 1
 TheNoteIndex
 call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': 1}, '', [['mark', s:jid, s:ml]])
 let s:ln = search('#りんごの理由)', 'n')
 call Ok(s:ln > 0 && getline(s:ln) ==# '[りんごの理由](' . s:jid . '.md#りんごの理由)', '印へのリンク: ' . string(getline(1, '$')))
 call cursor(s:ln, 2)
 call the_note#follow()
-call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# 'りんごの理由*', '印へのリンクを開くとその行: ' . getline('.'))
+call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# '### りんごの理由', '印へのリンクを開くとその行: ' . getline('.'))
 call Ok(synIDattr(synID(line('.'), 1, 1), 'name') ==# 'TheNoteMark', '印の色')
 TheNoteIndex
-call the_note#browse_done({'purpose': 'open'}, '', [['mark', s:jid, s:ml + 3]])
-call Ok(getline('.') ==# 'みかん(の)話*', 'gs で印を選ぶとその行')
+call the_note#browse_done({'purpose': 'open'}, '', [['mark', s:jid, s:ml2]])
+call Ok(getline('.') ==# '### みかん(の)話', 'gs で印を選ぶとその行')
 let s:py = 'python3 -I ' . shellescape(expand('<sfile>:p:h:h') . '/bin/the-note-browse')
 let s:st = tempname()
 call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:group . ' 1 1')
@@ -386,7 +388,7 @@ silent write
 let s:gl = Body(s:g1)
 call Ok(index(s:gl, '[りんごの理由](' . s:jid . '.md#りんごの理由)') > index(s:gl, 'down:'), '保存しても残る: ' . string(s:gl))
 call Ok(index(s:ups_in_test(Body(s:jid)), 'group:') < 0 && match(Body(s:jid), s:g1) < 0, '元のノートはグループの子にならない: ' . string(Body(s:jid)[0:4]))
-call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': 1}, '', [['mark', s:jid, s:ml + 3]])
+call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': 1}, '', [['mark', s:jid, s:ml2]])
 call Ok(index(Body(s:g1), '[みかん(の)話](' . s:jid . '.md#みかんの話)') > index(Body(s:g1), 'down:'), 'グループで \l の印は down へ: ' . string(Body(s:g1)))
 let s:st = tempname()
 call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:g1 . ' 1 0')
@@ -397,6 +399,33 @@ call delete(s:st)
 
 " 8q. YAML は二重にならない
 call Ok(len(filter(Body(s:g1), 'v:val ==# "---"')) == 2, 'YAML は1つ: ' . string(Body(s:g1)[0:8]))
+
+" 8r. バックリンクは一番うしろに文字で
+call writefile(['# 引く側', ''], g:the_note_dir . '/20000101000011.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000011.md')
+call append(line('$'), '[みかんの話へ](' . s:jid . '.md#みかんの話)')
+silent update
+let s:bl = Body(s:jid)
+call Ok(index(s:bl[index(s:bl, 'backlinks:') + 1 :], '[引く側](20000101000011.md)') >= 0 && index(s:bl, 'backlinks:') > index(s:bl, 'down:'), 'バックリンク: ' . string(s:bl))
+silent! %bwipeout!
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
+call append(line('$'), '下に書いた印*')
+silent update
+let s:bl = Body(s:jid)
+call Ok(index(s:bl, '### 下に書いた印') >= 0 && index(s:bl, '### 下に書いた印') < index(s:bl, 'down:'), 'backlinks の下に書いても消えない: ' . string(s:bl))
+silent! %bwipeout!
+
+" 8s. 同じノートの中の印へリンクして、そこへ飛ぶ
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
+let s:ml2 = index(getline(1, '$'), '### みかん(の)話') + 1
+call cursor(s:ml2 + 2, 1)
+call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': line('.')}, '', [['mark', s:jid, s:ml2]])
+let s:self = search('(' . s:jid . '.md#', 'n')
+call Ok(s:self > 0, '自分の印へのリンク: ' . string(getline(1, '$')))
+call cursor(s:self, 2)
+execute "normal \<CR>"
+call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# '### みかん(の)話', '自分の印へ飛ぶ: ' . getline('.'))
+silent! %bwipeout!
 
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')

@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import thenote as tn  # noqa: E402
 
 MODES = ['ノートだけ', '印だけ', '両方']
+ARW = '\x1b[2m'
 RED, YEL, DIM, BLD, OFF = '\x1b[31;1m', '\x1b[33m', '\x1b[2m', '\x1b[1m', '\x1b[0m'
 
 
@@ -34,15 +35,12 @@ def save_state(p, s):
 
 def marks_of(n):
     """[(行番号 1 から, 印の文, 範囲の文)]（印から次の印の手前まで）"""
-    downs = [k for k, l in enumerate(n.lines) if l == 'down:']
-    end = downs[-1] if downs else len(n.lines)
+    end = tn.tail_start(n.lines)
     rows = []
     for k in range(n.ylen, end):
-        l = n.lines[k].rstrip()
-        if l.endswith('*') and not l.endswith('**') and not (n.head[0] <= k < n.head[1]) and not l.startswith('# '):
-            t = l[:-1].strip()
-            if t:
-                rows.append([k + 1, t])
+        m = tn.MARK.match(n.lines[k])
+        if m:
+            rows.append([k + 1, m.group(1)])
     out = []
     for i, (k, t) in enumerate(rows):
         stop = rows[i + 1][0] - 1 if i + 1 < len(rows) else end
@@ -51,7 +49,7 @@ def marks_of(n):
 
 
 def anchor(t):
-    return re.sub(r'[\[\]()#]', '', t)
+    return tn.anchor_key(t)
 
 
 def terms(q):
@@ -75,14 +73,13 @@ def group_marks(notes, gid):
     if gid not in notes:
         return []
     g = notes[gid]
-    downs = [k for k, l in enumerate(g.lines) if l == 'down:']
     out = []
-    for l in g.lines[downs[-1] + 1:] if downs else []:
+    for l in tn.down_lines(g.lines):
         m = tn.LINK.search(l)
         if m and m.group(3) and m.group(2) in notes:
             n = notes[m.group(2)]
             for k, t, _ in marks_of(n):
-                if anchor(t) == m.group(3):
+                if tn.anchor_key(t) == tn.anchor_key(m.group(3)):
                     out.append((n, k, t))
                     break
     return out
@@ -126,80 +123,222 @@ def scope_items(notes, s):
     return groups, items
 
 
-def do_list(s, q):
-    notes = tn.load(s['vault'])
-    pos, neg = terms(q)
-    groups, items = scope_items(notes, s)
+PREFS = os.environ.get('THE_NOTE_BROWSE_PREFS') or os.path.expanduser('~/.local/state/the-note/browse.json')
+
+
+def load_prefs():
+    try:
+        with open(PREFS, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_prefs(key, value):
+    """変えたものだけ覚える（\\m のように表示を決めて開いたときの表示は覚えない）"""
+    os.makedirs(os.path.dirname(PREFS), exist_ok=True)
+    pr = load_prefs()
+    pr[key] = value
+    tn.write_lines(PREFS, [json.dumps(pr)])
+
+
+def relations(notes):
+    """印の関係: グループ（載せた所）とバックリンク。{(ID, 印の key): [...]}"""
+    mgroups, mbacks = {}, {}
+    for n in notes.values():
+        if n.is_group:
+            for l in tn.down_lines(n.lines):
+                m = tn.LINK.search(l)
+                if m and m.group(3):
+                    mgroups.setdefault((m.group(2), tn.anchor_key(m.group(3))), []).append(n.id)
+        for l in n.body:
+            for m in tn.LINK.finditer(l):
+                if m.group(3) and m.group(2) != n.id:
+                    mbacks.setdefault((m.group(2), tn.anchor_key(m.group(3))), []).append(n.id)
+    return mgroups, mbacks
+
+
+def rel_rows(notes, n, pos, ch, mgroups, mbacks, mark_kids, ms, full=True):
+    """ノートの関係を全部: 親 → 印（その子・グループ・バックリンク）→ down → バックリンク"""
+    t = lambda i: notes[i].title if i in notes else i  # noqa: E731
     out = []
+    for p in n.parents if full else []:
+        sym = '▣' if p in notes and notes[p].is_group else '↑'
+        out.append(('note' if p in notes and not notes[p].is_group else 'group', p, 1, f'      {ARW}{sym}{OFF} {hl(t(p), pos)}'))
+    for k, mt, _ in ms:
+        key = tn.anchor_key(mt)
+        out.append(('mark', n.id, k, f'      ・{hl(mt, pos)}'))
+        for c in mark_kids.get((n.id, key), []):
+            out.append(('note', c.id, 1, f'          {ARW}↳{OFF} {hl(c.title, pos)}'))
+        for g in mgroups.get((n.id, key), []):
+            out.append(('group', g, 1, f'          {ARW}▣{OFF} {hl(t(g), pos)}'))
+        for b in sorted(set(mbacks.get((n.id, key), [])), reverse=True):
+            out.append(('note', b, 1, f'          {ARW}←{OFF} {hl(t(b), pos)}'))
+    for c in sorted(ch.get(n.id, []), reverse=True) if full else []:
+        if c in notes:
+            out.append(('group' if notes[c].is_group else 'note', c, 1, f'      {ARW}↓{OFF} {hl(t(c), pos)}'))
+    for m in (tn.LINK.search(l) for l in (tn.back_lines(n.lines) if full else [])):
+        if m:
+            out.append(('note', m.group(2), 1, f'      {ARW}←{OFF} {hl(t(m.group(2)), pos)}'))
+    return out
+
+
+def rows(s, q, notes=None):
+    """一覧の行 [(種類, ID, 行, 表示)]。ノートの題が上、その下にそのノートの印"""
+    notes = notes or tn.load(s['vault'])
+    pos, neg = terms(q)
+    query = bool(pos or neg)
+    groups, items = scope_items(notes, s)
+    ch = children_map(notes)
+    rel = s.get('rel')
+    mgroups, mbacks = relations(notes) if rel else ({}, {})
+    out = []
+    me = s.get('self')
+    if me and me in notes and me != s['scope']:
+        n = notes[me]
+        ms = [m for m in reversed(marks_of(n)) if not query or hit(m[2], pos, neg)]
+        if ms:
+            out.append(('note', me, 1, f'{BLD}{hl(n.title, pos)}{OFF}  {DIM}（このノート）{OFF}'))
+            for k, t, _ in ms:
+                out.append(('mark', me, k, f'    ・{hl(t, pos)}'))
     for g in groups:
-        if pos and not hit(g.title, pos, neg):
+        if query and not hit(g.title, pos, neg):
             continue
-        out.append(('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}'))
+        cnt = len(ch.get(g.id, [])) + len(group_marks(notes, g.id))
+        out.append(('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{cnt}{OFF}'))
     mode = s['mode']
     mark_kids = {}
     for c in sorted(notes.values(), key=lambda n: n.id, reverse=True):
         for p, (_, an) in c.anchors.items():
-            mark_kids.setdefault((p, an), []).append(c)
-    gm = group_marks(notes, s['scope']) if s['scope'] != '*' and mode else []
-    secs = {(n.id, k): sec for n, _, _ in gm for k, _, sec in marks_of(n)}
-    for n, k, t in sorted(gm, key=lambda x: (x[0].id, x[1]), reverse=True):
-        if (pos or neg) and not hit(secs.get((n.id, k), t), pos, neg):
-            continue
-        out.append(('mark', n.id, k, f'・{hl(t, pos)}  {DIM}{n.title}{OFF}'))
-    for n in items:
-        text = n.title + '\n' + '\n'.join(n.body)
-        ms = list(reversed(marks_of(n))) if mode else []
-        if pos or neg:
+            mark_kids.setdefault((p, tn.anchor_key(an)), []).append(c)
+    # グループに載せた印は、元のノートの題の下にまとめる
+    gm = {}
+    if s['scope'] != '*':
+        for n, k, _ in group_marks(notes, s['scope']):
+            gm.setdefault(n.id, set()).add(k)
+    item_ids = {n.id for n in items}
+    order = list(items)
+    if mode or rel:
+        order += [notes[i] for i in gm if i not in item_ids]
+    order.sort(key=lambda n: (n.id != s['scope'], n.id), reverse=False)
+    order = sorted(order, key=lambda n: n.id, reverse=True)
+    if s['scope'] in item_ids:   # ノートの中に入ったときは、そのノートを一番上に
+        order.remove(notes[s['scope']])
+        order.insert(0, notes[s['scope']])
+    for n in order:
+        mine = n.id in item_ids
+        ms = [m for m in reversed(marks_of(n)) if mine or m[0] in gm.get(n.id, ())] if mode or rel else []
+        if query:
             ms = [m for m in ms if hit(m[2], pos, neg)]
-        note_ok = hit(text, pos, neg) if (pos or neg) else True
+        note_ok = mine and (hit(n.title + '\n' + '\n'.join(n.body), pos, neg) if query else True)
         title = f'{BLD}{hl(n.title, pos)}{OFF}  {DIM}{date_of(n.id)}{OFF}'
+        if rel:
+            if note_ok or ms:
+                out.append(('note', n.id, 1, title))
+                out += rel_rows(notes, n, pos, ch, mgroups, mbacks, mark_kids, ms, mine)
+            continue
         if mode == 0:
             if note_ok:
                 out.append(('note', n.id, 1, title))
-        elif mode == 1:
+            continue
+        if mode == 1:
             for k, t, _ in ms:
                 out.append(('mark', n.id, k, f'・{hl(t, pos)}  {DIM}{n.title}{OFF}'))
-        else:
-            if note_ok or ms:
-                out.append(('note', n.id, 1, title))
-                for k, t, _ in ms:
-                    out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
-                    for c in mark_kids.get((n.id, anchor(t)), []):
-                        out.append(('note', c.id, 1, f'        {DIM}↳{OFF} {hl(c.title, pos)}'))
-    for row in out:
+            continue
+        if note_ok or ms:
+            out.append(('note', n.id, 1, title))
+            for k, t, _ in ms:
+                out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
+                for c in mark_kids.get((n.id, anchor(t)), []):
+                    out.append(('note', c.id, 1, f'        {DIM}↳{OFF} {hl(c.title, pos)}'))
+    return out
+
+
+def do_list(s, q):
+    for row in rows(s, q):
         print('\t'.join(map(str, row)))
+
+
+def up_of(notes, i):
+    """一つ上: グループの親を先に"""
+    if i not in notes or not notes[i].parents:
+        return None
+    ps = notes[i].parents
+    return next((p for p in ps if p in notes and notes[p].is_group), ps[0])
+
+
+def path_of(notes, s):
+    if s['scope'] == '*':
+        return '全部のノート'
+    chain, i, seen = [], s['scope'], set()
+    while i and i not in seen:
+        seen.add(i)
+        chain.append(notes[i].title if i in notes else i)
+        i = up_of(notes, i)
+    return ' › '.join(reversed(chain))
 
 
 def do_header(s):
     notes = tn.load(s['vault'])
-    sc = s['scope']
-    name = '全部のノート' if sc == '*' else (notes[sc].title if sc in notes else sc)
-    deep = '' if sc == '*' else ('・小グループも含む' if s.get('deep') else '・直下だけ')
-    keys = 'C-t 表示  C-l 中へ  C-h 戻る  C-d 小グループ  C-a 全部' + ('  Tab 複数' if s.get('multi') else '')
-    print(f'{BLD}{name}{OFF}{deep}  ｜  {MODES[s["mode"]]}\n{DIM}{keys}{OFF}')
+    deep = '' if s['scope'] == '*' else ('（小グループも）' if s.get('deep') else '')
+    keys = 'Tab 表示  S-Tab 関係  → 中へ  ← 上へ  C-d 小グループ  C-a 全部' + ('  C-Space 複数' if s.get('multi') else '')
+    view = '関係も全部' if s.get('rel') else MODES[s['mode']]
+    print(f'{BLD}{path_of(notes, s)}{OFF}{deep}  ｜  {view}\n{DIM}{keys}{OFF}')
 
 
 def do_act(s, a, arg):
     notes = tn.load(s['vault'])
+    s['focus'] = None
     if a == 'mode':
-        s['mode'] = (s['mode'] + 1) % 3
+        s['mode'] = 2 if s['mode'] == 0 else 0
+        s['rel'] = False
+        if not s.get('fixed'):
+            save_prefs('mode', s['mode'])
+    elif a == 'rel':
+        s['rel'] = not s.get('rel')
+        save_prefs('rel', s['rel'])
     elif a == 'deep':
         s['deep'] = not s.get('deep')
+        save_prefs('deep', s['deep'])
     elif a == 'all':
         if s['scope'] != '*':
             s.setdefault('stack', []).append(s['scope'])
+            s['focus'] = None
             s['scope'] = '*'
     elif a == 'enter' and arg in notes and arg != s['scope']:
         s.setdefault('stack', []).append(s['scope'])
         s['scope'] = arg
     elif a == 'up':
+        prev = s['scope']
         if s.get('stack'):
             s['scope'] = s['stack'].pop()
-        elif s['scope'] in notes and notes[s['scope']].parents:
-            s['scope'] = notes[s['scope']].parents[-1]
+        else:
+            u = up_of(notes, s['scope'])
+            if u is None:
+                return
+            s['scope'] = u
+        s['focus'] = prev
+
+
+def do_focus(s, st):
+    """上へ出たあと、出てきた行にカーソルを置く（fzf の pos）"""
+    f = s.get('focus')
+    if not f:
+        return
+    for k, r in enumerate(rows(s, '')):
+        if r[1] == f:
+            print(f'pos({k + 1})')
+            break
+    s['focus'] = None
+    save_state(st, s)
 
 
 def do_preview(s, kind, i, line, q):
+    if kind == 'group':
+        sub = dict(s, scope=i, mode=2, deep=False)
+        for r in rows(sub, ''):
+            print(r[3])
+        return
     p = os.path.join(s['vault'], i + '.md')
     if not os.path.exists(p):
         return
@@ -211,7 +350,7 @@ def do_preview(s, kind, i, line, q):
         body = hl(l, pos)
         if j == k:
             body = '\x1b[7m' + l + OFF
-        elif l.rstrip().endswith('*') and not l.rstrip().endswith('**'):
+        elif tn.MARK.match(l):
             body = YEL + body + OFF
         print(body)
 
@@ -220,8 +359,12 @@ def main():
     a = sys.argv[1:]
     cmd, st = a[0], a[1]
     if cmd == 'init':
-        save_state(st, {'vault': a[2], 'scope': a[3], 'mode': int(a[4]), 'deep': a[5] == '1',
-                        'multi': len(a) > 6 and a[6] == '1', 'stack': []})
+        pr = load_prefs()
+        fixed = a[4] != '-'
+        save_state(st, {'vault': a[2], 'scope': a[3], 'mode': int(a[4]) if fixed else pr.get('mode', 2),
+                        'deep': (a[5] == '1') if a[5] != '-' else pr.get('deep', False), 'fixed': fixed,
+                        'multi': len(a) > 6 and a[6] == '1', 'stack': [], 'focus': None,
+                        'self': a[7] if len(a) > 7 else '', 'rel': (not fixed) and pr.get('rel', False)})
         return
     s = load_state(st)
     if cmd == 'list':
@@ -231,6 +374,8 @@ def main():
     elif cmd == 'act':
         do_act(s, a[2], a[3] if len(a) > 3 else '')
         save_state(st, s)
+    elif cmd == 'focus':
+        do_focus(s, st)
     elif cmd == 'preview':
         do_preview(s, a[2], a[3], a[4], a[5] if len(a) > 5 else '')
 
