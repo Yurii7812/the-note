@@ -38,7 +38,7 @@ ngrok_proc = None
 stopping = False
 
 INSTRUCTIONS = """the-note は利用者のメインのノート（Vim の小さなノート。1ファイル1ノート・Markdown）。
-- 何かする前に、必ず read_manual で「AI向けマニュアル」を読み、その決まりに従う。
+- 何かする前に、必ず read_manual で「AI向けマニュアル」を読み、その決まりに従う。マニュアルが更新されると、read_manual 以外の道具は断られる（読み直すまで使えない）。
 - 整理するのは、利用者が「整理して」と言ったときだけ。まず status で、処理が要るノートと未所属を見る。
 - 利用者の指示に従って、ノート・グループの親の変更、印の分類の追加/解除、改名、順序変更、不要なグループの解体ができる。本文の変更やノートの退避は個別に明示された場合だけ。操作機能があることは、勝手に整理・編集してよいという意味ではない。
 - 整理は切り抜きではなく、所属と「印」で行う。ノートが丸ごとそのグループの話なら、add_parents でグループを親にするだけ（ノートのリンクだけ。印は載せない）。
@@ -73,7 +73,12 @@ def is_ai_note(n):
 
 # ---------------------------------------------------------------- 道具
 
-def t_read_manual(a):
+# マニュアルを読んだ版（接続ごと）。マニュアルが変わったら、次の呼び出しで読み直しを求める
+ctx = threading.local()
+manual_seen = {}
+
+
+def manual_text():
     v = vault()
     notes = tn.load(v)
     m = next((n for n in notes.values() if n.title == 'AI向けマニュアル'), None)
@@ -87,6 +92,17 @@ def t_read_manual(a):
             if m.id in n.parents and n.is_ai:
                 out.append('\n'.join(n.lines))
     return '\n\n'.join(out)
+
+
+def manual_version(text=None):
+    import hashlib
+    return hashlib.sha1((text if text is not None else manual_text()).encode()).hexdigest()[:10]
+
+
+def t_read_manual(a):
+    text = manual_text()
+    manual_seen[getattr(ctx, 'client', '')] = manual_version(text)
+    return f'（マニュアルの版: {manual_version(text)}。これを読み終えたので、他の道具が使えます）\n\n' + text
 
 
 def t_status(a):
@@ -712,7 +728,8 @@ def tool_list():
             for n, d, p, r, _, ro in TOOLS]
 
 
-def rpc(msg):
+def rpc(msg, client=''):
+    ctx.client = client
     m = msg.get('method')
     if 'id' not in msg:
         return None  # 知らせ
@@ -730,6 +747,11 @@ def rpc(msg):
         t = BY.get(p.get('name'))
         if not t:
             return {'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32602, 'message': '知らない道具'}}
+        if p.get('name') != 'read_manual' and manual_seen.get(client) != manual_version():
+            res = {'content': [{'type': 'text', 'text': 'マニュアルを読んでいないか、読んだあとに更新されました。'
+                                '先に read_manual を呼んで内容を読み、その決まりに従って、もう一度この道具を呼んでください。'}],
+                   'isError': True}
+            return {'jsonrpc': '2.0', 'id': msg['id'], 'result': res}
         try:
             res = {'content': [{'type': 'text', 'text': t[4](p.get('arguments') or {})}]}
         except Exception as e:  # noqa: BLE001
@@ -773,7 +795,9 @@ class H(BaseHTTPRequestHandler):
             msg = json.loads(self.rfile.read(n) or b'null')
         except (ValueError, OSError):
             return self.send(400)
-        out = [r for r in (rpc(x) for x in msg) if r] if isinstance(msg, list) else rpc(msg or {})
+        # 接続の見分け: セッション ID があればそれ、無ければ相手のアドレスと User-Agent
+        client = self.headers.get('mcp-session-id') or (self.client_address[0] + '|' + (self.headers.get('user-agent') or ''))
+        out = [r for r in (rpc(x, client) for x in msg) if r] if isinstance(msg, list) else rpc(msg or {}, client)
         if not out:
             return self.send(202)
         self.send(200, json.dumps(out, ensure_ascii=False).encode())

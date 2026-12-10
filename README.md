@@ -148,6 +148,7 @@ the-note（`the-note` コマンドで起動した Vim）が動いている間だ
 - このPC: `http://127.0.0.1:47733/mcp/<鍵>`　外: `https://<ngrok のドメイン>/mcp/<鍵>`
 - 設定は `~/.config/the-note/mcp.json`（`token`・`port`・`ngrok.authtoken`・`ngrok.domain`。600）。ngrok の本体は `~/.local/share/the-note/bin/ngrok`。
 - `gC`（`:TheNoteAi`）で AI につなぐ画面。`:TheNoteMcp` で動いているかと URL を出す。設定の `outside: false` で外（ngrok）につながない。`:TheNoteMcpStart` / `:TheNoteMcpStop`。
+- マニュアルの強制読み込み: `read_manual` を読んでいない接続、またはマニュアルが更新されたあとの接続では、`read_manual` 以外の道具は断られる（版の指紋で判定。接続はセッション ID、無ければ相手のアドレス＋User-Agent で見分ける。サーバーの再起動でも読み直しになる）。
 - 道具: read_manual / status / list_notes / read_note / search / add_mark（印 `### 文` を1行差し込む）/ add_mark_to_group / create_note（利用者のノートの下に作るときは `mark_after` で印 `### [題](ID.md)` にして結ぶ。本文リンクと `down:` の重複は作らない）/ add_parents / add_related / edit_ai_note / delete_ai_note / mark_done。利用者のノートは書き換えも削除もできない（印の文の1行・親・「関連 AI:」の1行を足すことと、処理済みの記録だけ）。属するノートの印はグループに載せない（載せようとすると断る）。
 
 ## 試験

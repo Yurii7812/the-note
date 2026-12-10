@@ -100,6 +100,17 @@ def run():
         m.t_archive_note({'id': group, 'explicit_user_request': True})
         assert not (p / (group + '.md')).exists()
         assert '変更' in read(day)
+        # マニュアルを読んでいない・更新されたら、他の道具は断られる
+        def call(name, client):
+            r = m.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': {}}}, client)
+            return r['result'].get('isError', False)
+        assert call('status', 'A'), '未読なのに通った'
+        assert not call('read_manual', 'A')
+        assert not call('status', 'A'), '読んだのに断られた'
+        assert call('status', 'B'), '別の接続は読んでいない'
+        write('20000101000077', '# AI向けマニュアル\n\nルール1\n')
+        assert call('status', 'A'), 'マニュアルが変わったのに通った'
+        assert not call('read_manual', 'A') and not call('status', 'A')
     print('mcp: ok')
 
 
