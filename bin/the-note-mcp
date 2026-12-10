@@ -162,7 +162,7 @@ def t_create_note(a):
         parents = list(a.get('parents') or [])
         for p in parents:
             need(notes, p)
-        after = (a.get('mark_before') or '').strip()
+        after = (a.get('mark_before') or a.get('mark_after') or '').strip()
         plain = [p for p in parents if not notes[p].is_group]
         if plain and not after:
             # 利用者のノートの下に直接作ると、本文のリンク＋ down: の重複ができる。印にして結ぶ
@@ -180,6 +180,34 @@ def t_create_note(a):
             tn.set_parents(fresh, fresh[i], [par.id], {par.id: (label, tn.anchor(label))})
         tn.rebuild(v)
     return f'作りました: {i} {title}'
+
+
+def t_journal(a):
+    """今日の日付ノート（gj と同じ）を返す。無ければ通常のノートとして日記グループの下に作る（AI 属性なし）。text があれば末尾に追記する。"""
+    day = datetime.date.today().strftime('%Y-%m-%d')
+    text = (a.get('text') or '').rstrip('\n')
+    made = ''
+    with staged_edit() as v:
+        notes = tn.load(v)
+        found = [n for n in notes.values() if n.title.strip() == day and not n.is_group]
+        if found:
+            n = found[0]
+        else:
+            groups = [n for n in notes.values() if n.is_group and n.title.strip() == '日記']
+            if groups:
+                gid = groups[0].id
+            else:
+                gid = tn.create(v, notes, '日記', '', ['index'] if 'index' in notes else [], {'type': 'group'})
+                notes = tn.load(v)
+            i = tn.create(v, notes, day, '', [gid], {})
+            notes = tn.load(v)
+            n = notes[i]
+            made = '（新しく作りました）'
+        if text:
+            if any(tn.META.match(l) for l in text.splitlines()):
+                raise ValueError('関係の行は専用の操作を使ってください')
+            tn.insert_before_down(n, text.split('\n'))
+    return f'{day}: {n.id}{made}' + ('。文章を追記しました' if text else '')
 
 
 def t_add_parents(a):
@@ -769,8 +797,9 @@ TOOLS = [
     ('search', '全文検索（ファイル:行:中身）', {'text': S('探す文字'), 'limit': {'type': 'integer'}}, ['text'], t_search, True),
     ('create_note', 'ノートを作る。切り抜きは ai_kind=切り抜き（本文は利用者の文そのまま・source と lines を付ける）。まとめ・補足は題の最後に「 AI」が付く。is_group=true でグループ（本文なし）。parents は親の ID（相手がグループなら group:、それ以外は context: に入る）。利用者のノート（日付ノートなど）を親にするときは mark_before が必須: 話の最後の行を渡すと、そこに印 ### [題](ID.md) が足されて結ばれる（本文リンクや down: の重複は作られない。本文の終わりなら "(末尾)"）',
      {'title': S('題'), 'body': S('本文（Markdown）'), 'parents': L('親の ID'), 'is_group': {'type': 'boolean'},
-      'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'mark_before': S('親が利用者のノートのとき: 印を置く場所＝話の最初の行（そのまま）。本文の終わりなら (末尾)'), 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
+      'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'mark_before': S('親が利用者のノートのとき: 印を置く場所＝話の最初の行（そのまま）。本文の終わりなら (末尾)'), 'mark_after': S('mark_before の別名'), 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
      ['title', 'parents'], t_create_note, False),
+    ('journal', '今日のジャーナル（日付ノート。Vim の gj と同じ）の ID を返す。無ければ AI 属性の無い通常のノートを日記グループの下に作る。text を渡すと、その文章をそのまま末尾に追記する（「メモっといて」はこれ）', {'text': S('追記する文章（省くと取得・作成だけ）')}, [], t_journal, False),
     ('add_parents', 'ノートに親を足す（利用者のノートにもしてよい。本文は変えない）', {'id': S('ノートの ID'), 'parents': L('足す親の ID')}, ['id', 'parents'], t_add_parents, False),
     ('add_related', 'ノートの本文の最後に「関連 AI: [題](ID.md) …」の1行を足す（利用者のノートに AI がリンクを足す唯一の方法）', {'id': S('ノートの ID'), 'links': L('リンク先の ID')}, ['id', 'links'], t_add_related, False),
     ('edit_ai_note', 'AI が作ったノート（YAML に ai:）の題・本文を直す。利用者のノートは直せない', {'id': S('ノートの ID'), 'title': S('新しい題'), 'body': S('新しい本文（親と down は変わらない）')}, ['id'], t_edit_ai_note, False),

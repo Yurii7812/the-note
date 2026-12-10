@@ -818,6 +818,33 @@ function! s:set_buffer_lines_(buf, new) abort
   endwhile
   let l:old_end = len(l:old) - l:j      " 置き換える古い範囲は l:i+1 .. l:old_end
   let l:new_mid = a:new[l:i : l:n - l:j - 1]
+  " 今の窓のカーソルは、前の部分ならそのまま、後ろの部分なら行の増減ぶんずらして戻す
+  " （最後の行にカーソルがあって下に行を足すと、Vim がカーソルを動かしてしまう）
+  let l:cur = a:buf == bufnr('%') ? getcurpos() : []
+  let l:curtext = empty(l:cur) ? '' : getline('.')
+  let l:follow = 0
+  call s:set_buffer_mid(a:buf, l:old, l:i, l:old_end, l:new_mid)
+  if !empty(l:cur)
+    let l:ln = l:cur[1]
+    if l:ln > l:old_end
+      let l:ln += len(l:new_mid) - (l:old_end - l:i)
+    elseif l:ln > l:i
+      let l:ln = min([l:ln, l:i + len(l:new_mid)])
+    endif
+    " 書きかけの行が置き換えられて別の場所へ移った（backlinks: の下に書いた文字を本文へ戻した等）なら、その行を追う
+    if l:cur[1] > l:i && l:cur[1] <= l:old_end && l:curtext =~# '\S'
+      let l:k = index(l:new_mid, l:curtext)
+      if l:k >= 0 | let l:ln = l:i + l:k + 1 | let l:follow = 1 | endif
+    endif
+    let l:ln = min([max([l:ln, 1]), line('$')])
+    if l:ln != line('.') || l:cur[2] != col('.')
+      call cursor(l:ln, l:ln == l:cur[1] || l:follow ? l:cur[2] : 1)
+    endif
+  endif
+endfunction
+
+function! s:set_buffer_mid(buf, old, i, old_end, new_mid) abort
+  let l:old = a:old | let l:i = a:i | let l:old_end = a:old_end | let l:new_mid = a:new_mid
   if l:old_end > l:i
     if l:old_end - l:i == len(l:new_mid) && l:old_end - l:i == 1
       call setbufline(a:buf, l:i + 1, l:new_mid[0])
@@ -2165,6 +2192,11 @@ function! s:autosave_now(buf, timer) abort
   if bufnr('%') != a:buf || !&modified | return | endif
   " 選択中・コマンド入力中・オペレータ待ちは編集位置を壊さないように延期
   if mode(1) !~# '^\%(n$\|i\|R\)' || pumvisible()
+    call s:schedule_autosave()
+    return
+  endif
+  " 入力中の最後の空行は、保存の整形で消えて、続きの文字が前の行に付いてしまう。書き出すまで待つ
+  if mode(1) =~# '^[iR]' && line('.') == line('$') && getline('.') =~# '^\s*$'
     call s:schedule_autosave()
     return
   endif

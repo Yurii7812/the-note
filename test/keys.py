@@ -65,7 +65,11 @@ keys('o  分類Y' + ESC, 2.0)          # 字下げ＝分類X の下の小グル�
 keys(':w' + CR, 1.5)
 keys('q', 1.0)                      # q で、gz の画面から前のノートへ戻る
 keys('gj', 1.0)                     # 今日のノートを入力状態で開く
-keys('末尾の追記' + ESC, 0.5)
+keys('末尾の追記', 2.5)             # 入力中の自動保存のあとで改行して続けても、行が消えない
+keys(CR + '二行目', 2.5)
+keys(ESC + 'Go', 2.5)               # ファイルの最後（down: の下）に新しい行を開いて書く
+keys('三行目', 2.5)
+keys(ESC, 0.5)
 keys(':qa!' + CR, 1)
 
 n = notes_by_title()
@@ -78,6 +82,8 @@ try:
     link = f'[新しい子]({cid}.md)'
     if link not in diary: fail.append(f'日記のリンク: {diary}')
     if '末尾の追記' not in diary: fail.append(f'gj で入力状態: {diary}')
+    elif '二行目' not in diary or diary.index('二行目') != diary.index('末尾の追記') + 1: fail.append(f'改行して続けた行が前の行と混ざった: {diary}')
+    elif '三行目' not in diary or diary.index('三行目') > diary.index('down:') or any('三行目' in l and l != '三行目' for l in diary): fail.append(f'末尾に開いた行の文字が混ざった: {diary}')
     elif 'down:' in diary and diary.index('末尾の追記') > diary.index('down:'): fail.append(f'追記が down: の下: {diary}')
     gid, group = n['分類X']
     if group[0:3] != ['---', 'type: group', '---'] or group[4:6] != ['group:', '[index](index.md)']:

@@ -113,6 +113,16 @@ def run():
         assert not (p / (group + '.md')).exists()
         assert '変更' in read(day)
         # マニュアルを読んでいない・更新されたら、他の道具は断られる
+        # 今日のジャーナル: 無ければ AI 属性の無い通常ノートを日記グループの下に作る。2回目は同じノート
+        import datetime
+        today = datetime.date.today().strftime('%Y-%m-%d')
+        m.t_journal({'text': 'メモ1'})
+        m.t_journal({'text': 'メモ2'})
+        dayfiles = [f for f in p.glob('*.md') if f.read_text(encoding='utf-8').startswith('# ' + today + '\n')]
+        assert len(dayfiles) == 1, dayfiles
+        body = dayfiles[0].read_text(encoding='utf-8')
+        assert 'ai:' not in body and 'メモ1\nメモ2' in body.replace('\n\n', '\n'), body
+        assert 'group:' in body and '日記' in body, body
         def call(name, client):
             r = m.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': {}}}, client)
             return r['result'].get('isError', False)
