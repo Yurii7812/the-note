@@ -1456,7 +1456,7 @@ endfunction
 
 " gs  探して開く
 function! the_note#browse_open() abort
-  call the_note#browse#start('open', s:dir(), s:home_group(s:here()), '-', '-', {})
+  call the_note#browse#start('open', s:dir(), s:home_group(s:here()), '-', '-', {'self': s:here()})
 endfunction
 
 " \m  今のノートの印の一覧

@@ -17,7 +17,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   let l:multi = a:purpose ==# 'link'
   call system(join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
         \ a:mode, type(a:deep) == v:t_string ? a:deep : (a:deep ? 1 : 0), l:multi ? 1 : 0,
-        \ shellescape(a:purpose ==# 'open' ? '' : get(a:ctx, 'self', ''))]))
+        \ shellescape(get(a:ctx, 'self', ''))]))
   let l:py = s:py() . ' '
   let l:list = 'reload(' . l:py . 'list ' . shellescape(l:st) . ' {q})'
   let l:head = 'transform-header(' . l:py . 'header ' . shellescape(l:st) . ')'

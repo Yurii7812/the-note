@@ -101,7 +101,8 @@ def scope_items(notes, s):
     """(グループの行, ノートの一覧（新しい順）)"""
     sc = s['scope']
     if sc == '*':
-        return [], sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
+        groups = sorted((n for n in notes.values() if n.is_group), key=lambda n: n.id, reverse=True)
+        return groups, sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
     ch = children_map(notes)
     direct = [notes[i] for i in ch.get(sc, []) if i in notes]
     groups = sorted((n for n in direct if n.is_group), key=lambda n: n.id, reverse=True)
@@ -194,15 +195,8 @@ def rows(s, q, notes=None):
     mgroups, mbacks = relations(notes) if rel else ({}, {})
     out = []
     me = s.get('self')
-    if me and me in notes and me != s['scope']:
-        n = notes[me]
-        ms = [m for m in reversed(marks_of(n)) if not query or hit(m[2], pos, neg)]
-        if ms:
-            out.append(('note', me, 1, f'{BLD}{hl(n.title, pos)}{OFF}  {DIM}（このノート）{OFF}'))
-            for k, t, _ in ms:
-                out.append(('mark', me, k, f'    ・{hl(t, pos)}'))
     for g in groups:
-        if query and not hit(g.title, pos, neg):
+        if g.id == me or (query and not hit(g.title, pos, neg)):
             continue
         cnt = len(ch.get(g.id, [])) + len(group_marks(notes, g.id))
         out.append(('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{cnt}{OFF}'))
@@ -226,6 +220,8 @@ def rows(s, q, notes=None):
         order.remove(notes[s['scope']])
         order.insert(0, notes[s['scope']])
     for n in order:
+        if n.id == me:
+            continue
         mine = n.id in item_ids
         ms = [m for m in reversed(marks_of(n)) if mine or m[0] in gm.get(n.id, ())] if mode or rel else []
         if query:
@@ -251,7 +247,7 @@ def rows(s, q, notes=None):
                 out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
                 for c in mark_kids.get((n.id, anchor(t)), []):
                     out.append(('note', c.id, 1, f'        {DIM}↳{OFF} {hl(c.title, pos)}'))
-    return out
+    return [r for r in out if r[1] != me]
 
 
 def do_list(s, q):
