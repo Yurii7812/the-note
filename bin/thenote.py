@@ -6,11 +6,11 @@ import re
 import sys
 
 LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md(?:#([^)]*))?\)')
-HEAD = re.compile(r'^(context|group|up):\s*$')
+HEAD = re.compile(r'^(context|from|group|up):\s*$')
 MARK = re.compile(r'^###\s+(\S.*?)\s*$')
 
 
-META = re.compile(r'^(context|group|down|backlinks):\s*$')
+META = re.compile(r'^(context|from|group|down|backlinks):\s*$')
 
 
 def in_meta(lines, k):
@@ -44,7 +44,7 @@ def strip_meta(lines):
 
 
 def mark_meta(lines, i):
-    """印の行 i の下の関係 {'context': [ID], 'group': [...], 'down': [...], 'backlinks': [...]}"""
+    """印の行 i の下の関係 {'from': [ID], 'group': [...], 'down': [...], 'backlinks': [...]}"""
     out, cur = {}, None
     for l in lines[i + 1:meta_end(lines, i) + 1]:
         m = META.match(l)
@@ -257,7 +257,7 @@ def head_lines(notes, parents, anchors=None):
     grp = [p for p in parents if p in notes and notes[p].is_group]
     out = []
     if ctx:
-        out += ['context:'] + [hl(p) for p in ctx]
+        out += ['from:'] + [hl(p) for p in ctx]
     if grp:
         out += ['group:'] + [hl(p) for p in grp]
     return out

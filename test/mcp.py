@@ -74,7 +74,7 @@ def run():
         assert '追記' in read(day)
         # Linked marks retain the visible anchor; duplicate child and body links are removed.
         target = '20000101000005'
-        write(target, f'# まとめ\ncontext:\n[まとめ印]({day}.md#まとめ印)\n\n要点\n')
+        write(target, f'# まとめ\nfrom:\n[まとめ印]({day}.md#まとめ印)\n\n要点\n')
         m.t_append_text({'id': day, 'text': '追加本文', 'explicit_user_request': True})
         m.t_add_mark({'id': day, 'before': '追加本文', 'text': 'まとめ印'})
         m.t_replace_text({'id': day, 'old_text': '追加本文', 'new_text': f'[まとめ]({target}.md)\n\n追加本文', 'explicit_user_request': True})

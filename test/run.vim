@@ -8,7 +8,7 @@ function! Ok(cond, msg) abort
   if !a:cond | call add(g:fail, a:msg) | endif
 endfunction
 function! s:ups_in_test(lines) abort
-  return filter(copy(a:lines), 'v:val =~# "^\\(up\\|context\\|group\\):$"')
+  return filter(copy(a:lines), 'v:val =~# "^\\(up\\|context\\|from\\|group\\):$"')
 endfunction
 function! Body(id) abort
   return readfile(g:the_note_dir . '/' . a:id . '.md')
@@ -265,7 +265,7 @@ call Ok(s:gl[index(s:gl, 'down:') + 1 :] ==# ['[S2](' . s:s2 . '.md)', '[S1](' .
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:n2 . '.md')
 call append(3, '[N1](' . s:n1 . '.md)')
 silent update
-call Ok(Body(s:n2)[1:4] ==# ['context:', '[N1](' . s:n1 . '.md)', 'group:', '[G1](' . s:g1 . '.md)'], 'context の下に group: ' . string(Body(s:n2)))
+call Ok(Body(s:n2)[1:4] ==# ['from:', '[N1](' . s:n1 . '.md)', 'group:', '[G1](' . s:g1 . '.md)'], 'context の下に group: ' . string(Body(s:n2)))
 " 古い up: は保存で書き換わる
 call writefile(['# 古い', 'up:', '[G1](' . s:g1 . '.md)', '', '本文'], g:the_note_dir . '/20000101000000.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000000.md')
@@ -349,7 +349,7 @@ execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
 call the_note#new_mark_child(index(getline(1, '$'), '### りんごの理由') + 1, '赤い理由')
 stopinsert
 let s:mc = expand('%:t:r')
-call Ok(Body(s:mc)[1:2] ==# ['context:', '[りんごの理由](' . s:jid . '.md#りんごの理由)'], '印の子の親の行: ' . string(Body(s:mc)))
+call Ok(Body(s:mc)[1:2] ==# ['from:', '[りんごの理由](' . s:jid . '.md#りんごの理由)'], '印の子の親の行: ' . string(Body(s:mc)))
 call append(line('$'), '本文')
 silent update
 call Ok(Body(s:mc)[2] ==# '[りんごの理由](' . s:jid . '.md#りんごの理由)', '保存しても印を指したまま: ' . string(Body(s:mc)))
@@ -469,7 +469,7 @@ call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
 call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gk', 'n') =~# 'link_here', 'リンク操作の g 系キー')
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
 " 11b. 印そのものがリンクなら、同じノートを印の下の down: に重ねない
-call writefile(['# 要約X', 'context:', '[まとめ印](20000101000099.md#まとめ印)', '', '要点'], g:the_note_dir . '/20000101000098.md')
+call writefile(['# 要約X', 'from:', '[まとめ印](20000101000099.md#まとめ印)', '', '要点'], g:the_note_dir . '/20000101000098.md')
 call writefile(['# 親Y', '', '本文', '', '### [まとめ印](20000101000098.md)', ''], g:the_note_dir . '/20000101000099.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000099.md')
 call the_note#rebuild()

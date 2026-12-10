@@ -77,7 +77,7 @@ day = time.strftime('%Y-%m-%d')
 try:
     cid, child = n['新しい子']
     did, diary = n[day]
-    if child[1:3] != ['context:', f'[{day}]({did}.md)']: fail.append(f'子の親: {child}')
+    if child[1:3] != ['from:', f'[{day}]({did}.md)']: fail.append(f'子の親: {child}')
     if '子の本文' not in child: fail.append(f'子の本文: {child}')
     link = f'[新しい子]({cid}.md)'
     if link not in diary: fail.append(f'日記のリンク: {diary}')
