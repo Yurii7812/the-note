@@ -265,7 +265,7 @@ def t_add_mark_to_group(a):
             raise ValueError('載せる先はグループにしてください')
         if a['group'] in notes[a['id']].parents:
             raise ValueError('そのノートはもうこのグループに属しています。ノートのリンクだけでよいので、印は載せません')
-        r = _vim_call('the_note#add_mark_to_group(' + ', '.join(_vs(x) for x in (a['group'], a['id'], re.sub(r'^#+\\s*', '', a['mark'].rstrip('*').strip()))) + ')')
+        r = _vim_call('the_note#add_mark_to_group(' + ', '.join(_vs(x) for x in (a['group'], a['id'], tn.mark_label(re.sub(r'^#+\\s*', '', a['mark'].rstrip('*').strip())))) + ')')
     return f'載せました: {a["mark"]} → {notes[a["group"]].title}' if r == '1' else 'もう載っています（またはできませんでした）'
 
 
