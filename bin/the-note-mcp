@@ -473,7 +473,7 @@ def t_rename_note(a):
             raise ValueError('index は改名できません')
         old, new = tn.link(notes, n.id), f'[{title}]({n.id}.md)'
         for x in notes.values():
-            lines = [l.replace(old, new) for l in x.lines]
+            lines = [l if (m := tn.MARK.match(l)) and tn.LINK.fullmatch(m.group(1)) else l.replace(old, new) for l in x.lines]
             if x.id == n.id:
                 k = next(k for k, l in enumerate(lines) if k >= x.ylen and l.startswith('# '))
                 lines[k] = '# ' + title
