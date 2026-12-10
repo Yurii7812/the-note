@@ -194,7 +194,7 @@ def load(v):
 def status(notes):
     todo, orphans = [], []
     for n in notes.values():
-        if n.id != 'index' and not n.parents:
+        if n.id != 'index' and n.title != 'AI向けマニュアル' and not n.parents:
             orphans.append(n)
         if n.is_group or n.is_ai or not n.body:
             continue
