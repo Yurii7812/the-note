@@ -1,0 +1,55 @@
+" gs / \l / \m の画面（Gnosis と同じ fzf。下に検索欄・右にプレビュー）。
+" 中身は bin/the-note-browse が作る。fzf は Vim の端末を浮かべて動かす。
+let s:root = expand('<sfile>:p:h:h:h')
+
+function! s:py() abort
+  return 'python3 -I ' . shellescape(s:root . '/bin/the-note-browse')
+endfunction
+
+" purpose: open（開く）/ link（リンクを入れる）/ visual（選んだ文字をリンクに）
+function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
+  if !executable('fzf')
+    echohl ErrorMsg | echo 'fzf がありません' | echohl None
+    return
+  endif
+  let l:st = tempname()
+  let l:out = tempname()
+  let l:multi = a:purpose ==# 'link'
+  call system(join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
+        \ a:mode, a:deep ? 1 : 0, l:multi ? 1 : 0]))
+  let l:py = s:py() . ' '
+  let l:list = 'reload(' . l:py . 'list ' . shellescape(l:st) . ' {q})'
+  let l:head = 'transform-header(' . l:py . 'header ' . shellescape(l:st) . ')'
+  let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' ' . a . ')+' . l:list . '+' . l:head}
+  let l:opts = ['--ansi', '--disabled', '--delimiter=\t', '--with-nth=4', '--print-query',
+        \ '--prompt=' . (a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
+        \ '--color=hl:red:bold,hl+:red:bold,header:italic',
+        \ '--preview=' . l:py . 'preview ' . shellescape(l:st) . ' {1} {2} {3} {q}',
+        \ '--preview-window=right:50%:wrap:+{3}/2',
+        \ '--bind=start:' . l:list . '+' . l:head,
+        \ '--bind=change:' . l:list,
+        \ '--bind=ctrl-t:' . l:Act('mode'),
+        \ '--bind=ctrl-d:' . l:Act('deep'),
+        \ '--bind=ctrl-a:' . l:Act('all'),
+        \ '--bind=ctrl-l:' . l:Act('enter {2}'),
+        \ '--bind=ctrl-h:' . l:Act('up')]
+  if l:multi | call add(l:opts, '--multi') | endif
+  if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
+  let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
+  let g:the_note_browse_cmd = l:cmd
+  let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})
+  let l:buf = term_start(['sh', '-c', l:cmd], {'hidden': 1, 'term_finish': 'close',
+        \ 'exit_cb': {j, s -> timer_start(20, {-> s:done(l:ctx)})}})
+  call popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
+        \ 'minheight': &lines * 8 / 10, 'maxheight': &lines * 8 / 10, 'border': [],
+        \ 'borderchars': ['─', '│', '─', '│', '╭', '╮', '╯', '╰']})
+endfunction
+
+function! s:done(ctx) abort
+  let l:lines = filereadable(a:ctx.out) ? readfile(a:ctx.out) : []
+  call delete(a:ctx.out)
+  call delete(a:ctx.st)
+  if empty(l:lines) | return | endif
+  let l:rows = map(l:lines[1:], 'split(v:val, "\t")[0:2]')
+  call the_note#browse_done(a:ctx, l:lines[0], filter(l:rows, 'len(v:val) == 3'))
+endfunction

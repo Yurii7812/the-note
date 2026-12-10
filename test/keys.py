@@ -43,8 +43,11 @@ keys('子の本文' + ESC + ':w' + CR)
 keys('nt新しい子' + CR)              # あとで題を付ける
 keys(':TheNoteFind' + CR + '日記', 0.8)
 keys(CR)                           # 検索で「日記」を開く
-keys('4G\\l新しい', 0.8)
-keys(CR + 'h' + ':w' + CR)               # 日記ノートの1行目の下にリンク
+keys('4G\\l', 1.5)                  # \l → fzf の画面。C-a で全部から探す
+keys('\x01', 0.8)
+keys('新しい子', 1.2)
+keys(CR, 0.8)
+keys('h' + ':w' + CR)               # 日記ノートの本文にリンク
 keys('gg\t' + CR)                # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                       # ⌫ で戻る
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)
@@ -61,14 +64,21 @@ keys('ふと思ったこと' + ESC + ':w' + CR)
 keys('\\a', 0.8)                   # 未所属の一覧 → 一番上を開く
 keys(CR)
 keys(':call writefile([join(getline(1, "$"), "|")], "' + notes + '/../orphan")' + CR)
-keys('gs新しい' + CR, 0.8)          # 全文検索 → 場所の一覧
-keys(':call writefile([len(getloclist(0))], "' + notes + '/../gs")' + CR)
-keys(':lclose' + CR)
+keys('gs', 1.5)                     # gs → fzf の画面で探して開く
+keys('\x01', 0.8)
+keys('新しい子', 1.2)
+keys(CR, 0.8)
+keys(':call writefile([expand("%:t:r")], "' + notes + '/../gs")' + CR)
+keys('Go目印の行*' + ESC + ':w' + CR)   # 印を付けて \m で一覧 → その行へ
+keys('gg\\m', 1.5)
+keys(CR, 0.8)
+keys(':call writefile([getline(".")], "' + notes + '/../mark")' + CR)
 keys('\\i')                         # index で
 keys('zwりんごの話' + ESC)           # zw で本文の一番下に書く
-keys('0v2l\\l', 0.8)               # 「りんご」を選んで \l → 一致なし → ＋ 新しく作る
-keys(CR)
-keys(CR)                            # 関係: Enter = d（子）
+keys('0v2l\\l', 1.5)               # 「りんご」を選んで \l → 一致なし → Enter → y で作る
+keys('\x01', 1.0)
+keys(CR, 0.8)
+keys('y', 0.5)
 keys('\\h')                         # \h → 関係 u（親）
 keys('u')
 keys('上の本文' + ESC + ':w' + CR)
@@ -96,7 +106,10 @@ if 'ふと思ったこと' not in orphan or 'context:' in orphan or 'group:' in 
 c1, c2 = (open(notes + f'/../count{k}').read().strip() for k in (1, 2))
 before = len(glob.glob(notes + '/*.md'))
 if c1 != c2: fail.append(f'\\h を q / Esc でやめる: {c1} {c2}')
-if open(notes + '/../gs').read().strip() in ('', '0'): fail.append('gs で見つからない')
+gs = open(notes + '/../gs').read().strip()
+mark = open(notes + '/../mark').read().strip()
+if gs != cid: fail.append(f'gs で開く: {gs}')
+if mark != '目印の行*': fail.append(f'\\m で印へ: {mark}')
 if where != gid: fail.append(f'Tab→Enter→⌫ で日記ノートに戻らない: {where}')
 try:
     n = notes_by_title()

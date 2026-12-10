@@ -329,6 +329,37 @@ call Ok(len(popup_list()) == 1 && len(getbufline(winbufnr(popup_list()[0]), 1, '
 call popup_clear()
 %bwipeout!
 
+" 8n. \j・印・印へのリンク・gs の中身（小グループを含む/含まない）
+call the_note#journal()
+stopinsert
+let s:jid = expand('%:t:r')
+call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') . '-ジャーナリング', '\j の題: ' . getline(1))
+call Ok(getline(3) =~# strftime('%Y-%m-%d'), '\j は今日の日記の下: ' . string(getline(1, 4)))
+call append(line('$'), ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい'])
+silent update
+let s:ml = index(getline(1, '$'), 'りんごの理由*') + 1
+TheNoteIndex
+call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': 1}, '', [['mark', s:jid, s:ml]])
+let s:ln = search('#りんごの理由)', 'n')
+call Ok(s:ln > 0 && getline(s:ln) ==# '[りんごの理由](' . s:jid . '.md#りんごの理由)', '印へのリンク: ' . string(getline(1, '$')))
+call cursor(s:ln, 2)
+call the_note#follow()
+call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# 'りんごの理由*', '印へのリンクを開くとその行: ' . getline('.'))
+call Ok(synIDattr(synID(line('.'), 1, 1), 'name') ==# 'TheNoteMark', '印の色')
+TheNoteIndex
+call the_note#browse_done({'purpose': 'open'}, '', [['mark', s:jid, s:ml + 3]])
+call Ok(getline('.') ==# 'みかん(の)話*', 'gs で印を選ぶとその行')
+let s:py = 'python3 -I ' . shellescape(expand('<sfile>:p:h:h') . '/bin/the-note-browse')
+let s:st = tempname()
+call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:group . ' 1 1')
+let s:deep = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
+call system(s:py . ' act ' . shellescape(s:st) . ' deep')
+let s:flat = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
+call Ok(s:deep =~# 'みかん' && s:deep !~# 'りんご', '小グループも含む・全文で絞る: ' . s:deep)
+call Ok(s:flat !~# 'みかん', '直下だけ: ' . s:flat)
+call delete(s:st)
+%bwipeout!
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified

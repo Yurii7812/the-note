@@ -15,7 +15,8 @@
 
 " ノートの id は14桁のタイムスタンプ。index だけは index.md
 let s:id_pat = '\(\d\{14}\|index\)'
-let s:link_pat = '\[\([^\]]*\)\](' . s:id_pat . '\.md)'
+" リンク [文字](ID.md) と、印へのリンク [文字](ID.md#印)
+let s:link_pat = '\[\([^\]]*\)\](' . s:id_pat . '\.md\%(#\([^)]*\)\)\=)'
 
 " ---------------------------------------------------------------- 場所
 
@@ -473,7 +474,9 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <Leader>a :call the_note#orphans()<CR>
   nnoremap <buffer><silent> <Leader>g :call the_note#new_group()<CR>
   nnoremap <buffer><silent> <Leader>y :call the_note#toggle_yaml()<CR>
-  nnoremap <buffer><silent> gs        :call the_note#grep_body()<CR>
+  nnoremap <buffer><silent> gs        :call the_note#browse_open()<CR>
+  nnoremap <buffer><silent> <Leader>m :call the_note#browse_marks()<CR>
+  nnoremap <buffer><silent> <Leader>j :call the_note#journal()<CR>
   nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
@@ -917,14 +920,15 @@ function! the_note#follow() abort
   let l:line = getline('.')
   let l:col = col('.') - 1
   let l:first = ''
+  let l:anchor = ''
   let l:start = 0
   while 1
     let l:m = matchstrpos(l:line, s:link_pat, l:start)
     if l:m[1] < 0 | break | endif
-    let l:id = matchlist(l:m[0], s:link_pat)[2]
-    if l:first ==# '' | let l:first = l:id | endif
+    let l:ml = matchlist(l:m[0], s:link_pat)
+    if l:first ==# '' | let [l:first, l:anchor] = [l:ml[2], l:ml[3]] | endif
     if l:col >= l:m[1] && l:col < l:m[2]
-      let l:first = l:id
+      let [l:first, l:anchor] = [l:ml[2], l:ml[3]]
       break
     endif
     let l:start = l:m[2]
@@ -933,6 +937,7 @@ function! the_note#follow() abort
     execute "normal! \<CR>"
   elseif filereadable(s:path(l:first))
     call s:open(l:first)
+    if l:anchor !=# '' | call s:goto_mark(l:anchor) | endif
   else
     echohl WarningMsg | echo 'ノートがありません: ' . l:first | echohl None
   endif
@@ -1019,24 +1024,131 @@ function! s:pick_filter(win, key) abort
   return 1
 endfunction
 
+" ---------------------------------------------------------------- 印（行の最後の *）と gs / \l / \m の画面
+
+function! s:mark_text(line) abort
+  let l:l = substitute(a:line, '\s*$', '', '')
+  return l:l =~# '[^*]\*$' ? trim(l:l[: -2]) : ''
+endfunction
+
+function! s:anchor(text) abort
+  return substitute(a:text, '[][()#]', '', 'g')
+endfunction
+
+function! s:goto_mark(anchor) abort
+  for l:n in range(1, line('$'))
+    let l:t = s:mark_text(getline(l:n))
+    if l:t !=# '' && s:anchor(l:t) ==# a:anchor
+      call cursor(l:n, 1)
+      normal! zz
+      return
+    endif
+  endfor
+endfunction
+
+" 最初の範囲: 今のノートが入っているグループ（無ければ親をたどる。見つからなければ index）
+function! s:home_group(id) abort
+  let l:seen = {}
+  let l:todo = [a:id]
+  while !empty(l:todo)
+    let l:i = remove(l:todo, 0)
+    if has_key(l:seen, l:i) | continue | endif
+    let l:seen[l:i] = 1
+    if s:is_group(l:i) | return l:i | endif
+    let l:todo += s:ups_in(s:read(l:i))
+  endwhile
+  return s:exists('index') ? 'index' : '*'
+endfunction
+
+function! s:here() abort
+  return s:is_note(expand('%:p')) ? expand('%:t:r') : 'index'
+endfunction
+
+" gs  探して開く
+function! the_note#browse_open() abort
+  call the_note#browse#start('open', s:dir(), s:home_group(s:here()), 2, 0, {})
+endfunction
+
+" \m  今のノートの印の一覧
+function! the_note#browse_marks() abort
+  call the_note#browse#start('open', s:dir(), s:here(), 1, 0, {})
+endfunction
+
+" \l  探してリンクを入れる
+function! the_note#insert_link() abort
+  call the_note#browse#start('link', s:dir(), s:home_group(s:here()), 2, 0,
+        \ {'buf': bufnr('%'), 'lnum': line('.')})
+endfunction
+
+function! s:row_link(row, ...) abort
+  let [l:kind, l:id, l:lnum] = a:row
+  if l:kind ==# 'mark'
+    let l:t = s:mark_text(get(s:read(l:id), l:lnum - 1, ''))
+    if l:t !=# ''
+      return '[' . (a:0 ? a:1 : substitute(l:t, '[][]', '', 'g')) . '](' . l:id . '.md#' . s:anchor(l:t) . ')'
+    endif
+  endif
+  return a:0 ? '[' . a:1 . '](' . l:id . '.md)' : s:link(l:id)
+endfunction
+
+function! s:ask_create(q) abort
+  echo '「' . a:q . '」を新しく作る？  y / Enter: 作る  （q / Esc: やめる）'
+  let l:c = getcharstr()
+  redraw
+  return l:c ==# 'y' || l:c ==# "\r" || l:c ==# "\<CR>"
+endfunction
+
+" 画面で選んだあと（rows は [種類, ID, 行]）。試験からも呼べる
+function! the_note#browse_done(ctx, query, rows, ...) abort
+  let l:rows = a:rows
+  let l:q = trim(a:query)
+  if a:ctx.purpose ==# 'open'
+    if empty(l:rows) | return | endif
+    let [l:kind, l:id, l:lnum] = l:rows[0]
+    call s:open(l:id)
+    if l:kind ==# 'mark' | call cursor(str2nr(l:lnum), 1) | execute 'normal! zz' | endif
+    return
+  endif
+  if bufnr('%') != a:ctx.buf | return | endif
+  if a:ctx.purpose ==# 'visual'
+    if empty(l:rows)
+      if l:q ==# '' || !(a:0 ? a:1 : s:ask_create(l:q)) | return | endif
+      call the_note#link_selection_apply('+', l:q, 'd')
+    elseif l:rows[0][0] ==# 'mark'
+      let l:line = getline(s:sel.lnum)
+      call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start) . s:row_link(l:rows[0], s:sel.text) . strpart(l:line, s:sel.end))
+      silent write
+    else
+      call the_note#link_selection_apply(l:rows[0][1], '', 'o')
+    endif
+    return
+  endif
+  call cursor(a:ctx.lnum, 1)
+  if empty(l:rows)
+    if l:q ==# '' || !(a:0 ? a:1 : s:ask_create(l:q)) | return | endif
+    let l:rows = [['note', s:create(l:q, ''), 1]]
+  endif
+  if !empty(filter(copy(l:rows), 'v:val[0] ==# "mark"'))
+    " 印へのリンクは本文のこの下に入れる
+    let l:at = s:link_anchor()
+    call append(l:at, map(copy(l:rows), 's:row_link(v:val)'))
+    call cursor(l:at + len(l:rows), 1)
+    return
+  endif
+  call s:place(map(copy(l:rows), 'v:val[1]'), a:0 > 1 ? a:2 : s:ask_where(len(l:rows)))
+endfunction
+
+" \j  今日の日記の下に、ジャーナリングのノートを作る
+function! the_note#journal() abort
+  call the_note#diary()
+  stopinsert
+  call the_note#new_child(0, strftime('%Y-%m-%d') . '-ジャーナリング')
+endfunction
+
 " ---------------------------------------------------------------- 置く（\l・\p）
 "   h  本文のカーソル行の直下にリンクを入れる
 "   u  今のノートの up: に足す
 "   d  相手の up: に今のノートを足す（今のノートの down に出る）
-
-" \l  題で探して、置き場所を選ぶ
-function! the_note#insert_link() abort
-  let s:link_buf = bufnr('%')
-  let s:link_lnum = line('.')
-  call s:pick('リンク: ', function('s:insert_link_done'), v:none, {'create': 1})
-endfunction
-
-function! s:insert_link_done(id) abort
-  if bufnr('%') != s:link_buf | return | endif
-  call cursor(s:link_lnum, col('.'))
-  let l:id = a:id ==# '+' ? s:create(trim(s:pk.query), '') : a:id
-  call s:place([l:id], s:ask_where())
-endfunction
 
 " ---------------------------------------------------------------- 範囲選択して \l
 " 選んだ文字で探す。既存のノートを選べばリンクに、「＋ 新しく作る」なら
@@ -1054,8 +1166,8 @@ function! the_note#link_selection() abort
   let s:sel = {'buf': bufnr('%'), 'lnum': l:l1, 'start': l:c1 - 1, 'end': l:end,
         \ 'text': l:line[l:c1 - 1 : l:end - 1]}
   if trim(s:sel.text) ==# '' | return | endif
-  call s:pick('リンクにする: ', function('s:link_selection_done'), v:none,
-        \ {'query': trim(s:sel.text), 'create': 1})
+  call the_note#browse#start('visual', s:dir(), s:home_group(s:here()), 2, 0,
+        \ {'buf': bufnr('%'), 'query': trim(s:sel.text)})
 endfunction
 
 function! s:link_selection_done(id) abort
@@ -1286,6 +1398,7 @@ augroup END
 " ---------------------------------------------------------------- リンクの見た目
 
 highlight default TheNoteLink ctermfg=75 guifg=#5fafff
+highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax() abort
@@ -1293,10 +1406,12 @@ function! the_note#syntax() abort
   for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail']
     if hlexists(l:g) | silent! execute 'syntax clear' l:g | endif
   endfor
-  execute 'syntax match TheNoteLink /\[[^\]]*\](' . s:id_pat . '\.md)/'
+  execute 'syntax match TheNoteLink /\[[^\]]*\](' . s:id_pat . '\.md\%(#[^)]*\)\=)/'
         \ . ' contains=TheNoteLinkOpen,TheNoteLinkTail containedin=ALL'
   syntax match TheNoteLinkOpen /\[/ contained conceal
-  execute 'syntax match TheNoteLinkTail /\](' . s:id_pat . '\.md)/ contained conceal'
+  execute 'syntax match TheNoteLinkTail /\](' . s:id_pat . '\.md\%(#[^)]*\)\=)/ contained conceal'
+  if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
+  syntax match TheNoteMark /^.*[^*]\*\s*$/ contains=TheNoteLink
   setlocal conceallevel=2 concealcursor=nvc
 endfunction
 

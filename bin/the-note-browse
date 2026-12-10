@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""the-note の gs / \\l / \\m の画面（fzf）の中身を作る。Gnosis と同じく、探すのはこちら、fzf は表示だけ。
+
+  the-note-browse init  STATE VAULT SCOPE MODE DEEP   状態を作る
+  the-note-browse list  STATE QUERY                    一覧（kind<TAB>id<TAB>行<TAB>表示）
+  the-note-browse act   STATE mode|deep|all|enter|up [ID]   状態を変える
+  the-note-browse header STATE                         上の説明の行
+  the-note-browse preview STATE KIND ID LINE QUERY     右のプレビュー
+
+範囲（scope）: グループかノートの ID（その子と、ノートならそのノートの印）。* は全部のノート。
+表示（mode）: 0 ノートだけ / 1 印だけ / 2 両方。deep: 小グループ（子の子）の中も含める。
+印は、本文の行の最後の * （** は太字なので除く）。新しいもの（ID が新しいノート・ノートの下の方）が上。
+"""
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import thenote as tn  # noqa: E402
+
+MODES = ['ノートだけ', '印だけ', '両方']
+RED, YEL, DIM, BLD, OFF = '\x1b[31;1m', '\x1b[33m', '\x1b[2m', '\x1b[1m', '\x1b[0m'
+
+
+def load_state(p):
+    with open(p, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def save_state(p, s):
+    tn.write_lines(p, [json.dumps(s, ensure_ascii=False)])
+
+
+def marks_of(n):
+    """[(行番号 1 から, 印の文, 範囲の文)]（印から次の印の手前まで）"""
+    downs = [k for k, l in enumerate(n.lines) if l == 'down:']
+    end = downs[-1] if downs else len(n.lines)
+    rows = []
+    for k in range(n.ylen, end):
+        l = n.lines[k].rstrip()
+        if l.endswith('*') and not l.endswith('**') and not (n.head[0] <= k < n.head[1]) and not l.startswith('# '):
+            t = l[:-1].strip()
+            if t:
+                rows.append([k + 1, t])
+    out = []
+    for i, (k, t) in enumerate(rows):
+        stop = rows[i + 1][0] - 1 if i + 1 < len(rows) else end
+        out.append((k, t, '\n'.join(n.lines[k - 1:stop])))
+    return out
+
+
+def terms(q):
+    ws = q.split()
+    return [w for w in ws if not w.startswith('-') or len(w) == 1], [w[1:] for w in ws if w.startswith('-') and len(w) > 1]
+
+
+def hit(text, pos, neg):
+    low = text.lower()
+    return all(w.lower() in low for w in pos) and not any(w.lower() in low for w in neg)
+
+
+def hl(s, pos):
+    for w in sorted(set(pos), key=len, reverse=True):
+        s = re.sub(re.escape(w), lambda m: RED + m.group(0) + OFF, s, flags=re.I)
+    return s
+
+
+def children_map(notes):
+    ch = {}
+    for n in notes.values():
+        for p in n.parents:
+            ch.setdefault(p, []).append(n.id)
+    return ch
+
+
+def date_of(i):
+    return f'{int(i[4:6])}/{int(i[6:8])}' if i[:14].isdigit() else ''
+
+
+def scope_items(notes, s):
+    """(グループの行, ノートの一覧（新しい順）)"""
+    sc = s['scope']
+    if sc == '*':
+        return [], sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
+    ch = children_map(notes)
+    direct = [notes[i] for i in ch.get(sc, []) if i in notes]
+    groups = sorted((n for n in direct if n.is_group), key=lambda n: n.id, reverse=True)
+    if s.get('deep'):
+        seen, todo, found = {sc}, list(ch.get(sc, [])), []
+        while todo:
+            i = todo.pop()
+            if i in seen or i not in notes:
+                continue
+            seen.add(i)
+            found.append(notes[i])
+            todo += ch.get(i, [])
+        items = [n for n in found if not n.is_group]
+    else:
+        items = [n for n in direct if not n.is_group]
+    items.sort(key=lambda n: n.id, reverse=True)
+    if sc in notes and not notes[sc].is_group:
+        items.insert(0, notes[sc])   # ノートの中に入ったときは、そのノートの印も
+    return groups, items
+
+
+def do_list(s, q):
+    notes = tn.load(s['vault'])
+    pos, neg = terms(q)
+    groups, items = scope_items(notes, s)
+    out = []
+    for g in groups:
+        if pos and not hit(g.title, pos, neg):
+            continue
+        out.append(('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}'))
+    mode = s['mode']
+    for n in items:
+        text = n.title + '\n' + '\n'.join(n.body)
+        ms = list(reversed(marks_of(n))) if mode else []
+        if pos or neg:
+            ms = [m for m in ms if hit(m[2], pos, neg)]
+        note_ok = hit(text, pos, neg) if (pos or neg) else True
+        title = f'{BLD}{hl(n.title, pos)}{OFF}  {DIM}{date_of(n.id)}{OFF}'
+        if mode == 0:
+            if note_ok:
+                out.append(('note', n.id, 1, title))
+        elif mode == 1:
+            for k, t, _ in ms:
+                out.append(('mark', n.id, k, f'・{hl(t, pos)}  {DIM}{n.title}{OFF}'))
+        else:
+            if note_ok or ms:
+                out.append(('note', n.id, 1, title))
+                for k, t, _ in ms:
+                    out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
+    for row in out:
+        print('\t'.join(map(str, row)))
+
+
+def do_header(s):
+    notes = tn.load(s['vault'])
+    sc = s['scope']
+    name = '全部のノート' if sc == '*' else (notes[sc].title if sc in notes else sc)
+    deep = '' if sc == '*' else ('・小グループも含む' if s.get('deep') else '・直下だけ')
+    keys = 'C-t 表示  C-l 中へ  C-h 戻る  C-d 小グループ  C-a 全部' + ('  Tab 複数' if s.get('multi') else '')
+    print(f'{BLD}{name}{OFF}{deep}  ｜  {MODES[s["mode"]]}\n{DIM}{keys}{OFF}')
+
+
+def do_act(s, a, arg):
+    notes = tn.load(s['vault'])
+    if a == 'mode':
+        s['mode'] = (s['mode'] + 1) % 3
+    elif a == 'deep':
+        s['deep'] = not s.get('deep')
+    elif a == 'all':
+        if s['scope'] != '*':
+            s.setdefault('stack', []).append(s['scope'])
+            s['scope'] = '*'
+    elif a == 'enter' and arg in notes and arg != s['scope']:
+        s.setdefault('stack', []).append(s['scope'])
+        s['scope'] = arg
+    elif a == 'up':
+        if s.get('stack'):
+            s['scope'] = s['stack'].pop()
+        elif s['scope'] in notes and notes[s['scope']].parents:
+            s['scope'] = notes[s['scope']].parents[-1]
+
+
+def do_preview(s, kind, i, line, q):
+    p = os.path.join(s['vault'], i + '.md')
+    if not os.path.exists(p):
+        return
+    pos, _ = terms(q)
+    lines = open(p, encoding='utf-8').read().split('\n')
+    n = tn.Note(p)
+    k = int(line) if kind == 'mark' else 0
+    for j, l in enumerate(lines[n.ylen:], n.ylen + 1):
+        body = hl(l, pos)
+        if j == k:
+            body = '\x1b[7m' + l + OFF
+        elif l.rstrip().endswith('*') and not l.rstrip().endswith('**'):
+            body = YEL + body + OFF
+        print(body)
+
+
+def main():
+    a = sys.argv[1:]
+    cmd, st = a[0], a[1]
+    if cmd == 'init':
+        save_state(st, {'vault': a[2], 'scope': a[3], 'mode': int(a[4]), 'deep': a[5] == '1',
+                        'multi': len(a) > 6 and a[6] == '1', 'stack': []})
+        return
+    s = load_state(st)
+    if cmd == 'list':
+        do_list(s, a[2] if len(a) > 2 else '')
+    elif cmd == 'header':
+        do_header(s)
+    elif cmd == 'act':
+        do_act(s, a[2], a[3] if len(a) > 3 else '')
+        save_state(st, s)
+    elif cmd == 'preview':
+        do_preview(s, a[2], a[3], a[4], a[5] if len(a) > 5 else '')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except BrokenPipeError:
+        pass

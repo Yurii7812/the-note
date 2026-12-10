@@ -21,6 +21,7 @@ augroup END
 " \i と \d はどこからでも
 nnoremap <silent> <Leader>i :TheNoteIndex<CR>
 nnoremap <silent> <Leader>d :TheNoteDiary<CR>
+nnoremap <silent> <Leader>j :call the_note#journal()<CR>
 nnoremap <silent> <Leader>o :call the_note#new_orphan()<CR>
 nnoremap <silent> <Leader>? :call the_note#help()<CR>
 nnoremap <silent> <Leader>a :call the_note#orphans()<CR>
