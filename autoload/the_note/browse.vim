@@ -7,7 +7,18 @@ function! s:py() abort
 endfunction
 
 " purpose: open（開く）/ link（リンクを入れる）/ visual（選んだ文字をリンクに）
+" 画面が開くまでに打たれた文字を拾う（Vim に取られて消えないように、開いたあと画面へ渡す）
+function! s:typeahead() abort
+  let l:keys = ''
+  while getchar(1)
+    let l:c = getchar(0)
+    let l:keys .= type(l:c) == v:t_number ? nr2char(l:c) : l:c
+  endwhile
+  return l:keys
+endfunction
+
 function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
+  let l:pre = s:typeahead()
   if !executable('fzf')
     echohl ErrorMsg | echo 'fzf がありません' | echohl None
     return
@@ -51,12 +62,25 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
   let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
   let g:the_note_browse_cmd = l:cmd
+  let l:pre .= s:typeahead()
   let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})
   let l:buf = term_start(['sh', '-c', l:cmd], {'hidden': 1, 'term_finish': 'close',
-        \ 'exit_cb': {j, status -> timer_start(20, {-> s:done(l:ctx, status)})}})
+        \ 'exit_cb': {j, status -> timer_start(1, {-> s:done(l:ctx, status)})}})
   call popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
         \ 'minheight': &lines * 8 / 10, 'maxheight': &lines * 8 / 10, 'border': [],
         \ 'borderchars': ['─', '│', '─', '│', '╭', '╮', '╯', '╰']})
+  let l:pre .= s:typeahead()
+  if l:pre !=# '' | call term_sendkeys(l:buf, l:pre) | endif
+  " 開いた直後（fzf が立ち上がるまで）に打たれた文字も、拾って渡す
+  call timer_start(20, {-> s:forward(l:buf, 60)})
+endfunction
+
+function! s:forward(buf, left) abort
+  let l:k = s:typeahead()
+  if l:k !=# '' && bufexists(a:buf) && term_getstatus(a:buf) =~# 'running' | call term_sendkeys(a:buf, l:k) | endif
+  if a:left > 0 && bufexists(a:buf) && term_getstatus(a:buf) =~# 'running'
+    call timer_start(20, {-> s:forward(a:buf, a:left - 1)})
+  endif
 endfunction
 
 function! s:done(ctx, status) abort
