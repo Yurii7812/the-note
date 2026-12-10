@@ -96,7 +96,18 @@ def run():
         m.t_rename_mark({'id': day, 'mark': 'まとめ', 'title': '要約'})
         assert f'### [要約]({target}.md)' in read(day)
         assert f'({day}.md#要約)' in read(group)
-        m.t_set_mark_groups({'id': day, 'mark': '要約', 'groups': []})
+        # 印を消す: 見出しと関係行・グループからの参照が消え、本文は残る
+        m.t_set_mark_groups({'id': day, 'mark': '要約', 'groups': [group]})
+        try:
+            m.t_remove_mark({'id': day, 'mark': '要約'})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('明示なしで印が消えた')
+        m.t_remove_mark({'id': day, 'mark': '要約', 'explicit_user_request': True})
+        assert '要約' not in read(day) and '要約' not in read(group), read(day)
+        assert '本文' in read(day) or '変更' in read(day)
+        assert not m.tn.load(temp)[day].lines[0].startswith('###')
         m.t_archive_note({'id': group, 'explicit_user_request': True})
         assert not (p / (group + '.md')).exists()
         assert '変更' in read(day)
