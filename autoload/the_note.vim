@@ -1608,11 +1608,26 @@ function! s:mark_to_group_done(g) abort
   endif
 endfunction
 
-" \j  今日の日記の下に、ジャーナリングのノートを作る
+" \j  今日の日記の下のジャーナリングを開く（無ければ作る）
 function! the_note#journal() abort
   call the_note#diary()
   stopinsert
-  call the_note#new_child(0, strftime('%Y-%m-%d') . '-ジャーナリング')
+  let l:day = expand('%:t:r')
+  let l:title = strftime('%Y-%m-%d') . '-ジャーナリング'
+  let l:kids = s:children(l:day)
+  " 手で作った「ジャーナリング」も従来の日付付きの題も認識する。
+  " 両方あれば「ジャーナリング」を優先し、既存のノートは消さない。
+  for l:name in ['ジャーナリング', l:title]
+    for l:id in reverse(copy(l:kids))
+      if !s:is_group(l:id) && s:title(l:id) ==# l:name
+        call s:open(l:id)
+        call s:goto_body_end()
+        return
+      endif
+    endfor
+  endfor
+  call s:open(s:create(l:title, l:day))
+  call s:goto_body_end()
 endfunction
 
 " ---------------------------------------------------------------- 置く（\l・\p）
