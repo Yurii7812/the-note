@@ -25,18 +25,18 @@
     <div id="status"></div>
   </section>
   <section id="groups" hidden>
-    <div class="ghead"><b>グループを編集</b><span class="hint">チェックを入れて、下のボタンで操作します</span><button id="gdone" class="primary">終わる</button></div>
-    <div id="glist"></div>
-    <div id="gbar">
-      <button data-op="new">新しいグループを作る</button>
-      <button data-op="gather">選んだものを、新しいグループにまとめる</button>
-      <button data-op="addp">選んだものを、別のグループにも所属させる</button>
-      <button data-op="move">選んだものを、別のグループの下へ移す</button>
-      <button data-op="merge">選んだグループを、ひとつに統合する</button>
-      <button data-op="rename">名前を変える</button>
-      <button data-op="dissolve">解体する</button>
+    <div class="ghead"><b>グループを編集</b><div class="gmode"><button id="gvisual" aria-pressed="true">ツリー</button><button id="gtextmode" aria-pressed="false">テキスト</button></div><button id="gapply" class="primary">反映</button><button id="gdone">閉じる</button></div>
+    <div id="gvisualpane">
+      <div class="gtools"><input id="gq" type="search" placeholder="グループを検索"><button id="gnew">＋ 最上位</button></div>
+      <div class="hint">ドラッグで移動。Ctrl / ⌘ を押しながらドラッグすると複数所属。</div>
+      <div id="glist"></div>
+      <div id="gdetail"></div>
     </div>
-    <div id="gstatus"></div>
+    <div id="gtextpane" hidden>
+      <div class="hint">CUI の gz と同じ形式。半角スペース2つで字下げ。既存のIDは残す。新規は名前だけ。全行を消すと解体。</div>
+      <textarea id="gtext" spellcheck="false" aria-label="グループの階層をテキストで編集"></textarea>
+    </div>
+    <div id="gstatus" role="status"></div>
   </section>
 </main>
 <div id="menu" hidden></div>
