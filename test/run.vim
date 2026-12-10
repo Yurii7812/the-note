@@ -503,14 +503,9 @@ call delete(s:st)
 call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
 call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gL', 'n') =~# 'link_here', 'リンク操作の g 系キー')
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>d', 'n')), 'gj は今日のジャーナリング、旧 d は廃止')
-" 12. リンク付き印は表示名で分類・移動できる。URL 内の _ は斜体にしない。
+" 12. リンク付き印の分類・移動と URL の表示
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
-call append(line('  call writefile(['ok'], $NOTES . '/../result')
-else
-  call writefile(g:fail, $NOTES . '/../result')
-endif
-qall!
-), ['', '### [途中まとめ](' . s:a . '.md)', '', 'https://example.org/a_b_c', '普通の _italic_', ''])
+call append(5, ['', '### [途中まとめ](' . s:a . '.md)', '', 'https://example.org/a_b_c', '普通の _italic_', ''])
 write
 call the_note#add_mark_to_group(s:g1, s:jid, '途中まとめ')
 call Ok(index(Body(s:g1), '[途中まとめ](' . s:jid . '.md#途中まとめ)') >= 0, 'リンク付き印の分類')
@@ -525,7 +520,19 @@ syntax on
 setlocal filetype=markdown
 call the_note#syntax()
 let s:ul = search('https://example.org/a_b_c', 'w')
-call Ok(s:ul > 0 && synIDattr(synID(s:ul, 23, 1), 'name') ==# 'TheNoteURL', 'URL の _ は斜体にしない')
+call Ok(s:ul > 0 && synIDattr(synID(s:ul, 22, 1), 'name') ==# 'TheNoteURL', 'URL の _ は斜体にしない')
+call the_note#help()
+let s:pop = popup_list()
+call Ok(!empty(s:pop), 'gh を開ける')
+if !empty(s:pop)
+  let s:help = s:pop[0]
+  let s:filter = popup_getoptions(s:help).filter
+  call call(s:filter, [s:help, 'x'])
+  call Ok(!empty(popup_getpos(s:help)), '他のキーで閉じない')
+  call call(s:filter, [s:help, 'g'])
+  call call(s:filter, [s:help, 'h'])
+  call Ok(empty(popup_getpos(s:help)), 'gh で閉じる')
+endif
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else
