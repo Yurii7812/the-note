@@ -297,7 +297,7 @@ const gText=()=>gMode==='text'?$('gtext').value:gSerialize();
 const gKids=p=>[...gModel.values()].filter(n=>n.parents.has(p));
 const gName=id=>id==='index'?'最上位':(gModel.get(id)||{}).name||id;
 function gNameCheck(name,except) {
-  if(!name||/[\[\]〔〕\r\n]/.test(name)||['index','日記','トピックインデックス'].includes(name)) throw Error('使えないグループ名です');
+  if(!name||name.startsWith('#')||/[\[\]〔〕\r\n]/.test(name)||['index','日記','トピックインデックス'].includes(name)) throw Error('使えないグループ名です');
   if([...gModel.values()].some(n=>n.id!==except&&n.name===name)||all.some(n=>n.isGroup&&n.id!==except&&n.title.trim()===name)) throw Error('同じ名前のグループが既にあります: '+name);
 }
 function gCanMove(id,p) {
@@ -347,6 +347,7 @@ function gPick(id,label) {
   });
 }
 function gMove(id,from,to,add) {
+  if(gBusy)return;
   if(!gCanMove(id,to))throw Error('自分の下には移せません');
   const n=gModel.get(id);if(!n)return;
   if(!add&&from!==to)n.parents.delete(from);
@@ -398,12 +399,12 @@ $('editgroups').onclick=async()=>{if(editing)return;try{if(dirty)await save();gB
 async function gClose(){if(gBusy)return false;if(gText()!==gBase&&!await sure('未反映の変更を破棄しますか？'))return false;show(cur?'note':'empty');renderTree();if(cur)await openNote(cur.id);return true;}
 $('gdone').onclick=gClose;
 async function gApply(){
-  if(gBusy)return;gBusy=true;$('gapply').disabled=true;
+  if(gBusy)return;gBusy=true;$('gapply').disabled=true;$('gtext').readOnly=true;
   try{
     const text=gText();let r=await window.tn.groupTreeApply(gBase,text,false);
     if(r.confirm){if(!await sure('次のグループを解体します（子と印は親へ）：'+r.confirm.join('、')))return;r=await window.tn.groupTreeApply(gBase,text,true);}
-    gBase=r.text;all=await window.tn.list();gModel=gParse(gBase);$('gtext').value=gBase;gSel=null;await refreshList();gSay(r.message);
-  }catch(e){gSay(e.message);}finally{gBusy=false;$('gapply').disabled=false;}
+    gBase=r.text;all=await window.tn.list();if(cur&&!all.some(n=>n.id===cur.id)){cur=null;dirty=false;}gModel=gParse(gBase);$('gtext').value=gBase;gSel=null;await refreshList();gSay(r.message);
+  }catch(e){gSay(e.message);}finally{gBusy=false;$('gapply').disabled=false;$('gtext').readOnly=false;}
 }
 $('gapply').onclick=gApply;
 
