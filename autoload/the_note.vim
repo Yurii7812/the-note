@@ -156,7 +156,61 @@ endfunction
 
 function! s:backs_in(lines) abort
   let l:b = s:back_start(a:lines)
-  return l:b < 0 ? [] : s:links_in(a:lines[l:b + 1 :])
+  return l:b < 0 ? [] : s:back_entries(a:lines[l:b + 1 :])
+endfunction
+
+" バックリンクの項目は「ID」か「ID#印のkey」（リンクのある場所の上の印に遡る）
+function! s:back_entries(lines) abort
+  let l:out = []
+  for l:line in a:lines
+    let l:start = 0
+    while 1
+      let l:m = matchlist(l:line, s:link_pat, l:start)
+      if empty(l:m) | break | endif
+      call add(l:out, l:m[2] . (l:m[3] !=# '' ? '#' . s:anchor_key(l:m[3]) : ''))
+      let l:start = matchend(l:line, s:link_pat, l:start)
+    endwhile
+  endfor
+  return l:out
+endfunction
+
+function! s:bid(e) abort
+  return matchstr(a:e, '^[^#]*')
+endfunction
+
+" バックリンクの1行: [題 › 印](ID.md#印)（印が見つからなければ [題](ID.md)）
+function! s:blink(e) abort
+  let l:id = s:bid(a:e)
+  let l:key = strpart(a:e, len(l:id) + 1)
+  if l:key ==# '' | return s:link(l:id) | endif
+  for l:line in s:read(l:id)
+    let l:t = s:mark_text(l:line)
+    if l:t !=# '' && s:anchor_key(l:t) ==# l:key
+      return '[' . s:title(l:id) . ' › ' . substitute(l:t, '[][]', '', 'g') . '](' . l:id . '.md#' . l:key . ')'
+    endif
+  endfor
+  return s:link(l:id)
+endfunction
+
+" 本文のリンク [[行き先ID, 印のkey（無ければ ''）, リンクがある場所の上の印のkey（無ければ '']]
+function! s:sec_links(lines) abort
+  let l:out = []
+  let l:sec = ''
+  for l:line in s:body_in(a:lines)
+    let l:t = s:mark_text(l:line)
+    if l:t !=# ''
+      let l:sec = s:anchor_key(l:t)
+      continue
+    endif
+    let l:start = 0
+    while 1
+      let l:m = matchlist(l:line, s:link_pat, l:start)
+      if empty(l:m) | break | endif
+      call add(l:out, [l:m[2], l:m[3] ==# '' ? '' : s:anchor_key(l:m[3]), l:sec])
+      let l:start = matchend(l:line, s:link_pat, l:start)
+    endwhile
+  endfor
+  return l:out
 endfunction
 
 " 本文（見出し・down・バックリンクを除く）にあるリンク先
@@ -166,8 +220,16 @@ endfunction
 
 " id へのバックリンク（ほかのノートの本文から id か id の印へのリンク）。新しい順
 function! s:backlinks_of(id) abort
-  return reverse(sort(filter(s:grep('(' . a:id . '.md', 0),
-        \ {_, c -> c !=# a:id && index(s:plain_links(s:body_in(s:read(c))), a:id) >= 0})))
+  let l:out = []
+  for l:c in s:grep('(' . a:id . '.md', 0)
+    if l:c ==# a:id | continue | endif
+    for [l:t, l:k, l:sec] in s:sec_links(s:read(l:c))
+      if l:t ==# a:id && l:k ==# ''
+        call add(l:out, l:c . (l:sec !=# '' ? '#' . l:sec : ''))
+      endif
+    endfor
+  endfor
+  return reverse(sort(uniq(sort(l:out))))
 endfunction
 
 " 先頭の YAML（--- から --- まで）の行数。無ければ 0
@@ -344,13 +406,11 @@ function! s:mark_rel(id) abort
   let l:rel = {}
   for l:c in s:grep('(' . a:id . '.md#', 0)
     let l:cl = s:read(l:c)
-    let l:r = s:up_range(l:cl)
-    let l:parts = [['down', empty(l:r) ? [] : l:cl[l:r[0] : l:r[1]]],
-          \ [s:is_group(l:c) ? 'group' : 'context', s:down_list(l:cl)],
-          \ ['backlinks', s:body_in(l:cl)]]
-    " 同じノートの中の本文リンクもバックリンクになる（印の見出しの行は除く）
-    if l:c ==# a:id
-      let l:parts = [['backlinks', filter(s:body_in(l:cl), 's:mark_text(v:val) ==# ""')]]
+    let l:parts = []
+    if l:c !=# a:id
+      let l:r = s:up_range(l:cl)
+      let l:parts = [['down', empty(l:r) ? [] : l:cl[l:r[0] : l:r[1]]],
+            \ [s:is_group(l:c) ? 'group' : 'context', s:down_list(l:cl)]]
     endif
     for [l:kind, l:lines] in l:parts
       for [l:t, l:k] in s:anchored(l:lines)
@@ -359,6 +419,14 @@ function! s:mark_rel(id) abort
         if index(l:e[l:kind], l:c) < 0 | call add(l:e[l:kind], l:c) | endif
         let l:rel[l:k] = l:e
       endfor
+    endfor
+    " バックリンク: 本文のリンクがある場所の上の印に遡る（同じノートの中も）
+    for [l:t, l:k, l:sec] in s:sec_links(l:cl)
+      if l:t !=# a:id || l:k ==# '' | continue | endif
+      let l:e = get(l:rel, l:k, {'context': [], 'group': [], 'down': [], 'backlinks': []})
+      let l:ent = l:c . (l:sec !=# '' ? '#' . l:sec : '')
+      if index(l:e.backlinks, l:ent) < 0 | call add(l:e.backlinks, l:ent) | endif
+      let l:rel[l:k] = l:e
     endfor
   endfor
   return l:rel
@@ -418,9 +486,9 @@ function! s:put_mark_meta(lines, rel) abort
     " 印そのものがリンク（### [題](ID.md)）なら、そのノートを下の関係にも重ねて出さない
     let l:own = s:links_in([trim(l:line[3:])])
     for l:kind in ['context', 'group', 'down', 'backlinks']
-      let l:ids = filter(copy(get(l:r, l:kind, [])), 's:exists(v:val) && index(l:own, v:val) < 0')
+      let l:ids = filter(copy(get(l:r, l:kind, [])), 's:exists(s:bid(v:val)) && index(l:own, s:bid(v:val)) < 0')
       if !empty(l:ids)
-        let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), 's:link(v:val)')
+        let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), l:kind ==# 'backlinks' ? 's:blink(v:val)' : 's:link(v:val)')
       endif
     endfor
     call add(l:out, l:line)
@@ -546,7 +614,7 @@ function! s:render(lines, children, ...) abort
   let l:backs = a:0 && type(a:1) == v:t_list ? a:1 : s:backs_in(l:lines)
   " 親や子として出ているノートは、バックリンクに重ねて出さない
   let l:rel = a:children + s:ups_in(l:lines)
-  let l:backs = filter(copy(l:backs), 'index(l:rel, v:val) < 0')
+  let l:backs = filter(copy(l:backs), 'index(l:rel, s:bid(v:val)) < 0')
   if !empty(s:up_range(l:lines))
     let l:ups = []
     for l:u in s:ups_in(l:lines)
@@ -566,7 +634,7 @@ function! s:render(lines, children, ...) abort
   let l:out = empty(l:down) ? l:base : l:base + ['', 'down:'] + l:down
   if !empty(l:backs)
     while !empty(l:out) && l:out[-1] =~# '^\s*$' | call remove(l:out, -1) | endwhile
-    let l:out += ['', 'backlinks:'] + map(copy(l:backs), 's:link(v:val)')
+    let l:out += ['', 'backlinks:'] + map(copy(l:backs), 's:blink(v:val)')
   endif
   return l:out
 endfunction
@@ -1699,7 +1767,7 @@ function! s:list_mark(group, id, text) abort
   while !empty(l:base) && l:base[-1] =~# '^\s*$' | call remove(l:base, -1) | endwhile
   let l:backs = s:backs_in(l:lines)
   call s:store(a:group, l:base + ['', 'down:'] + l:tidy
-        \ + (empty(l:backs) ? [] : ['', 'backlinks:'] + map(l:backs, 's:link(v:val)')) + [''])
+        \ + (empty(l:backs) ? [] : ['', 'backlinks:'] + map(l:backs, 's:blink(v:val)')) + [''])
   return 1
 endfunction
 
@@ -1982,8 +2050,11 @@ function! the_note#rebuild() abort
     for l:p in s:ups_in(l:lines[l:id])
       let l:children[l:p] = add(get(l:children, l:p, []), l:id)
     endfor
-    for l:t in uniq(sort(s:plain_links(s:body_in(l:lines[l:id]))))
-      if l:t !=# l:id | let l:backs[l:t] = add(get(l:backs, l:t, []), l:id) | endif
+    for [l:t, l:k, l:sec] in s:sec_links(l:lines[l:id])
+      if l:t !=# l:id && l:k ==# ''
+        let l:ent = l:id . (l:sec !=# '' ? '#' . l:sec : '')
+        if index(get(l:backs, l:t, []), l:ent) < 0 | let l:backs[l:t] = add(get(l:backs, l:t, []), l:ent) | endif
+      endif
     endfor
   endfor
   let l:n = 0
