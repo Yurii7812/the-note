@@ -10,24 +10,77 @@ HEAD = re.compile(r'^(context|group|up):\s*$')
 MARK = re.compile(r'^###\s+(\S.*?)\s*$')
 
 
+META = re.compile(r'^(context|group|down|backlinks):\s*$')
+
+
+def in_meta(lines, k):
+    """k 行目が印（### 語）のすぐ下の関係のかたまりの中か"""
+    i = k - 1
+    while i >= 0 and lines[i].strip():
+        if MARK.match(lines[i]):
+            return True
+        if not META.match(lines[i]) and not lines[i].lstrip().startswith('['):
+            return False
+        i -= 1
+    return False
+
+
+def meta_end(lines, i):
+    """印の行 i のすぐ下のかたまりの最後の行（無ければ i）"""
+    j = i + 1
+    if j >= len(lines) or not META.match(lines[j]):
+        return i
+    while j + 1 < len(lines) and (META.match(lines[j + 1]) or (lines[j + 1].lstrip().startswith('[') and LINK.search(lines[j + 1]))):
+        j += 1
+    return j
+
+
+def strip_meta(lines):
+    out, i = [], 0
+    while i < len(lines):
+        out.append(lines[i])
+        i = (meta_end(lines, i) if MARK.match(lines[i]) else i) + 1
+    return out
+
+
+def mark_meta(lines, i):
+    """印の行 i の下の関係 {'context': [ID], 'group': [...], 'down': [...], 'backlinks': [...]}"""
+    out, cur = {}, None
+    for l in lines[i + 1:meta_end(lines, i) + 1]:
+        m = META.match(l)
+        if m:
+            cur = m.group(1)
+        elif cur:
+            out.setdefault(cur, []).extend(x.group(2) for x in LINK.finditer(l))
+    return out
+
+
+def _back_at(lines):
+    backs = [k for k, l in enumerate(lines) if l == 'backlinks:' and not in_meta(lines, k)]
+    return backs[-1] if backs else len(lines)
+
+
+def _down_at(lines, b):
+    downs = [k for k, l in enumerate(lines[:b]) if l == 'down:' and not in_meta(lines, k)]
+    return downs[-1] if downs else None
+
+
 def tail_start(lines):
     """プログラムが書く所（down: と backlinks:）の始まり。無ければ len"""
-    backs = [k for k, l in enumerate(lines) if l == 'backlinks:']
-    b = backs[-1] if backs else len(lines)
-    downs = [k for k, l in enumerate(lines[:b]) if l == 'down:']
-    return downs[-1] if downs else b
+    b = _back_at(lines)
+    d = _down_at(lines, b)
+    return b if d is None else d
 
 
 def down_lines(lines):
-    backs = [k for k, l in enumerate(lines) if l == 'backlinks:']
-    b = backs[-1] if backs else len(lines)
-    downs = [k for k, l in enumerate(lines[:b]) if l == 'down:']
-    return lines[downs[-1] + 1:b] if downs else []
+    b = _back_at(lines)
+    d = _down_at(lines, b)
+    return [] if d is None else lines[d + 1:b]
 
 
 def back_lines(lines):
-    backs = [k for k, l in enumerate(lines) if l == 'backlinks:']
-    return lines[backs[-1] + 1:] if backs else []
+    b = _back_at(lines)
+    return lines[b + 1:] if b < len(lines) else []
 
 
 def anchor(t):
@@ -76,7 +129,7 @@ class Note:
         self.parents = []
         self.anchors = {}
         i = self.ylen
-        while i < len(self.lines) and (self.lines[i].startswith('#') or not self.lines[i].strip()):
+        while i < len(self.lines) and (self.lines[i].startswith('# ') or self.lines[i] == '#' or not self.lines[i].strip()):
             i += 1
         self.head = (0, 0)
         if i < len(self.lines) and HEAD.match(self.lines[i]):
@@ -89,9 +142,9 @@ class Note:
             self.head = (i, j + 1)
         # 本文（YAML・題・親・down を除く）
         end = tail_start(self.lines)
-        self.body = [l for k, l in enumerate(self.lines[:end])
-                     if k >= self.ylen and not (self.head[0] <= k < self.head[1])
-                     and not (k < (self.head[0] or end) and l.startswith('# '))]
+        self.body = strip_meta([l for k, l in enumerate(self.lines[:end])
+                                if k >= self.ylen and not (self.head[0] <= k < self.head[1])
+                                and not (k < (self.head[0] or end) and l.startswith('# '))])
         while self.body and not self.body[-1].strip():
             self.body.pop()
         while self.body and not self.body[0].strip():

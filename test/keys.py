@@ -73,6 +73,9 @@ keys('Go目印の行*' + ESC + ':w' + CR)   # 保存で「### 目印の行」に
 keys('gg\\m', 3.0)
 keys(CR, 0.8)
 keys(':call writefile([getline(".")], "' + notes + '/../mark")' + CR)
+keys('G\\k', 3.0)                   # \k でこのノートの印へリンク
+keys(CR, 0.8)
+keys(':call writefile([join(getline(1, "$"), "|")], "' + notes + '/../selflink")' + CR)
 keys('\\i')                         # index で
 keys('zwりんごの話' + ESC)           # zw で本文の一番下に書く
 keys('0v2l\\l', 1.5)               # 「りんご」を選んで \l → 一致なし → Enter → y で作る
@@ -117,6 +120,8 @@ arrow = open(notes + '/../arrow').read().strip()
 if arrow != gid: fail.append(f'→ ← で中へ・上へ: {arrow}')
 mark = open(notes + '/../mark').read().strip()
 if gs != cid: fail.append(f'gs で開く: {gs}')
+selflink = open(notes + '/../selflink').read()
+if '[目印の行](' not in selflink or '.md#目印の行)' not in selflink: fail.append(f'\\k で自分の印へ: {selflink}')
 if mark != '### 目印の行': fail.append(f'\\m で印へ: {mark}')
 if where != gid: fail.append(f'Tab→Enter→⌫ で日記ノートに戻らない: {where}')
 try:

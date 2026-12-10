@@ -84,11 +84,46 @@ function! s:title(id) abort
 endfunction
 
 " down: の行（最後のもの）。無ければ -1
+let s:meta_pat = '^\(context\|group\|down\|backlinks\):\s*$'
+
+" 印（### 語）のすぐ下の、関係の見出しのかたまり（context/group/down/backlinks とリンクの行）。
+" i は印の行。かたまりの最後の行を返す（無ければ i）
+function! s:meta_end(lines, i) abort
+  let l:j = a:i + 1
+  if l:j >= len(a:lines) || a:lines[l:j] !~# s:meta_pat | return a:i | endif
+  while l:j + 1 < len(a:lines) && (a:lines[l:j + 1] =~# s:meta_pat || a:lines[l:j + 1] =~# '^\s*\[.*\](\(\d\{14}\|index\)\.md')
+    let l:j += 1
+  endwhile
+  return l:j
+endfunction
+
+" k 行目が印の下のかたまりの中か（上へ空行なしでたどって ### に着くか）
+function! s:in_meta(lines, k) abort
+  let l:i = a:k - 1
+  while l:i >= 0 && a:lines[l:i] !~# '^\s*$'
+    if a:lines[l:i] =~# '^###\s\+\S' | return 1 | endif
+    if a:lines[l:i] !~# s:meta_pat && a:lines[l:i] !~# '^\s*\[' | return 0 | endif
+    let l:i -= 1
+  endwhile
+  return 0
+endfunction
+
+" 印の下のかたまりを除いた行（印の行は残す）
+function! s:strip_meta(lines) abort
+  let l:out = []
+  let l:i = 0
+  while l:i < len(a:lines)
+    call add(l:out, a:lines[l:i])
+    let l:i = (a:lines[l:i] =~# '^###\s\+\S' ? s:meta_end(a:lines, l:i) : l:i) + 1
+  endwhile
+  return l:out
+endfunction
+
 " ファイルの最後の、プログラムが書く所: down:（子）と backlinks:（バックリンク。一番うしろ）
 function! s:back_start(lines) abort
   let l:i = len(a:lines) - 1
   while l:i >= 0
-    if a:lines[l:i] =~# '^backlinks:\s*$' | return l:i | endif
+    if a:lines[l:i] =~# '^backlinks:\s*$' && !s:in_meta(a:lines, l:i) | return l:i | endif
     let l:i -= 1
   endwhile
   return -1
@@ -99,7 +134,7 @@ function! s:down_at(lines) abort
   let l:b = s:back_start(a:lines)
   let l:i = (l:b < 0 ? len(a:lines) : l:b) - 1
   while l:i >= 0
-    if a:lines[l:i] =~# '^down:\s*$' | return l:i | endif
+    if a:lines[l:i] =~# '^down:\s*$' && !s:in_meta(a:lines, l:i) | return l:i | endif
     let l:i -= 1
   endwhile
   return -1
@@ -132,7 +167,7 @@ endfunction
 " id へのバックリンク（ほかのノートの本文から id か id の印へのリンク）。新しい順
 function! s:backlinks_of(id) abort
   return reverse(sort(filter(s:grep('(' . a:id . '.md', 0),
-        \ {_, c -> c !=# a:id && index(s:body_links(s:read(c)), a:id) >= 0})))
+        \ {_, c -> c !=# a:id && index(s:plain_links(s:body_in(s:read(c))), a:id) >= 0})))
 endfunction
 
 " 先頭の YAML（--- から --- まで）の行数。無ければ 0
@@ -268,7 +303,147 @@ function! s:body_in(lines) abort
   endif
   let l:y = s:yaml_len(l:body)
   if l:y > 0 | call remove(l:body, 0, l:y - 1) | endif
-  return l:body
+  return s:strip_meta(l:body)
+endfunction
+
+" [[ID, 印の key], ...]（印を指すリンクだけ）
+function! s:anchored(lines) abort
+  let l:out = []
+  for l:line in a:lines
+    let l:start = 0
+    while 1
+      let l:m = matchlist(l:line, s:link_pat, l:start)
+      if empty(l:m) | break | endif
+      if l:m[3] !=# '' | call add(l:out, [l:m[2], s:anchor_key(l:m[3])]) | endif
+      let l:start = matchend(l:line, s:link_pat, l:start)
+    endwhile
+  endfor
+  return l:out
+endfunction
+
+" 印を指さないリンクだけ
+function! s:plain_links(lines) abort
+  let l:out = []
+  for l:line in a:lines
+    let l:start = 0
+    while 1
+      let l:m = matchlist(l:line, s:link_pat, l:start)
+      if empty(l:m) | break | endif
+      if l:m[3] ==# '' | call add(l:out, l:m[2]) | endif
+      let l:start = matchend(l:line, s:link_pat, l:start)
+    endwhile
+  endfor
+  return l:out
+endfunction
+
+" id の印ごとの関係 {印の key: {'context': [], 'group': [], 'down': [], 'backlinks': []}}
+"   context/group … その印を down に載せているノート/グループ
+"   down          … 親の見出しでその印を指す子
+"   backlinks     … 本文でその印へリンクしているノート
+function! s:mark_rel(id) abort
+  let l:rel = {}
+  for l:c in s:grep('(' . a:id . '.md#', 0)
+    if l:c ==# a:id | continue | endif
+    let l:cl = s:read(l:c)
+    let l:r = s:up_range(l:cl)
+    let l:parts = [['down', empty(l:r) ? [] : l:cl[l:r[0] : l:r[1]]],
+          \ [s:is_group(l:c) ? 'group' : 'context', s:down_list(l:cl)],
+          \ ['backlinks', s:body_in(l:cl)]]
+    for [l:kind, l:lines] in l:parts
+      for [l:t, l:k] in s:anchored(l:lines)
+        if l:t !=# a:id | continue | endif
+        let l:e = get(l:rel, l:k, {'context': [], 'group': [], 'down': [], 'backlinks': []})
+        if index(l:e[l:kind], l:c) < 0 | call add(l:e[l:kind], l:c) | endif
+        let l:rel[l:k] = l:e
+      endfor
+    endfor
+  endfor
+  return l:rel
+endfunction
+
+" 印の下のかたまりで、手で書いた context/group {印の key: [ID, ...]}
+function! s:mark_heads(lines) abort
+  let l:d = {}
+  let l:end = s:down_start(a:lines)
+  let l:i = 0
+  while l:i < (l:end < 0 ? len(a:lines) : l:end)
+    let l:t = s:mark_text(a:lines[l:i])
+    if l:t !=# '' && !s:in_meta(a:lines, l:i)
+      let l:e = s:meta_end(a:lines, l:i)
+      let l:ids = []
+      let l:on = 0
+      for l:line in a:lines[l:i + 1 : l:e]
+        if l:line =~# s:meta_pat
+          let l:on = l:line =~# '^\(context\|group\):'
+        elseif l:on
+          let l:ids += s:links_in([l:line])
+        endif
+      endfor
+      let l:d[s:anchor_key(l:t)] = [l:t, uniq(sort(l:ids))]
+      let l:i = l:e
+    endif
+    let l:i += 1
+  endwhile
+  return l:d
+endfunction
+
+" 印の下に関係を書く（rel が無い印は、今あるまま）
+function! s:put_mark_meta(lines, rel) abort
+  let l:end = s:down_start(a:lines)
+  let l:end = l:end < 0 ? len(a:lines) : l:end
+  let l:out = []
+  let l:i = 0
+  while l:i < len(a:lines)
+    let l:line = a:lines[l:i]
+    let l:t = l:i < l:end ? s:mark_text(l:line) : ''
+    if l:t ==# '' || s:in_meta(a:lines, l:i)
+      call add(l:out, l:line)
+      let l:i += 1
+      continue
+    endif
+    let l:e = s:meta_end(a:lines, l:i)
+    let l:r = get(a:rel, s:anchor_key(l:t), {})
+    let l:block = []
+    for l:kind in ['context', 'group', 'down', 'backlinks']
+      let l:ids = filter(copy(get(l:r, l:kind, [])), 's:exists(v:val)')
+      if !empty(l:ids)
+        let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), 's:link(v:val)')
+      endif
+    endfor
+    call add(l:out, l:line)
+    let l:out += l:block
+    if !empty(l:block) && l:e + 1 < len(a:lines) && a:lines[l:e + 1] !~# '^\s*$'
+      call add(l:out, '')
+    endif
+    let l:i = l:e + 1
+  endwhile
+  return l:out
+endfunction
+
+" 印の下の context/group を手で足した・外したら、相手の down に印を載せる・外す
+function! s:sync_mark_heads(id, old, new) abort
+  for [l:k, l:v] in items(a:new)
+    let l:was = get(a:old, l:k, [l:v[0], []])[1]
+    for l:t in l:v[1]
+      if index(l:was, l:t) < 0 && l:t !=# a:id && s:exists(l:t)
+        call s:list_mark(l:t, a:id, l:v[0])
+      endif
+    endfor
+  endfor
+  for [l:k, l:v] in items(a:old)
+    let l:now = get(a:new, l:k, [l:v[0], []])[1]
+    for l:t in l:v[1]
+      if index(l:now, l:t) < 0 && s:exists(l:t)
+        call s:unlist_mark(l:t, a:id, l:k)
+      endif
+    endfor
+  endfor
+endfunction
+
+function! s:unlist_mark(target, id, key) abort
+  let l:lines = s:read(a:target)
+  let l:new = filter(copy(l:lines), {i, l -> !(index(s:anchored([l]), [a:id, a:key]) >= 0 && l =~# '^\s*\[' && s:links_in([l]) ==# [a:id] && !s:in_meta(l:lines, i))})
+  if l:new !=# l:lines | call s:store(a:target, l:new) | endif
 endfunction
 
 " ---------------------------------------------------------------- 探す
@@ -296,7 +471,13 @@ endfunction
 " up に id を書いているノート（作った順）
 function! s:children(id) abort
   return reverse(filter(s:grep('(' . a:id . '.md', 0),
-        \ {_, c -> c !=# a:id && index(s:ups_in(s:read(c)), a:id) >= 0}))
+        \ {_, c -> c !=# a:id && s:plain_child(s:read(c), a:id)}))
+endfunction
+
+" 親の見出しで id そのもの（印でなく）を指しているか
+function! s:plain_child(lines, id) abort
+  let l:r = s:up_range(a:lines)
+  return !empty(l:r) && index(s:plain_links(a:lines[l:r[0] : l:r[1]]), a:id) >= 0
 endfunction
 
 function! s:find_by_title(title) abort
@@ -343,13 +524,14 @@ function! s:has_dead(lines) abort
 endfunction
 
 " up のリンクの名前を親の今の題に合わせ、down: を作り直した中身を返す
-" a:1 はバックリンク（省くと今のまま）
+" a:1 はバックリンク（省くと今のまま）、a:2 は印の関係（s:mark_rel。省くと今のまま）
 function! s:render(lines, children, ...) abort
   let l:lines = s:has_dead(a:lines) ? s:drop_dead(a:lines) : copy(a:lines)
   let l:lines = s:rescue_tail(l:lines)
   let l:lines = s:convert_marks(l:lines)
+  if a:0 > 1 | let l:lines = s:put_mark_meta(l:lines, a:2) | endif
   let l:backs = a:0 && type(a:1) == v:t_list ? a:1 : s:backs_in(l:lines)
-  \" 親や子として出ているノートは、バックリンクに重ねて出さない
+  " 親や子として出ているノートは、バックリンクに重ねて出さない
   let l:rel = a:children + s:ups_in(l:lines)
   let l:backs = filter(copy(l:backs), 'index(l:rel, v:val) < 0')
   if !empty(s:up_range(l:lines))
@@ -413,7 +595,7 @@ function! s:convert_marks(lines) abort
       call add(l:out, '')
     endif
     call add(l:out, l:line)
-    if l:mark && l:i + 1 < len(a:lines) && a:lines[l:i + 1] !~# '^\s*$'
+    if l:mark && l:i + 1 < len(a:lines) && a:lines[l:i + 1] !~# '^\s*$' && a:lines[l:i + 1] !~# s:meta_pat
       call add(l:out, '')
     endif
   endfor
@@ -548,7 +730,7 @@ function! s:update(id) abort
   let l:p = s:path(a:id)
   if !filereadable(l:p) | return | endif
   let l:old = s:read(a:id)
-  let l:new = s:render(l:old, s:children(a:id), s:backlinks_of(a:id))
+  let l:new = s:render(l:old, s:children(a:id), s:backlinks_of(a:id), s:mark_rel(a:id))
   if l:new ==# l:old | return | endif
   call s:store(a:id, l:new)
 endfunction
@@ -584,10 +766,13 @@ function! the_note#setup() abort
   let b:the_note_ups = s:ups_in(getline(1, '$'))
   let b:the_note_downs = s:downs_in(getline(1, '$'))
   let b:the_note_links = s:body_links(getline(1, '$'))
+  let b:the_note_mark_heads = s:mark_heads(getline(1, '$'))
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
   nnoremap <buffer><silent> <Leader>n :call the_note#new_note()<CR>
   nnoremap <buffer><silent> <Leader>l :call the_note#insert_link()<CR>
   xnoremap <buffer><silent> <Leader>l :<C-u>call the_note#link_selection()<CR>
+  nnoremap <buffer><silent> <Leader>k :call the_note#link_here()<CR>
+  xnoremap <buffer><silent> <Leader>k :<C-u>call the_note#link_selection(1)<CR>
   nnoremap <buffer><silent> <Leader>b :call the_note#backlinks()<CR>
   nnoremap <buffer><silent> <Leader>f :call the_note#find()<CR>
   nnoremap <buffer><silent> <Leader>t :call the_note#panel_toggle()<CR>
@@ -636,7 +821,7 @@ function! the_note#setup() abort
   call s:hide_yaml()
   " 無いノートへのリンクは、開いたときに消す（あとで自動で保存される）
   if s:has_dead(getline(1, '$'))
-    let l:new = s:render(s:full_lines(bufnr('%')), s:children(expand('<afile>:t:r')), s:backlinks_of(expand('<afile>:t:r')))
+    let l:new = s:render(s:full_lines(bufnr('%')), s:children(expand('<afile>:t:r')), s:backlinks_of(expand('<afile>:t:r')), s:mark_rel(expand('<afile>:t:r')))
     call writefile(l:new, expand('<afile>:p'))
     call s:set_buffer(bufnr('%'), l:new)
     setlocal nomodified
@@ -696,7 +881,11 @@ function! s:before_write() abort
       if l:cn !=# l:cl | call s:store(l:c, l:cn) | endif
     endif
   endfor
-  let l:new = s:render(l:old, s:children(l:id), s:backlinks_of(l:id))
+  " 印の下の context/group を手で変えたら、相手に載せる・外す
+  let l:heads = s:mark_heads(l:old)
+  call s:sync_mark_heads(l:id, get(b:, 'the_note_mark_heads', l:heads), l:heads)
+  let b:the_note_mark_heads = l:heads
+  let l:new = s:render(l:old, s:children(l:id), s:backlinks_of(l:id), s:mark_rel(l:id))
   if l:new !=# l:old
     let l:view = winsaveview()
     call s:set_buffer(bufnr('%'), l:new)
@@ -1281,6 +1470,12 @@ function! the_note#insert_link() abort
         \ {'buf': bufnr('%'), 'lnum': line('.'), 'self': s:here()})
 endfunction
 
+" \k  このノートの印へのリンクを入れる（このノートの印だけの一覧）
+function! the_note#link_here() abort
+  silent! update
+  call the_note#browse#start('link', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'lnum': line('.')})
+endfunction
+
 function! s:row_link(row, ...) abort
   let [l:kind, l:id, l:lnum] = a:row
   if l:kind ==# 'mark'
@@ -1361,6 +1556,13 @@ endfunction
 
 " 印をグループに載せる（グループの down の、ノートのかたまりの先頭に [印](ID.md#印)）
 function! the_note#add_mark_to_group(group, id, text) abort
+  let l:r = s:list_mark(a:group, a:id, a:text)
+  if l:r | call s:update(a:id) | endif
+  return l:r
+endfunction
+
+function! s:list_mark(group, id, text) abort
+  if trim(a:text) ==# '' | return 0 | endif
   let l:line = '[' . substitute(a:text, '[][]', '', 'g') . '](' . a:id . '.md#' . s:anchor(a:text) . ')'
   let l:lines = s:read(a:group)
   if index(map(copy(l:lines), 's:anchor_key(v:val)'), s:anchor_key(l:line)) >= 0 | return 0 | endif
@@ -1417,7 +1619,7 @@ endfunction
 " 選んだ文字で探す。既存のノートを選べばリンクに、「＋ 新しく作る」なら
 " 選んだ文字を題にしたノートを作ってリンクに。そのあと関係を聞く
 
-function! the_note#link_selection() abort
+function! the_note#link_selection(...) abort
   let [l:l1, l:c1] = getpos("'<")[1:2]
   let [l:l2, l:c2] = getpos("'>")[1:2]
   if l:l1 != l:l2
@@ -1429,6 +1631,11 @@ function! the_note#link_selection() abort
   let s:sel = {'buf': bufnr('%'), 'lnum': l:l1, 'start': l:c1 - 1, 'end': l:end,
         \ 'text': l:line[l:c1 - 1 : l:end - 1]}
   if trim(s:sel.text) ==# '' | return | endif
+  if a:0 && a:1
+    silent! update
+    call the_note#browse#start('visual', s:dir(), s:here(), 1, 0, {'buf': bufnr('%'), 'query': ''})
+    return
+  endif
   call the_note#browse#start('visual', s:dir(), s:home_group(s:here()), '-', '-',
         \ {'buf': bufnr('%'), 'query': trim(s:sel.text), 'self': s:here()})
 endfunction
@@ -1624,13 +1831,14 @@ function! the_note#rebuild() abort
     for l:p in s:ups_in(l:lines[l:id])
       let l:children[l:p] = add(get(l:children, l:p, []), l:id)
     endfor
-    for l:t in s:body_links(l:lines[l:id])
+    for l:t in uniq(sort(s:plain_links(s:body_in(l:lines[l:id]))))
       if l:t !=# l:id | let l:backs[l:t] = add(get(l:backs, l:t, []), l:id) | endif
     endfor
   endfor
   let l:n = 0
   for [l:id, l:old] in items(l:lines)
-    let l:new = s:render(l:old, reverse(sort(get(l:children, l:id, []))), reverse(sort(get(l:backs, l:id, []))))
+    let l:kids = filter(reverse(sort(get(l:children, l:id, []))), 's:plain_child(l:lines[v:val], l:id)')
+    let l:new = s:render(l:old, l:kids, reverse(sort(get(l:backs, l:id, []))), s:mark_rel(l:id))
     if l:new !=# l:old
       call s:store(l:id, l:new)
       let l:n += 1
