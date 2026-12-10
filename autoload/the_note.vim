@@ -903,6 +903,10 @@ function! s:help_filter(win, key) abort
 endfunction
 
 function! s:before_write() abort
+  let l:id = expand('%:t:r')
+  if s:is_group(l:id) && s:group_name_taken(s:title_in(getline(1, 30), l:id), l:id)
+    throw '同じ名前のグループが既にあります'
+  endif
   let l:id = expand('<afile>:t:r')
   let l:old = getline(1, '$')
   " down に手で書き足したリンクは、相手の up に自分を書いて本当の子にする
@@ -980,6 +984,11 @@ function! the_note#retitle(keep) abort
 endfunction
 
 function! the_note#set_title(title) abort
+  let l:id = expand('%:t:r')
+  if s:is_group(l:id) && s:group_name_taken(a:title, l:id)
+    echohl ErrorMsg | echom '同じ名前のグループが既にあります: ' . a:title | echohl None
+    return
+  endif
   let l:lnum = 0
   for l:i in range(1, min([line('$'), 20]))
     if getline(l:i) =~# '^#\( \|$\)'
@@ -1005,7 +1014,20 @@ function! s:new_id() abort
   return strftime('%Y%m%d%H%M%S', l:t)
 endfunction
 
+function! s:group_name_taken(title, except) abort
+  for l:p in globpath(s:dir(), '*.md', 0, 1)
+    let l:id = fnamemodify(l:p, ':t:r')
+    if l:id !=# a:except && s:is_group(l:id) && trim(s:title(l:id)) ==# trim(a:title)
+      return 1
+    endif
+  endfor
+  return 0
+endfunction
+
 function! s:create(title, parent, ...) abort
+  if a:0 && a:1 && s:group_name_taken(a:title, '')
+    throw '同じ名前のグループが既にあります: ' . a:title
+  endif
   if !isdirectory(s:dir())
     call mkdir(s:dir(), 'p')
   endif
