@@ -711,6 +711,17 @@ function! s:set_buffer(buf, new) abort
 endfunction
 
 function! s:set_buffer_lines(buf, new) abort
+  " 右の窓（gt）などの modifiable がオフのバッファでも、一時的にオンにして直す
+  let l:mod = getbufvar(a:buf, '&modifiable')
+  if !l:mod | call setbufvar(a:buf, '&modifiable', 1) | endif
+  try
+    call s:set_buffer_lines_(a:buf, a:new)
+  finally
+    if !l:mod | call setbufvar(a:buf, '&modifiable', 0) | endif
+  endtry
+endfunction
+
+function! s:set_buffer_lines_(buf, new) abort
   let l:old = getbufline(a:buf, 1, '$')
   let l:i = 0
   while l:i < len(l:old) && l:i < len(a:new) && l:old[l:i] ==# a:new[l:i]
@@ -1085,10 +1096,15 @@ endfunction
 function! s:quiet(cmd) abort
   let l:mod = &l:modified
   let l:ul = &l:undolevels
-  setlocal undolevels=-1
-  execute a:cmd
-  let &l:undolevels = l:ul
-  let &l:modified = l:mod
+  let l:ma = &l:modifiable
+  setlocal modifiable undolevels=-1
+  try
+    execute a:cmd
+  finally
+    let &l:undolevels = l:ul
+    let &l:modified = l:mod
+    let &l:modifiable = l:ma
+  endtry
 endfunction
 
 function! s:hide_yaml() abort
@@ -1103,16 +1119,22 @@ function! s:yaml_put_back() abort
   let l:y = get(b:, 'the_note_yaml', [])
   if empty(l:y) || get(b:, 'the_note_show_yaml', 0) || s:yaml_len(getline(1, 30)) > 0 | return | endif
   let b:the_note_view = winsaveview()
+  let l:ma = &l:modifiable
+  setlocal modifiable
   silent! undojoin
   call append(0, l:y)
+  let &l:modifiable = l:ma
 endfunction
 
 function! s:yaml_take_out() abort
   if !exists('b:the_note_view') | return | endif
   let l:n = len(get(b:, 'the_note_yaml', []))
   if l:n > 0 && s:yaml_len(getline(1, 30)) == l:n
+    let l:ma = &l:modifiable
+    setlocal modifiable
     silent! undojoin
     silent execute '1,' . l:n . 'delete _'
+    let &l:modifiable = l:ma
   endif
   setlocal nomodified
   call winrestview(b:the_note_view)

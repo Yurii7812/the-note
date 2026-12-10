@@ -364,6 +364,19 @@ call delete(s:st)
 " 8p. 印をグループに載せる（mg・グループで \l）
 call Ok(the_note#add_mark_to_group(s:g1, s:jid, 'りんごの理由') == 1, '印を載せる')
 call Ok(the_note#add_mark_to_group(s:g1, s:jid, 'りんごの理由') == 0, '同じ印は1つだけ')
+" modifiable がオフのバッファ（右の窓など）に開かれたグループにも、エラーなく載せられる
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
+setlocal nomodifiable
+let s:err = ''
+try
+  call the_note#add_mark_to_group(s:g1, s:jid, 'もう一つの印')
+catch
+  let s:err = v:exception
+endtry
+call Ok(s:err ==# '', 'nomodifiable でもエラーにならない: ' . s:err)
+call Ok(!&modifiable && join(getline(1, '$'), "\n") =~# 'もう一つの印', 'nomodifiable のままで中身は直る')
+setlocal modifiable
+edit #
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
 call append(line('$'), '')
 silent write
