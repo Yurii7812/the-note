@@ -189,6 +189,35 @@ def rows(s, q, notes=None):
     notes = notes or tn.load(s['vault'])
     pos, neg = terms(q)
     query = bool(pos or neg)
+    special = s.get('special')
+    if special == 'ownmarks':
+        n = notes.get(s['scope'])
+        if not n:
+            return []
+        result = []
+        for k, t, body in reversed(marks_of(n)):
+            if hit(body, pos, neg):
+                result.append((0 if hit(t, pos, neg) else 1,
+                               ('mark', n.id, k, f'・{hl(t, pos)}')))
+        return [r for _, r in sorted(result, key=lambda x: x[0])]
+    if special == 'groupadd':
+        result = []
+        ch = children_map(notes)
+        for g in sorted(notes.values(), key=lambda n: n.id, reverse=True):
+            if not g.is_group or g.id == 'index' or g.title in ('日記', 'トピックインデックス'):
+                continue
+            if g.title.endswith('まとめ一覧'):
+                continue
+            texts = [g.title, *g.body]
+            for child in ch.get(g.id, []):
+                if child in notes:
+                    texts += [notes[child].title, *notes[child].body]
+            for n, k, t in group_marks(notes, g.id):
+                texts += [body for line, _, body in marks_of(n) if line == k]
+            if hit('\n'.join(texts), pos, neg):
+                result.append((0 if hit(g.title, pos, neg) else 1,
+                               ('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}')))
+        return [r for _, r in sorted(result, key=lambda x: x[0])]
     groups, items = scope_items(notes, s)
     ch = children_map(notes)
     rel = s.get('rel')
@@ -247,7 +276,17 @@ def rows(s, q, notes=None):
                 out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
                 for c in mark_kids.get((n.id, anchor(t)), []):
                     out.append(('note', c.id, 1, f'        {DIM}↳{OFF} {hl(c.title, pos)}'))
-    return [r for r in out if r[1] != me]
+    out = [r for r in out if r[1] != me]
+    if query and not rel:
+        def priority(r):
+            kind, i, line, _ = r
+            n = notes[i]
+            if kind == 'mark':
+                title = next((t for k, t, _ in marks_of(n) if k == line), '')
+                return 0 if hit(title, pos, neg) else 2
+            return 1 if hit(n.title, pos, neg) else 3
+        out.sort(key=priority)
+    return out
 
 
 def do_list(s, q):
@@ -275,6 +314,9 @@ def path_of(notes, s):
 
 
 def do_header(s):
+    if s.get('special'):
+        print('分類先を検索（名前優先）' if s['special'] == 'groupadd' else 'このノートの印を検索（印の名前優先）')
+        return
     notes = tn.load(s['vault'])
     deep = '' if s['scope'] == '*' else ('（小グループも）' if s.get('deep') else '')
     keys = 'Tab 表示  S-Tab 関係  → 中へ  ← 上へ  C-d 小グループ  C-a 全部' + ('  C-Space 複数' if s.get('multi') else '')
@@ -331,7 +373,7 @@ def do_focus(s, st):
 
 def do_preview(s, kind, i, line, q):
     if kind == 'group':
-        sub = dict(s, scope=i, mode=2, deep=False)
+        sub = dict(s, scope=i, mode=2, deep=False, special='')
         for r in rows(sub, ''):
             print(r[3])
         return
@@ -360,7 +402,7 @@ def main():
         save_state(st, {'vault': a[2], 'scope': a[3], 'mode': int(a[4]) if fixed else pr.get('mode', 2),
                         'deep': (a[5] == '1') if a[5] != '-' else pr.get('deep', False), 'fixed': fixed,
                         'multi': len(a) > 6 and a[6] == '1', 'stack': [], 'focus': None,
-                        'self': a[7] if len(a) > 7 else '', 'rel': (not fixed) and pr.get('rel', False)})
+                        'self': a[7] if len(a) > 7 else '', 'special': a[8] if len(a) > 8 else '', 'rel': (not fixed) and pr.get('rel', False)})
         return
     s = load_state(st)
     if cmd == 'list':
