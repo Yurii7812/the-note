@@ -343,12 +343,15 @@ endfunction
 function! s:mark_rel(id) abort
   let l:rel = {}
   for l:c in s:grep('(' . a:id . '.md#', 0)
-    if l:c ==# a:id | continue | endif
     let l:cl = s:read(l:c)
     let l:r = s:up_range(l:cl)
     let l:parts = [['down', empty(l:r) ? [] : l:cl[l:r[0] : l:r[1]]],
           \ [s:is_group(l:c) ? 'group' : 'context', s:down_list(l:cl)],
           \ ['backlinks', s:body_in(l:cl)]]
+    " 同じノートの中の本文リンクもバックリンクになる（印の見出しの行は除く）
+    if l:c ==# a:id
+      let l:parts = [['backlinks', filter(s:body_in(l:cl), 's:mark_text(v:val) ==# ""')]]
+    endif
     for [l:kind, l:lines] in l:parts
       for [l:t, l:k] in s:anchored(l:lines)
         if l:t !=# a:id | continue | endif

@@ -520,6 +520,15 @@ call setline(s:ln, 'りんごの話をする')
 execute "normal! 0vll\<Esc>"
 silent! call the_note#link_from_register()
 call Ok(getline(s:ln) ==# 'りんごの話をする', 'リンクでなければ変えない')
+" 同じノート内のリンクも、印のバックリンクになる
+let s:sid = '20001231235959'
+call writefile(['# 自己', '', '### 印の話', '', '本文', '', '[印の話](' . s:sid . '.md#印の話)', '続き'], g:the_note_dir . '/' . s:sid . '.md')
+TheNoteRebuild
+let s:sl = readfile(g:the_note_dir . '/' . s:sid . '.md')
+let s:bi = index(s:sl, 'backlinks:')
+call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[自己](' . s:sid . '.md)', 'ノート内リンクでも印にバックリンク: ' . string(s:sl))
+TheNoteRebuild
+call Ok(readfile(g:the_note_dir . '/' . s:sid . '.md') ==# s:sl, '何度やっても同じ（自己バックリンクで増えない）')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else
