@@ -572,6 +572,14 @@ syntax on
 setlocal filetype=markdown
 call the_note#syntax()
 call Ok(empty(synstack(5, 2)) && empty(synstack(4, 1)), 'ファイルリンクの下の行に装飾が漏れない: ' . string(map(synstack(5, 2), 'synIDattr(v:val, "name")')))
+" 保存で上の行が増えても、カーソルは同じ文章の上のまま（表示が飛ばない）
+call writefile(['# 位置', '', '新しい印*', '次の行', '', '一番下の文章'], g:the_note_dir . '/20001231235920.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20001231235920.md')
+call cursor(search('一番下の文章', 'nw'), 4)
+let s:topline = line('w0')
+write
+call Ok(getline('.') ==# '一番下の文章' && col('.') == 4, '保存で行が増えてもカーソルは同じ文章: ' . getline('.') . ' ' . line('.'))
+call Ok(index(getline(1, '$'), '### 新しい印') >= 0, '印が変換された')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

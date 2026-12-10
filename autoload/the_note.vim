@@ -804,19 +804,37 @@ function! s:set_buffer_lines(buf, new) abort
 endfunction
 
 function! s:set_buffer_lines_(buf, new) abort
+  " 前と後ろで同じ行は触らず、違う真ん中だけを置き換える。
+  " （後ろの行を消して入れ直すと、カーソルや表示位置が飛ぶ。触らなければ Vim が行の増減に合わせて追従する）
   let l:old = getbufline(a:buf, 1, '$')
+  let l:n = len(a:new)
   let l:i = 0
-  while l:i < len(l:old) && l:i < len(a:new) && l:old[l:i] ==# a:new[l:i]
+  while l:i < len(l:old) && l:i < l:n && l:old[l:i] ==# a:new[l:i]
     let l:i += 1
   endwhile
-  if l:i < len(l:old)
-    silent call deletebufline(a:buf, l:i + 1, '$')
+  let l:j = 0
+  while l:j < len(l:old) - l:i && l:j < l:n - l:i && l:old[-1 - l:j] ==# a:new[-1 - l:j]
+    let l:j += 1
+  endwhile
+  let l:old_end = len(l:old) - l:j      " 置き換える古い範囲は l:i+1 .. l:old_end
+  let l:new_mid = a:new[l:i : l:n - l:j - 1]
+  if l:old_end > l:i
+    if l:old_end - l:i == len(l:new_mid) && l:old_end - l:i == 1
+      call setbufline(a:buf, l:i + 1, l:new_mid[0])
+      return
+    endif
+    if empty(l:new_mid) && l:old_end - l:i >= len(l:old)
+      " 全部消えるときは空の1行が残る
+      silent call deletebufline(a:buf, l:i + 1, l:old_end)
+      return
+    endif
+    silent call deletebufline(a:buf, l:i + 1, l:old_end)
   endif
-  if l:i < len(a:new)
-    if l:i == 0
-      call setbufline(a:buf, 1, a:new)
+  if !empty(l:new_mid)
+    if l:i == 0 && len(getbufline(a:buf, 1, '$')) == 1 && getbufline(a:buf, 1)[0] ==# ''
+      call setbufline(a:buf, 1, l:new_mid)
     else
-      call appendbufline(a:buf, l:i, a:new[l:i :])
+      call appendbufline(a:buf, l:i, l:new_mid)
     endif
   endif
 endfunction
@@ -1075,9 +1093,10 @@ function! s:before_write() abort
   let b:the_note_mark_heads = l:heads
   let l:new = s:render(l:old, s:children(l:id), s:backlinks_of(l:id), s:mark_rel(l:id))
   if l:new !=# l:raw
-    let l:view = winsaveview()
+    " 行の増減には Vim がカーソルと表示位置を合わせる。行番号を元に戻すと、文章とずれる
+    let l:want = winsaveview().curswant
     call s:set_buffer(bufnr('%'), l:new)
-    call winrestview(l:view)
+    call winrestview({'curswant': l:want})
   endif
 endfunction
 
@@ -1751,9 +1770,7 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
   endif
   if !empty(filter(copy(l:rows), 'v:val[0] ==# "mark"'))
     " 印へのリンクは本文のこの下に入れる
-    let l:at = s:link_anchor()
-    call append(l:at, map(copy(l:rows), 's:row_link(v:val)'))
-    call cursor(l:at + len(l:rows), 1)
+    call s:insert_lines(map(copy(l:rows), 's:row_link(v:val)'))
     return
   endif
   call s:place(map(copy(l:rows), 'v:val[1]'), 'h')
@@ -1986,18 +2003,32 @@ function! s:relate(id, rel) abort
     let l:new = s:add_ups(l:old, [l:self])
     if l:new !=# l:old | call s:store(a:id, l:new) | endif
   elseif a:rel ==# 'u'
-    let l:view = winsaveview()
+    let l:want = winsaveview().curswant
     call s:set_buffer(bufnr('%'), s:add_ups(getline(1, '$'), [a:id]))
-    call winrestview(l:view)
+    call winrestview({'curswant': l:want})
   endif
 endfunction
 
 function! s:place(ids, where) abort
   let l:ids = filter(copy(a:ids), 'v:val !=# expand("%:t:r")')
   if empty(l:ids) | return | endif
+  call s:insert_lines(map(copy(l:ids), 's:link(v:val)'))
+endfunction
+
+" リンクの行をカーソルの直下に入れる。カーソルの行が空行なら、その行に入れる（空行を増やさない）。
+" 入れたあとは、入れた最後の行にカーソルを置く
+function! s:insert_lines(texts) abort
+  if empty(a:texts) | return | endif
+  let l:cur = line('.')
   let l:at = s:link_anchor()
-  call append(l:at, map(copy(l:ids), 's:link(v:val)'))
-  call cursor(l:at + len(l:ids), 1)
+  if l:at == l:cur && getline(l:cur) =~# '^\s*$'
+    call setline(l:cur, a:texts[0])
+    call append(l:cur, a:texts[1 :])
+    call cursor(l:cur + len(a:texts) - 1, 1)
+  else
+    call append(l:at, a:texts)
+    call cursor(l:at + len(a:texts), 1)
+  endif
 endfunction
 
 " up: にリンクを足した中身を返す（すでにあるものは足さない。up: が無ければ題の下に作る）
