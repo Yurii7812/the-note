@@ -266,6 +266,8 @@ silent! update
 call writefile(['# index', '', 'down:', '[日記](' . s:group . '.md)'], g:the_note_dir . '/index.md')
 TheNoteIndex
 let s:g1 = s:mkgroup('G1')
+let s:topic = matchstr(Body(s:g1)[5], '\d\{14}')
+call Ok(index(Body('index'), '[トピックインデックス](' . s:topic . '.md)') >= 0, '分類の入口を作る')
 call Ok(Body(s:g1)[0:4] ==# ['---', 'type: group', '---', '# G1', 'group:'], '\g はグループ: ' . string(Body(s:g1)))
 call Ok(getline(1) ==# '# G1' && !&modified, 'YAML は画面に出ない: ' . getline(1))
 call setline(line('$') + 1, 'メモ')
@@ -288,7 +290,8 @@ TheNoteIndex
 call the_note#new_child(0, 'N1')
 stopinsert
 let s:n1 = expand('%:t:r')
-call Ok(Body('index')[3:8] ==# ['[日記](' . s:group . '.md)', '', '[G2](' . s:g2 . '.md)', '[G1](' . s:g1 . '.md)', '', '[N1](' . s:n1 . '.md)'], 'index: 日記・空行・グループ・ノート: ' . string(Body('index')))
+call Ok(index(Body('index'), '[日記](' . s:group . '.md)') >= 0 && index(Body('index'), '[トピックインデックス](' . s:topic . '.md)') >= 0, 'index は日記と分類の入口')
+call Ok(Body(s:topic)[-2:] ==# ['[G2](' . s:g2 . '.md)', '[G1](' . s:g1 . '.md)'], '分類グループはトピックインデックスの下で新しい順: ' . string(Body(s:topic)))
 call Ok(Body(s:n1)[1:2] ==# ['group:', '[index](index.md)'], 'グループの親は group:')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
 let s:s1 = s:mkgroup('S1')
@@ -497,6 +500,9 @@ call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_d
 let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
 call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
 call delete(s:st)
+call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
+call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gL', 'n') =~# 'link_here', 'リンク操作の g 系キー')
+call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>d', 'n')), 'gj は今日のジャーナリング、旧 d は廃止')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else
