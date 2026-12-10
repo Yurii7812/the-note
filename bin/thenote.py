@@ -83,13 +83,19 @@ def back_lines(lines):
     return lines[b + 1:] if b < len(lines) else []
 
 
+def mark_label(t):
+    """A heading consisting of one internal link is named by its visible label."""
+    m = LINK.fullmatch(t.strip())
+    return m.group(1) if m else t
+
+
 def anchor(t):
     """印へのリンクの # のあと（[]()# は除く・空白は %20）"""
-    return re.sub(r'[\[\]()#]', '', t).replace(' ', '%20')
+    return re.sub(r'[\[\]()#]', '', mark_label(t)).replace(' ', '%20')
 
 
 def anchor_key(a):
-    return re.sub(r'[\[\]()#]', '', (a or '').replace('%20', ' '))
+    return re.sub(r'[\[\]()#]', '', mark_label(a or '').replace('%20', ' '))
 
 
 def vault():
