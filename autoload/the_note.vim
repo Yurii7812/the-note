@@ -1620,10 +1620,11 @@ function! the_note#groups() abort
     autocmd BufWriteCmd <buffer> call s:groups_write()
   augroup END
   nnoremap <buffer><silent> <BS> :call <SID>groups_close()<CR>
+  nnoremap <buffer><silent> q :call <SID>groups_close()<CR>
   call cursor(4, 1)
 endfunction
 
-" 戻る（⌫）: 直したままなら確認してから、前のノートへ
+" 戻る（q / ⌫）: 直したままなら確認してから、前のノートへ
 function! s:groups_close() abort
   if &modified && input('反映していない変更があります。捨てて戻る？ y で戻る: ') !=# 'y'
     redraw | return
