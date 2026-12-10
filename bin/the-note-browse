@@ -40,7 +40,7 @@ def marks_of(n):
     for k in range(n.ylen, end):
         m = tn.MARK.match(n.lines[k])
         if m:
-            rows.append([k + 1, m.group(1)])
+            rows.append([k + 1, tn.mark_label(m.group(1))])
     out = []
     for i, (k, t) in enumerate(rows):
         stop = rows[i + 1][0] - 1 if i + 1 < len(rows) else end
