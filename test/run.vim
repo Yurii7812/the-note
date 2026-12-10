@@ -338,6 +338,13 @@ call Ok(getline(3) =~# strftime('%Y-%m-%d'), '\j は今日の日記の下: ' . s
 call append(line('$'), ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい'])
 silent update
 call Ok(index(getline(1, '$'), '### りんごの理由') > 0 && index(getline(1, '$'), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(getline(1, '$')))
+let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
+TheNoteIndex
+call the_note#journal()
+call Ok(expand('%:t:r') ==# s:jid && len(glob(g:the_note_dir . '/*.md', 0, 1)) == s:journal_count, '\j は既存ノートを開き直す')
+call Ok(index(getline(1, '$'), '### りんごの理由') >= 0, '\j は既存の本文を保つ')
+call the_note#journal()
+call Ok(expand('%:t:r') ==# s:jid && len(glob(g:the_note_dir . '/*.md', 0, 1)) == s:journal_count, '\j を繰り返しても増えない')
 let s:ml = index(getline(1, '$'), '### りんごの理由') + 1
 let s:ml2 = index(getline(1, '$'), '### みかん(の)話') + 1
 function! ML(t) abort
@@ -481,6 +488,20 @@ execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:a . '.md')
 call append(match(getline(1, '$'), '^$') + 1, ['移動時の自動保存', ''])
 TheNoteIndex
 call Ok(index(Body(s:a), '移動時の自動保存') >= 0, '移動時の自動保存')
+
+" 11. 日付ボード直下の「ジャーナリング」も開く（旧形式との重複は削除しない）
+TheNoteDiary
+call the_note#new_child(0, 'ジャーナリング')
+stopinsert
+let s:plain_journal = expand('%:t:r')
+call append(match(getline(1, '$'), '^$') + 1, ['既存のジャーナリング本文', ''])
+silent update
+let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
+TheNoteIndex
+call the_note#journal()
+call Ok(expand('%:t:r') ==# s:plain_journal, '\j は日付なしの既存ジャーナリングを優先')
+call Ok(index(getline(1, '$'), '既存のジャーナリング本文') >= 0, '\j は日付なしノートの本文を保つ')
+call Ok(len(glob(g:the_note_dir . '/*.md', 0, 1)) == s:journal_count && filereadable(g:the_note_dir . '/' . s:jid . '.md'), '\j は新規作成も既存の削除もしない')
 
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
