@@ -5,7 +5,7 @@ import os
 import re
 import sys
 
-LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md\)')
+LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md(?:#([^)]*))?\)')
 HEAD = re.compile(r'^(context|group|up):\s*$')
 
 
@@ -44,6 +44,7 @@ class Note:
         self.title = next((l[2:].strip() for l in rest if l.startswith('# ')), '') or self.id
         # 親の見出し
         self.parents = []
+        self.anchors = {}
         i = self.ylen
         while i < len(self.lines) and (self.lines[i].startswith('#') or not self.lines[i].strip()):
             i += 1
@@ -53,6 +54,8 @@ class Note:
             while j + 1 < len(self.lines) and self.lines[j + 1].strip() and self.lines[j + 1] != 'down:':
                 j += 1
             self.parents = [m.group(2) for l in self.lines[i:j + 1] for m in LINK.finditer(l)]
+            self.anchors = {m.group(2): (m.group(1), m.group(3)) for l in self.lines[i:j + 1]
+                            for m in LINK.finditer(l) if m.group(3)}
             self.head = (i, j + 1)
         # 本文（YAML・題・親・down を除く）
         downs = [k for k, l in enumerate(self.lines) if l == 'down:']
@@ -147,14 +150,16 @@ def new_id(v):
         t += datetime.timedelta(seconds=1)
 
 
-def head_lines(notes, parents):
+def head_lines(notes, parents, anchors=None):
+    anchors = anchors or {}
+    hl = lambda p: f'[{anchors[p][0]}]({p}.md#{anchors[p][1]})' if p in anchors else link(notes, p)  # noqa: E731
     ctx = [p for p in parents if not (p in notes and notes[p].is_group)]
     grp = [p for p in parents if p in notes and notes[p].is_group]
     out = []
     if ctx:
-        out += ['context:'] + [link(notes, p) for p in ctx]
+        out += ['context:'] + [hl(p) for p in ctx]
     if grp:
-        out += ['group:'] + [link(notes, p) for p in grp]
+        out += ['group:'] + [hl(p) for p in grp]
     return out
 
 
@@ -175,7 +180,7 @@ def create(v, notes, title, body, parents, yaml):
 
 
 def set_parents(notes, n, parents):
-    head = head_lines(notes, [p for p in parents if p in notes and p != n.id])
+    head = head_lines(notes, [p for p in parents if p in notes and p != n.id], n.anchors)
     lines = list(n.lines)
     if n.head != (0, 0):
         lines[n.head[0]:n.head[1]] = head

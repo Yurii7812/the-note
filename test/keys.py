@@ -38,7 +38,7 @@ ESC, CR = '\x1b', '\r'
 fail = []
 drain(1.5)
 keys('Go本文' + ESC)                # 日記に本文を書く
-keys('\\h' + CR)                    # 子を作り、直下にリンク（関係は Enter = down・題はまだ）
+keys('\\nh')                       # \n → h: 子を作り、直下にリンク（題はまだ）
 keys('子の本文' + ESC + ':w' + CR)
 keys('nt新しい子' + CR)              # あとで題を付ける
 keys(':TheNoteFind' + CR + '日記', 0.8)
@@ -51,10 +51,10 @@ keys('h' + ':w' + CR)               # 日記ノートの本文にリンク
 keys('gg\t' + CR)                # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                       # ⌫ で戻る
 keys(':call writefile([expand("%:t:r")], "' + notes + '/../where")' + CR)
-keys('\\h')                         # \h を押しまちがえ → q でやめる（ノートは作られない）
+keys('\\n')                         # \n を押しまちがえ → q でやめる（ノートは作られない）
 keys('q')
 keys(':call writefile([len(glob("' + notes + '/*.md", 0, 1))], "' + notes + '/../count1")' + CR)
-keys('\\h')
+keys('\\n')
 keys(ESC)
 keys(':call writefile([len(glob("' + notes + '/*.md", 0, 1))], "' + notes + '/../count2")' + CR)
 keys('5G')                          # 本文のリンクで zl → 表示名を変える
@@ -79,7 +79,7 @@ keys('0v2l\\l', 1.5)               # 「りんご」を選んで \l → 一致�
 keys('\x01', 1.0)
 keys(CR, 0.8)
 keys('y', 0.5)
-keys('\\h')                         # \h → 関係 u（親）
+keys('\\n')                         # \n → u（親）
 keys('u')
 keys('上の本文' + ESC + ':w' + CR)
 keys(':qa!' + CR, 1)

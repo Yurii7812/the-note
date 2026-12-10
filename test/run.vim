@@ -360,6 +360,23 @@ call Ok(s:flat !~# 'みかん', '直下だけ: ' . s:flat)
 call delete(s:st)
 %bwipeout!
 
+" 8o. 印の子
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
+call the_note#new_mark_child(s:ml, '赤い理由')
+stopinsert
+let s:mc = expand('%:t:r')
+call Ok(Body(s:mc)[1:2] ==# ['context:', '[りんごの理由](' . s:jid . '.md#りんごの理由)'], '印の子の親の行: ' . string(Body(s:mc)))
+call append(line('$'), '本文')
+silent update
+call Ok(Body(s:mc)[2] ==# '[りんごの理由](' . s:jid . '.md#りんごの理由)', '保存しても印を指したまま: ' . string(Body(s:mc)))
+call Ok(index(Body(s:jid), '[赤い理由](' . s:mc . '.md)') >= 0, '元のノートの down に出る: ' . string(Body(s:jid)))
+let s:st = tempname()
+call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:jid . ' 2 0')
+let s:both = system(s:py . ' list ' . shellescape(s:st) . ' ""')
+call Ok(s:both =~# 'りんごの理由[^\n]*\n[^\n]*↳[^\n]*赤い理由', '探す画面で印の下に子: ' . s:both)
+call delete(s:st)
+%bwipeout!
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified

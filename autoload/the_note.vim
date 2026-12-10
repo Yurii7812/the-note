@@ -148,19 +148,42 @@ function! s:up_range(lines) abort
 endfunction
 
 " 親の見出しの行を作る: context:（ふつうのノート）→ group:（グループ）
-function! s:head_lines(ups) abort
+" anchors: {親の ID: [印の文字, 印]}（印の子のとき、親の行は印を指す）
+function! s:head_lines(ups, ...) abort
+  let s:ha = a:0 ? a:1 : {}
   let l:ctx = filter(copy(a:ups), '!s:is_group(v:val)')
   let l:grp = filter(copy(a:ups), 's:is_group(v:val)')
   let l:out = []
-  if !empty(l:ctx) | let l:out += ['context:'] + map(l:ctx, 's:link(v:val)') | endif
-  if !empty(l:grp) | let l:out += ['group:'] + map(l:grp, 's:link(v:val)') | endif
+  if !empty(l:ctx) | let l:out += ['context:'] + map(l:ctx, 's:head_link(v:val)') | endif
+  if !empty(l:grp) | let l:out += ['group:'] + map(l:grp, 's:head_link(v:val)') | endif
   return l:out
+endfunction
+
+function! s:head_link(id) abort
+  if has_key(s:ha, a:id)
+    return '[' . s:ha[a:id][0] . '](' . a:id . '.md#' . s:ha[a:id][1] . ')'
+  endif
+  return s:link(a:id)
+endfunction
+
+" 親の見出しの中の、印を指すリンク
+function! s:head_anchors(lines) abort
+  let l:d = {}
+  let l:r = s:up_range(a:lines)
+  if empty(l:r) | return l:d | endif
+  for l:line in a:lines[l:r[0] : l:r[1]]
+    let l:m = matchlist(l:line, s:link_pat)
+    if !empty(l:m) && l:m[3] !=# ''
+      let l:d[l:m[2]] = [l:m[1], l:m[3]]
+    endif
+  endfor
+  return l:d
 endfunction
 
 " 親を ups にした中身を返す（見出しを作り直す。無ければ題の下に作る）
 function! s:with_ups(lines, ups) abort
   let l:lines = copy(a:lines)
-  let l:head = s:head_lines(a:ups)
+  let l:head = s:head_lines(a:ups, s:head_anchors(a:lines))
   let l:r = s:up_range(l:lines)
   if !empty(l:r)
     call remove(l:lines, l:r[0], l:r[1])
@@ -227,7 +250,7 @@ endfunction
 
 " up に id を書いているノート（作った順）
 function! s:children(id) abort
-  return reverse(filter(s:grep('(' . a:id . '.md)', 0),
+  return reverse(filter(s:grep('(' . a:id . '.md', 0),
         \ {_, c -> c !=# a:id && index(s:ups_in(s:read(c)), a:id) >= 0}))
 endfunction
 
@@ -453,8 +476,7 @@ function! the_note#setup() abort
   let b:the_note_ups = s:ups_in(getline(1, '$'))
   let b:the_note_downs = s:downs_in(getline(1, '$'))
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
-  nnoremap <buffer><silent> <Leader>n :call the_note#new_child(0)<CR>
-  nnoremap <buffer><silent> <Leader>h :call the_note#new_child(1)<CR>
+  nnoremap <buffer><silent> <Leader>n :call the_note#new_note()<CR>
   nnoremap <buffer><silent> <Leader>l :call the_note#insert_link()<CR>
   xnoremap <buffer><silent> <Leader>l :<C-u>call the_note#link_selection()<CR>
   nnoremap <buffer><silent> <Leader>b :call the_note#backlinks()<CR>
@@ -651,7 +673,9 @@ function! s:create(title, parent, ...) abort
   let l:id = s:new_id()
   let l:lines = (a:0 && a:1 ? ['---', 'type: group', '---'] : []) + ['# ' . a:title]
   if a:parent !=# ''
-    let l:lines += s:head_lines([a:parent])
+    " a:2 は印の文字（印の子）
+    let l:lines += s:head_lines([a:parent], a:0 > 1 && a:2 !=# ''
+          \ ? {a:parent: [substitute(a:2, '[][]', '', 'g'), s:anchor(a:2)]} : {})
   endif
   call writefile(l:lines + ['', ''], s:path(l:id))
   if a:parent !=# ''
@@ -822,6 +846,57 @@ function! the_note#new_orphan() abort
 endfunction
 
 " \h は関係も聞く（d: 子 / u: 親 / o: 本文のリンクだけ。Enter は d）。a:2 で関係を渡せば聞かない
+" \n  何を作るか聞く: Enter 子 / m 印の子 / h 子＋この下にリンク / u 親 / o 本文のリンクだけ
+function! the_note#new_note() abort
+  echo '作る  Enter: 子  m: 印の子  h: 子＋この下にリンク  u: 親  o: 本文のリンクだけ  （q / Esc: やめる）'
+  let l:c = getcharstr()
+  redraw
+  if l:c ==# "\r" || l:c ==# "\<CR>" || l:c ==# 'd'
+    call the_note#new_child(0, '', 'd')
+  elseif l:c ==# 'h'
+    call the_note#new_child(1, '', 'd')
+  elseif l:c ==# 'u' || l:c ==# 'o'
+    call the_note#new_child(1, '', l:c)
+  elseif l:c ==# 'm'
+    call s:pick_mark()
+  else
+    echo 'やめました'
+  endif
+endfunction
+
+" このノートの印から選ぶ（カーソルより上で一番近い印が先頭）
+function! s:pick_mark() abort
+  let l:marks = []
+  let l:near = -1
+  let l:d = s:down_start(getline(1, '$'))
+  for l:n in range(1, l:d < 0 ? line('$') : l:d)
+    let l:t = s:mark_text(getline(l:n))
+    if l:t !=# '' && getline(l:n) !~# '^#'
+      call add(l:marks, [string(l:n), '・' . l:t])
+      if l:n <= line('.') | let l:near = len(l:marks) - 1 | endif
+    endif
+  endfor
+  if empty(l:marks)
+    echo 'このノートに印がありません（行の最後に * で印）'
+    return
+  endif
+  let l:items = reverse(copy(l:marks))
+  if l:near >= 0
+    call filter(l:items, 'v:val[0] !=# l:marks[l:near][0]')
+    call insert(l:items, l:marks[l:near])
+  endif
+  call s:pick('どの印の子: ', {n -> the_note#new_mark_child(str2nr(n))}, l:items)
+endfunction
+
+" lnum の印の子を作る（親の行は [印](ID.md#印)）
+function! the_note#new_mark_child(lnum, ...) abort
+  let l:t = s:mark_text(getline(a:lnum))
+  if l:t ==# '' | return | endif
+  let l:id = s:create(a:0 ? a:1 : '', expand('%:t:r'), 0, l:t)
+  call s:open(l:id)
+  call the_note#write_at_end()
+endfunction
+
 function! the_note#new_child(with_link, ...) abort
   let l:self = expand('%:t:r')
   let l:rel = a:0 >= 2 ? a:2 : (a:with_link && !a:0 ? s:ask_rel('d') : 'd')
@@ -950,7 +1025,7 @@ function! the_note#backlinks() abort
   let l:lines = getline(1, '$')
   let l:skip = s:ups_in(l:lines) + s:downs_in(l:lines) + [l:id]
   let l:items = []
-  for l:c in s:grep('(' . l:id . '.md)', 0)
+  for l:c in s:grep('(' . l:id . '.md', 0)
     if index(l:skip, l:c) >= 0 | continue | endif
     let l:cl = s:read(l:c)
     if index(s:links_in(s:body_in(l:cl)), l:id) < 0 | continue | endif

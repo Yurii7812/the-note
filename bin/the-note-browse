@@ -50,6 +50,10 @@ def marks_of(n):
     return out
 
 
+def anchor(t):
+    return re.sub(r'[\[\]()#]', '', t)
+
+
 def terms(q):
     ws = q.split()
     return [w for w in ws if not w.startswith('-') or len(w) == 1], [w[1:] for w in ws if w.startswith('-') and len(w) > 1]
@@ -114,6 +118,10 @@ def do_list(s, q):
             continue
         out.append(('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}'))
     mode = s['mode']
+    mark_kids = {}
+    for c in sorted(notes.values(), key=lambda n: n.id, reverse=True):
+        for p, (_, an) in c.anchors.items():
+            mark_kids.setdefault((p, an), []).append(c)
     for n in items:
         text = n.title + '\n' + '\n'.join(n.body)
         ms = list(reversed(marks_of(n))) if mode else []
@@ -132,6 +140,8 @@ def do_list(s, q):
                 out.append(('note', n.id, 1, title))
                 for k, t, _ in ms:
                     out.append(('mark', n.id, k, f'    ・{hl(t, pos)}'))
+                    for c in mark_kids.get((n.id, anchor(t)), []):
+                        out.append(('note', c.id, 1, f'        {DIM}↳{OFF} {hl(c.title, pos)}'))
     for row in out:
         print('\t'.join(map(str, row)))
 
