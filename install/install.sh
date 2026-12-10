@@ -102,6 +102,18 @@ have fzf || [ -x "$FZF_HOME/bin/fzf" ] || { echo "足りない: fzf（gs / gc �
 have rg || echo "注意: ripgrep（rg）が無いと本文の検索が遅くなります"
 [ -z "$miss" ] || { echo "上のものを入れてから、もう一度 sh $0 を実行してください" >&2; exit 1; }
 
+# Vim プラグイン（vim-plug）: the-note 専用の場所に入れる。一覧は ~/.config/the-note/plugins（1 行 1 プラグイン）
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/the-note"
+mkdir -p "$HOME/.config/the-note" "$DATA_HOME/plug/autoload"
+if [ ! -f "$HOME/.config/the-note/plugins" ]; then
+  printf '%s\n' '# the-note で使う Vim プラグイン（1 行に 1 つ。例: tpope/vim-surround）。' \
+    '# 書いて the-note を起動すると、足りないものは自動で入ります（vim-plug）。' > "$HOME/.config/the-note/plugins"
+fi
+if [ ! -f "$DATA_HOME/plug/autoload/plug.vim" ] && have curl; then
+  curl -fsSLo "$DATA_HOME/plug/autoload/plug.vim" https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim \
+    && echo "vim-plug を入れました" || echo "vim-plug を取得できませんでした（起動時にもう一度試します）" >&2
+fi
+
 # 起動コマンド
 mkdir -p "$HOME/.local/bin"
 ln -sf "$DIR/bin/the-note" "$HOME/.local/bin/the-note"

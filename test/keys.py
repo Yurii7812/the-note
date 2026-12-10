@@ -17,8 +17,10 @@ def drain(t=0.4):
     while time.time() < end:
         r, _, _ = select.select([fd], [], [], 0.05)
         if r:
-            try: os.read(fd, 65536)
+            try: SEEN.append(os.read(fd, 65536))
             except OSError: return
+
+SEEN = []
 
 def keys(s, wait=0.5):
     for ch in s:
@@ -88,5 +90,9 @@ try:
         if len(lines) > 1 and lines[-1] == '' and lines[-2] == '': fail.append(f'末尾に余分な空行: {name}')
 except KeyError as e:
     fail.append(f'できたはずのノートが無い: {e} {sorted(n)}')
+
+import re
+errs = sorted(set(re.findall(r'E\d{2,4}: [^\r\n\x1b]{0,60}', b''.join(SEEN).decode('utf-8', 'ignore'))))
+if errs: fail.append('画面に Vim のエラーが出た: ' + ' / '.join(errs[:3]))
 
 print('ok' if not fail else '\n'.join(fail))

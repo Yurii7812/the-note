@@ -14,7 +14,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   endif
   let l:st = tempname()
   let l:out = tempname()
-  let l:group = a:purpose ==# 'groupadd' >= 0
+  let l:group = a:purpose ==# 'groupadd'
   let l:multi = a:purpose ==# 'link'
   call system(join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
         \ a:mode, type(a:deep) == v:t_string ? a:deep : (a:deep ? 1 : 0), l:multi ? 1 : 0,
@@ -27,7 +27,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   \" 中へ・上へは、検索の文字を消してから
   let l:Move = {a -> 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' ' . a . ')+clear-query+' . l:list . '+' . l:head}
   let l:opts = ['--ansi', '--disabled', '--delimiter=\t', '--with-nth=4', '--print-query',
-        \ '--prompt=' . (a:purpose ==# 'groupadd' ? '分類先> ' : a:purpose ==# 'grouporg' ? '整理> ' : a:purpose ==# 'markpick' ? '印> ' : a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
+        \ '--prompt=' . (a:purpose ==# 'groupadd' ? '分類先> ' : a:purpose ==# 'markpick' ? '印> ' : a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
         \ '--color=hl:red:bold,hl+:red:bold,header:italic',
         \ '--preview=' . l:py . 'preview ' . shellescape(l:st) . ' {1} {2} {3} {q}',
         \ '--preview-window=right:50%:wrap:+{3}/2',

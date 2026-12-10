@@ -76,6 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/Yurii7812/the-note/main/install/boo
 
 - 起動コマンド `the-note`（`~/.local/bin`）・`~/.vimrc-the-note`・アプリのメニューを作る。
 - 足りないものは、インストーラーが OS のパッケージ管理（apt / dnf / pacman / zypper / brew）で入れる（確認してから。`--yes` で確認なし・`--no-system` で入れない）。入れるもの: Vim（`+terminal` `+popupwin`。Debian は vim-gtk3）・python3・git・fzf（OS に無ければ the-note 専用に `~/.local/share/the-note/fzf` へ取得）・ripgrep・クリップボード用の道具。Vim のプラグインは the-note 自身だけで、ほかのプラグインは要らない（ふだんの `~/.vimrc` は変えない）
+- **Vim プラグイン**: `~/.config/the-note/plugins` に 1 行ずつ書く（例: `tpope/vim-surround`・`#` から後ろは説明）。vim-plug が the-note 専用の場所（`~/.local/share/the-note/plug`・`plugged`）に入り、足りないものは the-note の起動時に自動で入る（次の起動から使える）。一覧は空で始まる。ふだんの `~/.vim` とは別
 - **ノート（vault）は入らない**。コードと設定だけ。ノートは別に持っていく（USB・rsync など）。`~/.vimrc` は読むが、変えない。この PC だけの追加設定は `~/.config/the-note/vimrc` に書く。
 
 ## 起動・更新

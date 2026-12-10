@@ -20,6 +20,37 @@ if filereadable(expand('~/.config/the-note/vimrc'))
   source ~/.config/the-note/vimrc
 endif
 
+" Vim プラグイン: ~/.config/the-note/plugins に 1 行ずつ書く（例: tpope/vim-surround。# から後ろは説明）。
+" vim-plug が the-note 専用の場所（~/.local/share/the-note/plug）に入り、足りないものは起動時に自動で入る。
+" ふだんの ~/.vim・~/.vimrc のプラグインとは別（空なら何もしない）
+let s:plugins = []
+let s:plug_file = expand('~/.config/the-note/plugins')
+if filereadable(s:plug_file)
+  for s:l in readfile(s:plug_file)
+    let s:l = trim(substitute(s:l, '#.*', '', ''))
+    if s:l !=# '' | call add(s:plugins, s:l) | endif
+  endfor
+endif
+if !empty(s:plugins)
+  let s:data = (empty($XDG_DATA_HOME) ? expand('~/.local/share') : $XDG_DATA_HOME) . '/the-note'
+  let s:plug_vim = s:data . '/plug/autoload/plug.vim'
+  if !filereadable(s:plug_vim) && executable('curl')
+    call mkdir(s:data . '/plug/autoload', 'p')
+    call system('curl -fsSLo ' . shellescape(s:plug_vim) . ' https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim')
+  endif
+  if filereadable(s:plug_vim)
+    execute 'set runtimepath^=' . fnameescape(s:data . '/plug')
+    call plug#begin(s:data . '/plugged')
+    for s:p in s:plugins
+      call plug#(s:p)
+    endfor
+    call plug#end()
+    autocmd VimEnter * if !empty(filter(copy(get(g:, 'plugs', {})), '!isdirectory(v:val.dir)')) | PlugInstall --sync | close | echom 'プラグインを入れました。次に起動したときから使えます' | endif
+  else
+    echohl WarningMsg | echom 'vim-plug を取得できませんでした（curl が要ります）。プラグインは使いません' | echohl None
+  endif
+endif
+
 " the-note として起動したときは、AI の入口（MCP）も開く（Vim を閉じると止まる）
 if get(g:, 'the_note_mcp', 1)
   autocmd VimEnter * call the_note#mcp#start()
