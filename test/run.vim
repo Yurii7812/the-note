@@ -565,6 +565,13 @@ execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:sid . '.md')
 call append(line('$'), [s:src])
 write
 call Ok(index(getline(1, '$'), s:fl[0]) >= 0 && index(getline(1, '$'), s:src) < 0, '保存でパスだけの行がリンクになる')
+" 取り込んだファイルのリンクの _ が、下の行の表示を壊さない
+call writefile(['# 色', '', '[教科書_稼ぎ方_x.html](attachments/教科書_稼ぎ方_x.html)', '', '下の文章'], g:the_note_dir . '/20001231235930.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20001231235930.md')
+syntax on
+setlocal filetype=markdown
+call the_note#syntax()
+call Ok(empty(synstack(5, 2)) && empty(synstack(4, 1)), 'ファイルリンクの下の行に装飾が漏れない: ' . string(map(synstack(5, 2), 'synIDattr(v:val, "name")')))
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

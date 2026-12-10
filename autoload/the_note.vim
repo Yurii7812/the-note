@@ -2172,19 +2172,23 @@ augroup END
 " ---------------------------------------------------------------- リンクの見た目
 
 highlight default TheNoteLink ctermfg=75 guifg=#5fafff
+highlight default link TheNoteFile TheNoteLink
 highlight default TheNoteURL ctermfg=75 cterm=NONE guifg=#5fafff gui=NONE
 highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax() abort
   if !s:is_note(expand('%:p')) | return | endif
-  for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail', 'TheNoteURL']
+  for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail', 'TheNoteURL', 'TheNoteFile', 'TheNoteFileTail']
     if hlexists(l:g) | silent! execute 'syntax clear' l:g | endif
   endfor
   execute 'syntax match TheNoteLink /\[[^\]]*\](' . s:id_pat . '\.md\%(#[^)]*\)\=)/'
         \ . ' contains=TheNoteLinkOpen,TheNoteLinkTail containedin=ALL'
   syntax match TheNoteLinkOpen /\[/ contained conceal
   execute 'syntax match TheNoteLinkTail /\](' . s:id_pat . '\.md\%(#[^)]*\)\=)/ contained conceal'
+  " 取り込んだファイルのリンク [名前.html](attachments/…): 名前の _ や * を Markdown の強調と見なさない
+  syntax match TheNoteFile /!\=\[[^\]]*\](attachments\/[^)]*)/ contains=TheNoteLinkOpen,TheNoteFileTail containedin=ALL
+  syntax match TheNoteFileTail /\](attachments\/[^)]*)/ contained conceal
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
   syntax match TheNoteURL /https\?:\/\/[^[:space:]<>()"']\+/ containedin=ALL contains=NONE
