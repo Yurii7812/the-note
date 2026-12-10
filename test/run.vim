@@ -455,6 +455,13 @@ call delete(s:st)
 call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
 call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gk', 'n') =~# 'link_here', 'リンク操作の g 系キー')
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
+" 11b. 印そのものがリンクなら、同じノートを印の下の down: に重ねない
+call writefile(['# 要約X', 'context:', '[まとめ印](20000101000099.md#まとめ印)', '', '要点'], g:the_note_dir . '/20000101000098.md')
+call writefile(['# 親Y', '', '本文', '', '### [まとめ印](20000101000098.md)', ''], g:the_note_dir . '/20000101000099.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000099.md')
+call the_note#rebuild()
+silent update
+call Ok(index(Body('20000101000099'), 'down:') < 0 || Body('20000101000099')[index(Body('20000101000099'), 'down:'):] !~# '20000101000098', 'リンク付き印は同じノートを下に重ねない: ' . string(Body('20000101000099')))
 " 12. リンク付き印の分類・移動と URL の表示
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
 call append(5, ['', '### [途中まとめ](' . s:a . '.md)', '', 'https://example.org/a_b_c', '普通の _italic_', ''])

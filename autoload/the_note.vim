@@ -404,8 +404,10 @@ function! s:put_mark_meta(lines, rel) abort
     let l:e = s:meta_end(a:lines, l:i)
     let l:r = get(a:rel, s:anchor_key(l:t), {})
     let l:block = []
+    " 印そのものがリンク（### [題](ID.md)）なら、そのノートを下の関係にも重ねて出さない
+    let l:own = s:links_in([trim(l:line[3:])])
     for l:kind in ['context', 'group', 'down', 'backlinks']
-      let l:ids = filter(copy(get(l:r, l:kind, [])), 's:exists(v:val)')
+      let l:ids = filter(copy(get(l:r, l:kind, [])), 's:exists(v:val) && index(l:own, v:val) < 0')
       if !empty(l:ids)
         let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), 's:link(v:val)')
       endif
