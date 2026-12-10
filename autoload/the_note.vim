@@ -1726,7 +1726,7 @@ function! the_note#link_selection(...) abort
     return
   endif
   call the_note#browse#start('visual', s:dir(), '*', 2, 0,
-        \ {'buf': bufnr('%'), 'query': trim(s:sel.text), 'self': s:here()})
+        \ {'buf': bufnr('%'), 'query': '', 'self': s:here()})
 endfunction
 
 function! s:link_selection_done(id) abort
