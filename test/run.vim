@@ -546,6 +546,13 @@ let s:r1 = readfile(g:the_note_dir . '/' . s:ra . '.md')
 let s:r2 = readfile(g:the_note_dir . '/' . s:rb . '.md')
 call Ok(index(s:r1, '[新しい名前！](' . s:ra . '.md#新しい名前)と[別名](' . s:ra . '.md#新しい名前)') >= 0, '自分のノートのリンクが新しい名前になる: ' . string(s:r1))
 call Ok(index(s:r2, '[新しい名前！](' . s:ra . '.md#新しい名前)') >= 0, '他のノートのリンクが新しい名前になる: ' . string(s:r2))
+" 見出しと関係の間の空行は詰める
+let s:gid = '20001231235940'
+call writefile(['# 空行', '', '### 印の話', '', 'down:', '[自己](' . s:sid . '.md)', '', '本文'], g:the_note_dir . '/' . s:gid . '.md')
+TheNoteRebuild
+let s:gl2 = readfile(g:the_note_dir . '/' . s:gid . '.md')
+call Ok(s:gl2[2] ==# '### 印の話' && s:gl2[3] !~# '^\s*$' || s:gl2[3] ==# '', '見出しの直後に空行がない（関係がなければ本文）: ' . string(s:gl2))
+call Ok(index(s:gl2, 'down:') < 0 || s:gl2[index(s:gl2, 'down:') - 1] =~# '^###', '関係の行は見出しの直下: ' . string(s:gl2))
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

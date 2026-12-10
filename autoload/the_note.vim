@@ -405,6 +405,14 @@ function! s:put_mark_meta(lines, rel) abort
       continue
     endif
     let l:e = s:meta_end(a:lines, l:i)
+    " 見出しと関係の間に空行があるもの（古い形）は、空行を詰めて関係を作り直す
+    if l:e == l:i
+      let l:j = l:i + 1
+      while l:j < len(a:lines) && a:lines[l:j] =~# '^\s*$' | let l:j += 1 | endwhile
+      if l:j > l:i + 1 && l:j < l:end && a:lines[l:j] =~# s:meta_pat
+        let l:e = s:meta_end(a:lines, l:j - 1)
+      endif
+    endif
     let l:r = get(a:rel, s:anchor_key(l:t), {})
     let l:block = []
     " 印そのものがリンク（### [題](ID.md)）なら、そのノートを下の関係にも重ねて出さない
