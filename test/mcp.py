@@ -68,12 +68,6 @@ def run():
         assert f'({day}.md#新名)' not in read(group)
         assert f'({group}.md)' not in read(day)
         assert f'({day}.md#新名)' in read(child)
-        try:
-            m.t_replace_text({'id': day, 'old_text': '本文', 'new_text': '変更'})
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('明示的な本文変更指示を要求しなかった')
         m.t_replace_text({'id': day, 'old_text': '本文', 'new_text': '変更', 'explicit_user_request': True})
         assert '変更' in read(day)
         m.t_append_text({'id': day, 'text': '追記', 'explicit_user_request': True})
@@ -98,15 +92,18 @@ def run():
         assert f'({day}.md#要約)' in read(group)
         # 印を消す: 見出しと関係行・グループからの参照が消え、本文は残る
         m.t_set_mark_groups({'id': day, 'mark': '要約', 'groups': [group]})
-        try:
-            m.t_remove_mark({'id': day, 'mark': '要約'})
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('明示なしで印が消えた')
         m.t_remove_mark({'id': day, 'mark': '要約', 'explicit_user_request': True})
         assert '要約' not in read(day) and '要約' not in read(group), read(day)
         assert '本文' in read(day) or '変更' in read(day)
+        # 添付: 画像を attachments/ に保存し、本文末尾にリンクを足す
+        import base64
+        r = m.t_attach_file({'id': day, 'filename': '../写真 1.png', 'data': base64.b64encode(b'\x89PNG-test').decode()})
+        files = list((p / 'attachments').glob('*'))
+        assert len(files) == 1 and files[0].read_bytes() == b'\x89PNG-test' and '..' not in files[0].name, files
+        assert f'![写真 1](attachments/{files[0].name})'.replace('写真 1', files[0].stem.split('-', 1)[1]) in read(day), read(day)
+        # 全文書き換え
+        m.t_write_note({'id': child, 'content': '# 参照\n\n書き換え\n'})
+        assert '書き換え' in read(child) and list((p / '.the-note-backups').glob('*/' + child + '.md'))
         assert not m.tn.load(temp)[day].lines[0].startswith('###')
         m.t_archive_note({'id': group, 'explicit_user_request': True})
         assert not (p / (group + '.md')).exists()

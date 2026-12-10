@@ -854,7 +854,7 @@ function! the_note#help() abort
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', '全体の検索（題・印・本文）'], ['go', 'このノートの印一覧'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
         \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gc', '印をグループに分類（その場で新しいグループも作れる）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'リンクを検索して追加（このノートの印も出る）'], ['gk', 'このノートの印へのリンク']]],
-        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['\v / \V', 'クリップボードから貼り付け'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm / gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -2037,7 +2037,46 @@ endfunction
 
 " ---------------------------------------------------------------- \v \V PC のクリップボードを貼る
 
+function! s:paste_image() abort
+  " クリップボードが画像なら、vault の attachments/ に保存してリンクを返す（無ければ ''）
+  let l:type = ''
+  if executable('wl-paste')
+    let l:types = systemlist('wl-paste --list-types 2>/dev/null')
+    let l:hit = filter(copy(l:types), 'v:val =~# "^image/"')
+    let l:type = empty(l:hit) ? '' : l:hit[0]
+    let l:cmd = 'wl-paste --type ' . shellescape(l:type) . ' 2>/dev/null'
+  elseif executable('xclip')
+    let l:types = systemlist('xclip -selection clipboard -t TARGETS -o 2>/dev/null')
+    let l:hit = filter(copy(l:types), 'v:val =~# "^image/"')
+    let l:type = empty(l:hit) ? '' : l:hit[0]
+    let l:cmd = 'xclip -selection clipboard -t ' . shellescape(l:type) . ' -o 2>/dev/null'
+  endif
+  if l:type ==# ''
+    return ''
+  endif
+  let l:ext = substitute(substitute(l:type, '^image/', '', ''), '[^a-z0-9].*', '', '')
+  let l:ext = l:ext ==# 'jpeg' ? 'jpg' : (l:ext ==# '' ? 'png' : l:ext)
+  let l:dir = the_note#vault#current() . '/attachments'
+  call mkdir(l:dir, 'p')
+  let l:name = strftime('%Y%m%d%H%M%S') . '.' . l:ext
+  call system(l:cmd . ' > ' . shellescape(l:dir . '/' . l:name))
+  if v:shell_error || getfsize(l:dir . '/' . l:name) <= 0
+    call delete(l:dir . '/' . l:name)
+    return ''
+  endif
+  return '![画像](attachments/' . l:name . ')'
+endfunction
+
 function! the_note#paste_clipboard(how) abort
+  let l:img = s:paste_image()
+  if l:img !=# ''
+    let l:save = [getreg('z'), getregtype('z')]
+    call setreg('z', l:img, 'v')
+    execute 'normal! "z' . a:how
+    call setreg('z', l:save[0], l:save[1])
+    echo '画像を保存しました: ' . l:img
+    return
+  endif
   if executable('wl-paste')
     let l:text = system('wl-paste --no-newline 2>/dev/null')
   elseif executable('xclip')
