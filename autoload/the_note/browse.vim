@@ -17,7 +17,8 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   let l:multi = a:purpose ==# 'link'
   call system(join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
         \ a:mode, type(a:deep) == v:t_string ? a:deep : (a:deep ? 1 : 0), l:multi ? 1 : 0,
-        \ shellescape(get(a:ctx, 'self', ''))]))
+        \ shellescape(get(a:ctx, 'self', '')),
+        \ shellescape(a:purpose ==# 'groupadd' ? 'groupadd' : (a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0) ? 'ownmarks' : ''))]))
   let l:py = s:py() . ' '
   let l:list = 'reload(' . l:py . 'list ' . shellescape(l:st) . ' {q})'
   let l:head = 'transform-header(' . l:py . 'header ' . shellescape(l:st) . ')'
@@ -25,7 +26,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   \" 中へ・上へは、検索の文字を消してから
   let l:Move = {a -> 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' ' . a . ')+clear-query+' . l:list . '+' . l:head}
   let l:opts = ['--ansi', '--disabled', '--delimiter=\t', '--with-nth=4', '--print-query',
-        \ '--prompt=' . (a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
+        \ '--prompt=' . (a:purpose ==# 'groupadd' ? '分類先> ' : a:purpose ==# 'markpick' ? '印> ' : a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
         \ '--color=hl:red:bold,hl+:red:bold,header:italic',
         \ '--preview=' . l:py . 'preview ' . shellescape(l:st) . ' {1} {2} {3} {q}',
         \ '--preview-window=right:50%:wrap:+{3}/2',
@@ -40,23 +41,26 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
         \ '--bind=left:' . l:Move('up'),
         \ '--bind=ctrl-l:' . l:Move('enter {2}'),
         \ '--bind=load:transform(' . l:py . 'focus ' . shellescape(l:st) . ')']
+  if a:purpose ==# 'groupadd' || a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0)
+    call filter(l:opts, 'v:val !~# "^--bind=\\%(tab\\|btab\\|ctrl-t\\|ctrl-d\\|ctrl-a\\|right\\|left\\|ctrl-l\\|load\\):"')
+  endif
   if l:multi | call extend(l:opts, ['--multi', '--bind=ctrl-space:toggle+down']) | endif
   if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
   let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
   let g:the_note_browse_cmd = l:cmd
   let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})
   let l:buf = term_start(['sh', '-c', l:cmd], {'hidden': 1, 'term_finish': 'close',
-        \ 'exit_cb': {j, s -> timer_start(20, {-> s:done(l:ctx)})}})
+        \ 'exit_cb': {j, status -> timer_start(20, {-> s:done(l:ctx, status)})}})
   call popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
         \ 'minheight': &lines * 8 / 10, 'maxheight': &lines * 8 / 10, 'border': [],
         \ 'borderchars': ['─', '│', '─', '│', '╭', '╮', '╯', '╰']})
 endfunction
 
-function! s:done(ctx) abort
+function! s:done(ctx, status) abort
   let l:lines = filereadable(a:ctx.out) ? readfile(a:ctx.out) : []
   call delete(a:ctx.out)
   call delete(a:ctx.st)
-  if empty(l:lines) | return | endif
+  if a:status == 130 || empty(l:lines) | return | endif
   let l:rows = map(l:lines[1:], 'split(v:val, "\t")[0:2]')
   call the_note#browse_done(a:ctx, l:lines[0], filter(l:rows, 'len(v:val) == 3'))
 endfunction

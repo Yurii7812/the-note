@@ -266,6 +266,8 @@ silent! update
 call writefile(['# index', '', 'down:', '[日記](' . s:group . '.md)'], g:the_note_dir . '/index.md')
 TheNoteIndex
 let s:g1 = s:mkgroup('G1')
+let s:topic = matchstr(Body(s:g1)[5], '\d\{14}')
+call Ok(index(Body('index'), '[トピックインデックス](' . s:topic . '.md)') >= 0, '分類の入口を作る')
 call Ok(Body(s:g1)[0:4] ==# ['---', 'type: group', '---', '# G1', 'group:'], '\g はグループ: ' . string(Body(s:g1)))
 call Ok(getline(1) ==# '# G1' && !&modified, 'YAML は画面に出ない: ' . getline(1))
 call setline(line('$') + 1, 'メモ')
@@ -288,7 +290,8 @@ TheNoteIndex
 call the_note#new_child(0, 'N1')
 stopinsert
 let s:n1 = expand('%:t:r')
-call Ok(Body('index')[3:8] ==# ['[日記](' . s:group . '.md)', '', '[G2](' . s:g2 . '.md)', '[G1](' . s:g1 . '.md)', '', '[N1](' . s:n1 . '.md)'], 'index: 日記・空行・グループ・ノート: ' . string(Body('index')))
+call Ok(index(Body('index'), '[日記](' . s:group . '.md)') >= 0 && index(Body('index'), '[トピックインデックス](' . s:topic . '.md)') >= 0, 'index は日記と分類の入口')
+call Ok(Body(s:topic)[-2:] ==# ['[G2](' . s:g2 . '.md)', '[G1](' . s:g1 . '.md)'], '分類グループはトピックインデックスの下で新しい順: ' . string(Body(s:topic)))
 call Ok(Body(s:n1)[1:2] ==# ['group:', '[index](index.md)'], 'グループの親は group:')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
 let s:s1 = s:mkgroup('S1')
@@ -333,9 +336,8 @@ call popup_clear()
 call the_note#journal()
 stopinsert
 let s:jid = expand('%:t:r')
-call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') . '-ジャーナリング', '\j の題: ' . getline(1))
-call Ok(getline(3) =~# strftime('%Y-%m-%d'), '\j は今日の日記の下: ' . string(getline(1, 4)))
-call append(line('$'), ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい'])
+call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j は日付ノートそのものを開く')
+call append(match(getline(1, '$'), '^$') + 1, ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい', ''])
 silent update
 call Ok(index(getline(1, '$'), '### りんごの理由') > 0 && index(getline(1, '$'), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(getline(1, '$')))
 let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
@@ -368,7 +370,7 @@ let s:deep = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
 call system(s:py . ' act ' . shellescape(s:st) . ' deep')
 let s:flat = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
 call Ok(s:deep =~# 'みかん' && s:deep !~# 'りんご', '小グループも含む・全文で絞る: ' . s:deep)
-call Ok(s:flat !~# 'みかん', '直下だけ: ' . s:flat)
+call Ok(s:flat =~# 'みかん', '日付ノートの印は直下にも出る: ' . s:flat)
 " gs / \l の通常検索では自分自身（印も含む）を出さない
 for s:mode in [0, 1, 2]
   call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' * ' . s:mode . ' 0 0 ' . s:jid)
@@ -415,7 +417,7 @@ call append(line('$'), '')
 silent write
 let s:gl = Body(s:g1)
 call Ok(index(s:gl, '[りんごの理由](' . s:jid . '.md#りんごの理由)') > index(s:gl, 'down:'), '保存しても残る: ' . string(s:gl))
-call Ok(index(s:ups_in_test(Body(s:jid)[0:4]), 'group:') < 0 && match(Body(s:jid)[0:4], s:g1) < 0, '元のノートはグループの子にならない: ' . string(Body(s:jid)[0:4]))
+call Ok(match(Body(s:jid)[0:4], s:g1) < 0, '元のノートは分類グループの子にならない: ' . string(Body(s:jid)[0:4]))
 call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': 1}, '', [['mark', s:jid, ML('みかん(の)話')]])
 call Ok(index(Body(s:g1), '[みかん(の)話](' . s:jid . '.md#みかんの話)') > index(Body(s:g1), 'down:'), 'グループで \l の印は down へ: ' . string(Body(s:g1)))
 let s:st = tempname()
@@ -489,20 +491,18 @@ call append(match(getline(1, '$'), '^$') + 1, ['移動時の自動保存', ''])
 TheNoteIndex
 call Ok(index(Body(s:a), '移動時の自動保存') >= 0, '移動時の自動保存')
 
-" 11. 日付ボード直下の「ジャーナリング」も開く（旧形式との重複は削除しない）
-TheNoteDiary
-call the_note#new_child(0, 'ジャーナリング')
-stopinsert
-let s:plain_journal = expand('%:t:r')
-call append(match(getline(1, '$'), '^$') + 1, ['既存のジャーナリング本文', ''])
-silent update
-let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
-TheNoteIndex
-call the_note#journal()
-call Ok(expand('%:t:r') ==# s:plain_journal, '\j は日付なしの既存ジャーナリングを優先')
-call Ok(index(getline(1, '$'), '既存のジャーナリング本文') >= 0, '\j は日付なしノートの本文を保つ')
-call Ok(len(glob(g:the_note_dir . '/*.md', 0, 1)) == s:journal_count && filereadable(g:the_note_dir . '/' . s:jid . '.md'), '\j は新規作成も既存の削除もしない')
-
+" 11. mg 専用の印検索、グループ名優先、全グループ検索
+let s:st = tempname()
+call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:jid . ' 1 0 0 "" ownmarks')
+let s:own = system(s:py . ' list ' . shellescape(s:st) . ' みかん')
+call Ok(s:own =~# 'みかん' && s:own !~# 'りんご', 'mg の印検索')
+call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' * 0 0 0 "" groupadd')
+let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
+call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
+call delete(s:st)
+call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
+call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gL', 'n') =~# 'link_here', 'リンク操作の g 系キー')
+call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>d', 'n')), 'gj は今日のジャーナリング、旧 d は廃止')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

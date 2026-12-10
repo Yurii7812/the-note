@@ -27,6 +27,7 @@ fi
 
 case "${1:-}" in
   --update) exec git -C "$DIR" pull --ff-only ;;
+  --migrate) shift; exec python3 "$DIR/bin/the-note-migrate" "$@" ;;
   --here)
     shift
     # 窓を開くために変えた環境変数を元に戻す

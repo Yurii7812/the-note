@@ -78,6 +78,10 @@ def t_read_manual(a):
     if os.path.exists(p):
         out.append(open(p, encoding='utf-8').read())
     out.append('\n'.join(m.lines) if m else '（AI向けマニュアルのノートがまだありません）')
+    if m:
+        for n in sorted(notes.values(), key=lambda n: n.id):
+            if m.id in n.parents and n.is_ai:
+                out.append('\n'.join(n.lines))
     return '\n\n'.join(out)
 
 

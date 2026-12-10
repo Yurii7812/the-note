@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Offline migration to one daily journal. Dry run by default; backup before applying."""
+import argparse
+import datetime
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import thenote as tn
+
+
+def raw_body(n):
+    start = n.head[1] if n.head != (0, 0) else next(
+        (i + 1 for i, line in enumerate(n.lines) if i >= n.ylen and line.startswith('# ')), n.ylen)
+    end = tn.tail_start(n.lines)
+    return n.lines[start:end]
+
+
+def mark_keys(lines):
+    return [tn.anchor_key(m.group(1)) for l in lines if (m := tn.MARK.match(l))]
+
+
+def migrate(v):
+    notes = tn.load(str(v))
+    if 'index' not in notes:
+        tn.write_lines(str(v / 'index.md'), ['# index', ''])
+        notes = tn.load(str(v))
+    diary = next((n.id for n in notes.values() if n.is_group and n.title == '日記'), None)
+    if diary is None:
+        diary = tn.create(str(v), notes, '日記', '', ['index'], {'type': 'group'})
+    notes = tn.load(str(v))
+    days = {}
+    for n in notes.values():
+        if not n.is_group and re.fullmatch(r'\d{4}-\d{2}-\d{2}', n.title):
+            if n.title in days:
+                raise ValueError(f'日付ノートが重複しています: {n.title}')
+            days[n.title] = n.id
+
+    def ensure_day(date):
+        if date not in days:
+            days[date] = tn.create(str(v), tn.load(str(v)), date, '', [diary], {})
+        return days[date]
+
+    def date_of(n):
+        return datetime.datetime.strptime(n.id[:8], '%Y%m%d').date().isoformat()
+
+    # First retain the journal bodies, then append former standalone notes by original date.
+    batches = {}
+    redirects = {}  # old ID -> (date note ID, optional heading for whole-note links)
+    group_entries = {}
+    ai_moves = []
+    manual = next((n for n in notes.values() if n.title == 'AI向けマニュアル'), None)
+
+    for n in sorted(notes.values(), key=lambda n: n.id):
+        if n.is_group or n.id in days.values() or n.title == 'AI向けマニュアル':
+            continue
+        if n.is_ai:
+            # Existing AI summaries stay separate; turn their old group membership into
+            # a journal entry pointing to the original AI output.
+            groups = [p for p in n.parents if p in notes and notes[p].is_group and p not in ('index', diary)]
+            if groups and n.title.endswith(' AI') and ('まとめ' in n.title or n.yaml.get('ai') == 'まとめ'):
+                d = ensure_day(date_of(n))
+                batches.setdefault(d, []).append((2, n, groups))
+            continue
+        parent_day = next((p for p in n.parents if p in days.values() and p not in n.anchors), None)
+        legacy = parent_day is not None and n.title in (
+            '日記', 'ジャーナリング', notes[parent_day].title + '-日記', notes[parent_day].title + '-ジャーナリング')
+        d = parent_day if legacy else ensure_day(date_of(n))
+        batches.setdefault(d, []).append((0 if legacy else 1, n, []))
+
+    for d, entries in batches.items():
+        day = tn.Note(str(v / (d + '.md')))
+        end = tn.tail_start(day.lines)
+        front, tail = day.lines[:end], day.lines[end:]
+        keys = set(mark_keys(raw_body(day)))
+        while front and not front[-1].strip():
+            front.pop()
+        for kind, n, ai_groups in sorted(entries, key=lambda x: (x[0], x[1].id)):
+            body = raw_body(n) if kind != 2 else [tn.link(notes, n.id)]
+            extra = mark_keys(body)
+            if keys.intersection(extra) or len(set(extra)) != len(extra):
+                raise ValueError(f'印の名前が重複しています: {day.title} / {n.title}。元データには変更していません。')
+            keys.update(extra)
+            heading = None
+            if kind != 0:
+                heading = n.title if kind == 1 else 'ここまでのまとめ：' + n.title
+                if tn.anchor_key(heading) in keys:
+                    heading += ' ' + n.id
+                keys.add(tn.anchor_key(heading))
+                front += ['', '### ' + heading]
+            while body and not body[0].strip():
+                body = body[1:]
+            while body and not body[-1].strip():
+                body = body[:-1]
+            if body:
+                front += ['', *body]
+            if kind == 2:
+                ai_moves.append((n.id, d, heading, ai_groups))
+                parents = ai_groups
+            else:
+                redirects[n.id] = (d, heading)
+                parents = [p for p in n.parents if p in notes and notes[p].is_group and p not in ('index', diary)]
+            if heading:
+                for p in parents:
+                    group_entries.setdefault(p, []).append(f'[{heading.replace("[", "").replace("]", "")}]({d}.md#{tn.anchor(heading)})')
+            print(f'{n.title} ({n.id}) → {day.title} ({d})' + (' [AIへのリンク]' if kind == 2 else ''))
+        tn.write_lines(day.path, front + ['', *tail])
+
+    # Replace references to moved notes (including old group links and mark anchors).
+    # The heading introduced for a standalone note is its new address.
+    for n in tn.load(str(v)).values():
+        if n.id in redirects:
+            continue
+        def replace(m):
+            if m.group(2) not in redirects:
+                return m.group(0)
+            target, heading = redirects[m.group(2)]
+            anchor = m.group(3) or (tn.anchor(heading) if heading else '')
+            label = m.group(1)
+            if not anchor and label == notes[m.group(2)].title:
+                label = tn.Note(str(v / (target + '.md'))).title
+            return f'[{label}]({target}.md' + ('#' + anchor if anchor else '') + ')'
+        new = []
+        for i, line in enumerate(n.lines):
+            m = tn.LINK.fullmatch(line.strip())
+            if m and m.group(2) in redirects and not m.group(3) and i >= tn.tail_start(n.lines):
+                target, heading = redirects[m.group(2)]
+                # The daily note's own old child entries are redundant, and group
+                # entries are rebuilt as explicit keyword references below.
+                if target == n.id or (n.is_group and heading):
+                    continue
+            new.append(tn.LINK.sub(replace, line))
+        if new != n.lines:
+            tn.write_lines(n.path, new)
+
+    for i in redirects:
+        (v / (i + '.md')).unlink()  # staging only; originals retained in backup
+
+    notes = tn.load(str(v))
+    for i, d, heading, groups in ai_moves:
+        n = notes[i]
+        parents = [p for p in n.parents if p not in groups and p != d] + [d]
+        head = tn.head_lines(notes, parents, {**n.anchors, d: (heading, tn.anchor(heading))})
+        lines = list(n.lines)
+        if n.head != (0, 0):
+            lines[n.head[0]:n.head[1]] = head
+        else:
+            k = next(k for k, l in enumerate(lines) if l.startswith('# '))
+            lines[k + 1:k + 1] = head + ['']
+        tn.write_lines(n.path, lines)
+    notes = tn.load(str(v))
+    for gid, entries in group_entries.items():
+        g = notes[gid]
+        lines = list(g.lines)
+        b = tn._back_at(lines)
+        pos = tn._down_at(lines, b)
+        if pos is None:
+            lines[b:b] = ['', 'down:', *reversed(entries), '']
+        else:
+            lines[pos + 1:pos + 1] = [*reversed(entries), '']
+        tn.write_lines(g.path, lines)
+
+    notes = tn.load(str(v))
+    roots = [n for n in notes.values() if n.is_group and n.title == 'トピックインデックス']
+    if len(roots) > 1:
+        raise ValueError('トピックインデックスが複数あります。先に区別してください。')
+    root = roots[0].id if roots else tn.create(str(v), notes, 'トピックインデックス', '', ['index'], {'type': 'group'})
+    notes = tn.load(str(v))
+    for n in notes.values():
+        if n.title == 'AI向けマニュアル' and 'index' in n.parents:
+            tn.set_parents(notes, n, [p for p in n.parents if p != 'index'])
+            print('AI向けマニュアル: index から独立（IDは変更しない）')
+        elif n.id != root and n.is_group and n.title != '日記' and 'index' in n.parents:
+            tn.set_parents(notes, n, list(dict.fromkeys(root if p == 'index' else p for p in n.parents)))
+            print(f'分類: {n.title} → トピックインデックス')
+    # Normalize the topic groups into two blocks: subgroups and references.
+    notes = tn.load(str(v))
+    for g in notes.values():
+        if not g.is_group or g.id in ('index', diary):
+            continue
+        b = tn._back_at(g.lines)
+        start = tn._down_at(g.lines, b)
+        if start is None:
+            continue
+        blocks = [[], []]
+        seen = set()
+        for line in g.lines[start + 1:b]:
+            if not line.strip():
+                continue
+            m = tn.LINK.fullmatch(line.strip())
+            if not m:
+                # Leave custom content untouched rather than guessing its meaning.
+                blocks = None
+                break
+            key = (m.group(2), tn.anchor_key(m.group(3)))
+            if key in seen:
+                continue
+            seen.add(key)
+            target = notes.get(m.group(2))
+            sub = target is not None and target.is_group and not m.group(3)
+            blocks[0 if sub else 1].append(line)
+        if blocks is not None:
+            merged = blocks[0] + ([''] if all(blocks) else []) + blocks[1]
+            tn.write_lines(g.path, g.lines[:start + 1] + merged + [''] + g.lines[b:])
+    notes = tn.load(str(v))
+    if manual and not any(n.title == 'ジャーナリング一本化・分類の最新運用 AI' for n in notes.values()):
+        tn.create(str(v), notes, 'ジャーナリング一本化・分類の最新運用 AI',
+                  '2026-12-10 利用者の最新決定。従来の記述と矛盾する場合はこちらを優先する。\n\n'
+                  '- 日付ノートそのものがジャーナリング。別の日記・予定ボード・ジャーナル子ノートは作らない。\n'
+                  '- 分類はトピックインデックスで行う。通常の記録は日付順のまま、印への参照を分類する。\n'
+                  '- グループは小グループと印が中心。新しいものを上に置く。まとめ専用の分類欄は作らない。\n'
+                  '- AIへの質問・回答・まとめは必要なときだけ独立したリンク先にする。AIは明示的な依頼がない限り分類しない。\n'
+                  '- AI向けマニュアルは分類Indexとは独立させる。\n',
+                  [manual.id], {'ai': '補足'})
+    return redirects
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--vault', type=Path)
+    p.add_argument('--apply', action='store_true')
+    args = p.parse_args()
+    vault = (args.vault or Path(tn.vault())).expanduser().resolve()
+    if not vault.is_dir():
+        p.error(f'vault が見つかりません: {vault}')
+    if args.apply:
+        print('the-note / Vim / AI の書き込みをすべて停止してから実行してください。')
+    original = {x.name: x.read_bytes() for x in vault.glob('*.md') if x.is_file()}
+    with tempfile.TemporaryDirectory(prefix='the-note-migration-') as temp:
+        stage = Path(temp)
+        for name, data in original.items():
+            (stage / name).write_bytes(data)
+        migrate(stage)
+        env = dict(os.environ, THE_NOTE_VAULT=str(stage))
+        subprocess.run(['vim', '-Nu', 'NONE', '-i', 'NONE', '-n', '-es',
+                        '--cmd', 'set rtp^=' + tn.ROOT.replace(' ', '\\ '),
+                        '--cmd', 'let g:the_note_dir=$THE_NOTE_VAULT',
+                        '-c', 'runtime plugin/the_note.vim', '-c', 'TheNoteRebuild', '-c', 'qa!'],
+                       env=env, stdin=subprocess.DEVNULL, check=True, timeout=120)
+        final = {x.name: x.read_bytes() for x in stage.glob('*.md') if x.is_file()}
+        changed = [name for name in sorted(original.keys() | final.keys()) if original.get(name) != final.get(name)]
+        print(f'変更対象: {len(changed)} ファイル')
+        if not args.apply:
+            print('確認のみ。適用するには --apply を付けて実行。')
+            return
+        now = {x.name: x.read_bytes() for x in vault.glob('*.md') if x.is_file()}
+        if now != original:
+            raise RuntimeError('移行準備中にノートが変更されました。アプリを閉じて再実行してください。')
+        if not changed:
+            print('移行済みです。')
+            return
+        backup = vault / '.the-note-backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        backup.mkdir(parents=True, exist_ok=False)
+        for name, data in original.items():
+            (backup / name).write_bytes(data)
+        print(f'バックアップ: {backup}')
+        try:
+            for name in changed:
+                if name in final:
+                    target = vault / name
+                    tmp = target.with_name(target.name + '.migration-tmp')
+                    tmp.write_bytes(final[name])
+                    os.replace(tmp, target)
+            for name in changed:
+                if name not in final:
+                    (vault / name).unlink()
+        except Exception:
+            for name in changed:
+                if name in original:
+                    shutil.copy2(backup / name, vault / name)
+                elif (vault / name).exists():
+                    (vault / name).unlink()
+            raise
+        print('移行完了。旧ノートの原本はバックアップにあります。')
+
+
+if __name__ == '__main__':
+    main()
