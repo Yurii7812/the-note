@@ -18,9 +18,9 @@ augroup the_note
   autocmd BufEnter *.md call the_note#panel_refresh()
 augroup END
 
-" \i と \d はどこからでも
+" \i と \j はどこからでも（\d は廃止）
+command! TheNoteManual call the_note#manual()
 nnoremap <silent> <Leader>i :TheNoteIndex<CR>
-nnoremap <silent> <Leader>d :TheNoteDiary<CR>
 nnoremap <silent> <Leader>j :call the_note#journal()<CR>
 nnoremap <silent> <Leader>o :call the_note#new_orphan()<CR>
 nnoremap <silent> <Leader>? :call the_note#help()<CR>
