@@ -377,6 +377,27 @@ call Ok(s:both =~# 'りんごの理由[^\n]*\n[^\n]*↳[^\n]*赤い理由', '探
 call delete(s:st)
 %bwipeout!
 
+" 8p. 印をグループに載せる（mg・グループで \l）
+call Ok(the_note#add_mark_to_group(s:g1, s:jid, 'りんごの理由') == 1, '印を載せる')
+call Ok(the_note#add_mark_to_group(s:g1, s:jid, 'りんごの理由') == 0, '同じ印は1つだけ')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
+call append(line('$'), '')
+silent write
+let s:gl = Body(s:g1)
+call Ok(index(s:gl, '[りんごの理由](' . s:jid . '.md#りんごの理由)') > index(s:gl, 'down:'), '保存しても残る: ' . string(s:gl))
+call Ok(index(s:ups_in_test(Body(s:jid)), 'group:') < 0 && match(Body(s:jid), s:g1) < 0, '元のノートはグループの子にならない: ' . string(Body(s:jid)[0:4]))
+call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': 1}, '', [['mark', s:jid, s:ml + 3]])
+call Ok(index(Body(s:g1), '[みかん(の)話](' . s:jid . '.md#みかんの話)') > index(Body(s:g1), 'down:'), 'グループで \l の印は down へ: ' . string(Body(s:g1)))
+let s:st = tempname()
+call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:g1 . ' 1 0')
+let s:gml = system(s:py . ' list ' . shellescape(s:st) . ' ""')
+call Ok(s:gml =~# 'みかん' && s:gml =~# 'りんごの理由', '探す画面でグループの印: ' . s:gml)
+call delete(s:st)
+%bwipeout!
+
+" 8q. YAML は二重にならない
+call Ok(len(filter(Body(s:g1), 'v:val ==# "---"')) == 2, 'YAML は1つ: ' . string(Body(s:g1)[0:8]))
+
 " 9. 作り直し: 壊した down を直す
 call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_note_dir . '/' . s:b . '.md')
 bufdo set nomodified

@@ -57,6 +57,7 @@ down:
 | `Ctrl+T` | 今の時刻（`14:05 `）を入れる |
 | `Ctrl+D`（インサート）/ `\D` | 今日の日付（`2026-12-10`）を入れる |
 | `zw` | 本文の一番下に移って書き始める |
+| `mg` | 印をグループに載せる（印の行で。無ければカーソルより上で一番近い印。グループを選ぶ・新しく作るもできる） |
 | `mx` | チェックボックス `- [ ]` ⇔ `- [x]`（無ければ付ける。ビジュアルで複数行も） |
 | `\v` / `\V` | PC のクリップボードを貼る（`p` / `P` と同じ向き） |
 | `gm` | 今のノートを指定のアプリで開く（`:TheNoteOpenApp アプリ` で決める。`default` で既定のアプリ） |
@@ -100,6 +101,7 @@ sh ~/the-note/install/install.sh
   - `Ctrl+L` 選んでいるグループ（やノート）の中へ / `Ctrl+H` 戻る
   - `Ctrl+D` 小グループの中も含める ⇔ 直下だけ / `Ctrl+A` 全部のノート
 - 印へのリンク `[文字](ID.md#印)` を Enter で開くと、その行へ飛ぶ。
+- **印をグループに載せる**: `mg`、またはグループを開いて `\l` で印を選ぶ。グループの down に `[印](ID.md#印)` が入り、ノートと同じく新しいものが上に並ぶ（元のノートはグループの子にならない）。探す画面でグループの中の印として出る。
 - **印の子**: `\n` → `m` で、印の子を作る。子の親の行は `[印](ID.md#印)`（印を指す）。元のノートの down にもふつうに出る。探す画面の「両方」では、印の下に `↳ 子` と出る。
 
 ## 置き場所（`\l` と `\p`）
@@ -142,7 +144,7 @@ the-note（`the-note` コマンドで起動した Vim）が動いている間だ
 - このPC: `http://127.0.0.1:47733/mcp/<鍵>`　外: `https://<ngrok のドメイン>/mcp/<鍵>`
 - 設定は `~/.config/the-note/mcp.json`（`token`・`port`・`ngrok.authtoken`・`ngrok.domain`。600）。ngrok の本体は `~/.local/share/the-note/bin/ngrok`。
 - `:TheNoteMcp` で動いているかと URL を出す。`:TheNoteMcpStart` / `:TheNoteMcpStop`。
-- 道具: read_manual / status / list_notes / read_note / search / create_note / add_parents / add_related / edit_ai_note / delete_ai_note / mark_done。利用者のノートは書き換えも削除もできない（親と「関連 AI:」の1行を足すことと、処理済みの印だけ）。
+- 道具: read_manual / status / list_notes / read_note / search / add_mark（印の文を1行差し込む）/ add_mark_to_group / create_note / add_parents / add_related / edit_ai_note / delete_ai_note / mark_done。利用者のノートは書き換えも削除もできない（印の文の1行・親・「関連 AI:」の1行を足すことと、処理済みの印だけ）。
 
 ## 試験
 

@@ -70,6 +70,24 @@ def hl(s, pos):
     return s
 
 
+def group_marks(notes, gid):
+    """グループの down に載せた印: [(ノート, 行, 印の文字)]"""
+    if gid not in notes:
+        return []
+    g = notes[gid]
+    downs = [k for k, l in enumerate(g.lines) if l == 'down:']
+    out = []
+    for l in g.lines[downs[-1] + 1:] if downs else []:
+        m = tn.LINK.search(l)
+        if m and m.group(3) and m.group(2) in notes:
+            n = notes[m.group(2)]
+            for k, t, _ in marks_of(n):
+                if anchor(t) == m.group(3):
+                    out.append((n, k, t))
+                    break
+    return out
+
+
 def children_map(notes):
     ch = {}
     for n in notes.values():
@@ -122,6 +140,12 @@ def do_list(s, q):
     for c in sorted(notes.values(), key=lambda n: n.id, reverse=True):
         for p, (_, an) in c.anchors.items():
             mark_kids.setdefault((p, an), []).append(c)
+    gm = group_marks(notes, s['scope']) if s['scope'] != '*' and mode else []
+    secs = {(n.id, k): sec for n, _, _ in gm for k, _, sec in marks_of(n)}
+    for n, k, t in sorted(gm, key=lambda x: (x[0].id, x[1]), reverse=True):
+        if (pos or neg) and not hit(secs.get((n.id, k), t), pos, neg):
+            continue
+        out.append(('mark', n.id, k, f'・{hl(t, pos)}  {DIM}{n.title}{OFF}'))
     for n in items:
         text = n.title + '\n' + '\n'.join(n.body)
         ms = list(reversed(marks_of(n))) if mode else []

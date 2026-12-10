@@ -210,7 +210,13 @@ endfunction
 
 function! s:downs_in(lines) abort
   let l:d = s:down_start(a:lines)
-  return l:d < 0 ? [] : s:links_in(a:lines[l:d :])
+  return l:d < 0 ? [] : s:links_in(filter(a:lines[l:d :], '!s:is_mark_link(v:val)'))
+endfunction
+
+" 印へのリンクだけの行（[文字](ID.md#印)）
+function! s:is_mark_link(line) abort
+  let l:m = matchlist(a:line, s:link_pat)
+  return !empty(l:m) && l:m[3] !=# ''
 endfunction
 
 " up: と down: を除いた本文
@@ -323,8 +329,8 @@ endfunction
 "   グループ → グループだけのかたまり（「まとめ一覧」「日記」だけのかたまりは除く）の先頭。
 "             無ければ、ノートのかたまりの上に新しいかたまりを作る
 "   ノート   → ノートのあるかたまり（最後のもの）の先頭。無ければ一番下に新しいかたまり
-function! s:place_new(tidy, id) abort
-  let l:link = s:link(a:id)
+function! s:place_new(tidy, id, ...) abort
+  let l:link = a:0 ? a:1 : s:link(a:id)
   let l:blocks = []
   let l:i = 0
   while l:i < len(a:tidy)
@@ -338,7 +344,7 @@ function! s:place_new(tidy, id) abort
     let l:i = l:j + 1
   endwhile
   let l:notes = filter(copy(l:blocks), 'v:val.notes')
-  if s:is_group(a:id)
+  if !a:0 && s:is_group(a:id)
     " グループを含むかたまり（まとめ一覧・日記だけのものは除く）の先頭。index ではマニュアルと同じかたまりでよい
     let l:gb = filter(copy(l:blocks), '!v:val.special && len(filter(copy(v:val.ids), "s:is_group(v:val)")) > 0')
     if !empty(l:gb)
@@ -378,10 +384,17 @@ endfunction
 function! s:arrange_down(old, children) abort
   let l:kept = []
   let l:have = []
+  let l:marks = {}
   for l:line in a:old
     let l:ids = s:links_in([l:line])
     if empty(l:ids)
       call add(l:kept, l:line)
+    elseif s:is_mark_link(l:line)
+      " グループに載せた印は、そのまま残す（同じものは1つに・元のノートが無ければ消す）
+      if s:exists(l:ids[0]) && !has_key(l:marks, l:line)
+        call add(l:kept, l:line)
+        let l:marks[l:line] = 1
+      endif
     elseif index(a:children, l:ids[0]) >= 0 && index(l:have, l:ids[0]) < 0
       call add(l:kept, substitute(l:line, s:link_pat, '\=s:link(submatch(2))', 'g'))
       call add(l:have, l:ids[0])
@@ -505,6 +518,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <Leader>D a<C-r>=strftime('%Y-%m-%d')<CR><Esc>
   nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
   nnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
+  nnoremap <buffer><silent> mg        :call the_note#mark_to_group()<CR>
   xnoremap <buffer><silent> mx        :call the_note#toggle_check()<CR>
   inoremap <buffer><expr>   <CR>      the_note#insert_cr()
   nnoremap <buffer><silent> <Leader>v :call the_note#paste_clipboard('p')<CR>
@@ -520,6 +534,7 @@ function! the_note#setup() abort
     autocmd BufWritePost <buffer> call s:yaml_take_out() | call s:after_write()
     autocmd BufLeave,FocusLost,CursorHold <buffer> call s:autosave()
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
+    autocmd FileChangedShellPost,BufEnter <buffer> call s:hide_yaml()
   augroup END
   call the_note#syntax()
   call s:hide_yaml()
@@ -782,7 +797,10 @@ endfunction
 
 " 先頭の YAML は画面から外して b:the_note_yaml に覚える（一切表示しない）。保存のときだけファイルに戻す。\y で出す・隠す
 function! s:full_lines(buf) abort
-  return getbufvar(a:buf, 'the_note_yaml', []) + getbufline(a:buf, 1, '$')
+  let l:lines = getbufline(a:buf, 1, '$')
+  " 読み直したばかりで YAML がバッファにあるときは、覚えている方を足さない
+  if s:yaml_len(l:lines[: 30]) > 0 | return l:lines | endif
+  return getbufvar(a:buf, 'the_note_yaml', []) + l:lines
 endfunction
 
 " 履歴に残さず、変更の印も変えずに、バッファの行を書き換える
@@ -805,7 +823,7 @@ endfunction
 
 function! s:yaml_put_back() abort
   let l:y = get(b:, 'the_note_yaml', [])
-  if empty(l:y) || get(b:, 'the_note_show_yaml', 0) | return | endif
+  if empty(l:y) || get(b:, 'the_note_show_yaml', 0) || s:yaml_len(getline(1, 30)) > 0 | return | endif
   let b:the_note_view = winsaveview()
   silent! undojoin
   call append(0, l:y)
@@ -1203,6 +1221,16 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     if l:q ==# '' || !(a:0 ? a:1 : s:ask_create(l:q)) | return | endif
     let l:rows = [['note', s:create(l:q, ''), 1]]
   endif
+  let l:self = expand('%:t:r')
+  if s:is_group(l:self) && l:self !=# 'index' && !empty(filter(copy(l:rows), 'v:val[0] ==# "mark"'))
+    " グループで印を選んだら、そのグループに載せる
+    silent! update
+    for l:r in filter(copy(l:rows), 'v:val[0] ==# "mark"')
+      call the_note#add_mark_to_group(l:self, l:r[1], s:mark_text(get(s:read(l:r[1]), l:r[2] - 1, '')))
+    endfor
+    call filter(l:rows, 'v:val[0] !=# "mark"')
+    if empty(l:rows) | return | endif
+  endif
   if !empty(filter(copy(l:rows), 'v:val[0] ==# "mark"'))
     " 印へのリンクは本文のこの下に入れる
     let l:at = s:link_anchor()
@@ -1211,6 +1239,59 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     return
   endif
   call s:place(map(copy(l:rows), 'v:val[1]'), a:0 > 1 ? a:2 : s:ask_where(len(l:rows)))
+endfunction
+
+" 印の行（無ければカーソルより上で一番近い印）。[行, 印の文字]
+function! s:mark_here() abort
+  let l:d = s:down_start(getline(1, '$'))
+  for l:n in range(min([line('.'), l:d < 0 ? line('$') : l:d]), 1, -1)
+    let l:t = s:mark_text(getline(l:n))
+    if l:t !=# '' && getline(l:n) !~# '^#' | return [l:n, l:t] | endif
+  endfor
+  return [0, '']
+endfunction
+
+" 印をグループに載せる（グループの down の、ノートのかたまりの先頭に [印](ID.md#印)）
+function! the_note#add_mark_to_group(group, id, text) abort
+  let l:line = '[' . substitute(a:text, '[][]', '', 'g') . '](' . a:id . '.md#' . s:anchor(a:text) . ')'
+  let l:lines = s:read(a:group)
+  if index(l:lines, l:line) >= 0 | return 0 | endif
+  let l:d = s:down_start(l:lines)
+  if l:d < 0
+    while !empty(l:lines) && l:lines[-1] =~# '^\s*$' | call remove(l:lines, -1) | endwhile
+    let l:lines += ['', 'down:']
+    let l:d = len(l:lines) - 1
+  endif
+  let l:tidy = l:lines[l:d + 1 :]
+  while !empty(l:tidy) && l:tidy[-1] =~# '^\s*$' | call remove(l:tidy, -1) | endwhile
+  call s:place_new(l:tidy, a:id, l:line)
+  call s:store(a:group, l:lines[: l:d] + l:tidy + [''])
+  return 1
+endfunction
+
+" mg  印をグループに載せる
+function! the_note#mark_to_group() abort
+  let [l:n, l:t] = s:mark_here()
+  if l:n == 0
+    echo '印がありません（行の最後に * で印）'
+    return
+  endif
+  let s:mg = {'id': expand('%:t:r'), 'text': l:t}
+  let l:groups = filter(reverse(s:all_ids()), 'v:val !=# "index" && s:is_group(v:val)')
+  call s:pick('「' . l:t . '」を載せるグループ: ', function('s:mark_to_group_done'), l:groups, {'create': 1})
+endfunction
+
+function! s:mark_to_group_done(g) abort
+  let l:g = a:g
+  if l:g ==# '+'
+    call s:ensure_index()
+    let l:g = s:create(trim(s:pk.query), 'index', 1)
+  endif
+  if the_note#add_mark_to_group(l:g, s:mg.id, s:mg.text)
+    echo '「' . s:mg.text . '」を ' . s:title(l:g) . ' に載せました'
+  else
+    echo 'もう載っています'
+  endif
 endfunction
 
 " \j  今日の日記の下に、ジャーナリングのノートを作る
