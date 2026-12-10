@@ -6,7 +6,7 @@ import re
 import sys
 
 LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md(?:#([^)]*))?\)')
-HEAD = re.compile(r'^(context|from|group|up):\s*$')
+HEAD = re.compile(r'^(context|from|group|up|backlinks):\s*$')
 MARK = re.compile(r'^###\s+(\S.*?)\s*$')
 
 
@@ -150,12 +150,18 @@ class Note:
         while i < len(self.lines) and (self.lines[i].startswith('# ') or self.lines[i] == '#' or not self.lines[i].strip()):
             i += 1
         self.head = (0, 0)
+        self.back_at = None
         if i < len(self.lines) and HEAD.match(self.lines[i]):
             j = i
             while j + 1 < len(self.lines) and self.lines[j + 1].strip() and self.lines[j + 1] != 'down:':
                 j += 1
-            self.parents = [m.group(2) for l in self.lines[i:j + 1] for m in LINK.finditer(l)]
-            self.anchors = {m.group(2): (m.group(1), m.group(3)) for l in self.lines[i:j + 1]
+            # backlinks: から先はバックリンク（親ではない）
+            ups = self.lines[i:j + 1]
+            self.back_at = next((k for k, l in enumerate(ups) if l == 'backlinks:'), None)
+            if self.back_at is not None:
+                ups = ups[:self.back_at]
+            self.parents = [m.group(2) for l in ups for m in LINK.finditer(l)]
+            self.anchors = {m.group(2): (m.group(1), m.group(3)) for l in ups
                             for m in LINK.finditer(l) if m.group(3)}
             self.head = (i, j + 1)
         # 本文（YAML・題・親・down を除く）
@@ -287,7 +293,8 @@ def set_parents(notes, n, parents, anchors=None):
     head = head_lines(notes, [p for p in parents if p in notes and p != n.id], n.anchors if anchors is None else anchors)
     lines = list(n.lines)
     if n.head != (0, 0):
-        lines[n.head[0]:n.head[1]] = head
+        keep = lines[n.head[0] + n.back_at:n.head[1]] if n.back_at is not None else []
+        lines[n.head[0]:n.head[1]] = head + keep
     else:
         t = next(k for k in range(n.ylen, len(lines)) if lines[k].startswith('#')) if any(
             l.startswith('#') for l in lines[n.ylen:]) else n.ylen - 1

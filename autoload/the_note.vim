@@ -122,7 +122,9 @@ endfunction
 " ファイルの最後の、プログラムが書く所: down:（子）と backlinks:（バックリンク。一番うしろ）
 function! s:back_start(lines) abort
   let l:i = len(a:lines) - 1
+  let l:r = s:up_range(a:lines)
   while l:i >= 0
+    if !empty(l:r) && l:i >= l:r[0] && l:i <= l:r[1] | return -1 | endif
     if a:lines[l:i] =~# '^backlinks:\s*$' && !s:in_meta(a:lines, l:i) | return l:i | endif
     let l:i -= 1
   endwhile
@@ -154,7 +156,19 @@ function! s:down_list(lines) abort
   return l:b < 0 ? a:lines[l:d + 1 :] : a:lines[l:d + 1 : l:b - 1]
 endfunction
 
+" ノートの見出しの中の backlinks: の行（無ければ -1）
+function! s:head_back(lines) abort
+  let l:r = s:up_range(a:lines)
+  if empty(l:r) | return -1 | endif
+  for l:i in range(l:r[0], l:r[1])
+    if a:lines[l:i] =~# '^backlinks:\s*$' | return l:i | endif
+  endfor
+  return -1
+endfunction
+
 function! s:backs_in(lines) abort
+  let l:h = s:head_back(a:lines)
+  if l:h >= 0 | return s:back_entries(a:lines[l:h + 1 : s:up_range(a:lines)[1]]) | endif
   let l:b = s:back_start(a:lines)
   return l:b < 0 ? [] : s:back_entries(a:lines[l:b + 1 :])
 endfunction
@@ -262,7 +276,7 @@ function! s:read_head(id) abort
   return filereadable(l:p) ? readfile(l:p, '', 30) : []
 endfunction
 
-let s:head_pat = '^\(context\|from\|group\|up\):\s*$'
+let s:head_pat = '^\(context\|from\|group\|up\|backlinks\):\s*$'
 
 " 親の見出しの範囲 [最初の見出しの行, 最後の行]（context: / group: / 旧 up: が続くかたまり）。
 " 題（と YAML・空行）の後にだけ置ける。無ければ []
@@ -310,7 +324,8 @@ function! s:head_anchors(lines) abort
   let l:d = {}
   let l:r = s:up_range(a:lines)
   if empty(l:r) | return l:d | endif
-  for l:line in a:lines[l:r[0] : l:r[1]]
+  let l:h = s:head_back(a:lines)
+  for l:line in a:lines[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1]
     let l:m = matchlist(l:line, s:link_pat)
     if !empty(l:m) && l:m[3] !=# ''
       let l:d[l:m[2]] = [l:m[1], l:m[3]]
@@ -324,6 +339,8 @@ function! s:with_ups(lines, ups) abort
   let l:lines = copy(a:lines)
   let l:head = s:head_lines(a:ups, s:head_anchors(a:lines))
   let l:r = s:up_range(l:lines)
+  let l:hb = s:head_back(l:lines)
+  if l:hb >= 0 | let l:head += l:lines[l:hb : l:r[1]] | endif
   if !empty(l:r)
     call remove(l:lines, l:r[0], l:r[1])
     if empty(l:head)
@@ -344,7 +361,9 @@ endfunction
 
 function! s:ups_in(lines) abort
   let l:r = s:up_range(a:lines)
-  return empty(l:r) ? [] : s:links_in(a:lines[l:r[0] : l:r[1]])
+  if empty(l:r) | return [] | endif
+  let l:h = s:head_back(a:lines)
+  return s:links_in(a:lines[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1])
 endfunction
 
 function! s:downs_in(lines) abort
@@ -411,7 +430,8 @@ function! s:mark_rel(id) abort
     let l:parts = []
     if l:c !=# a:id
       let l:r = s:up_range(l:cl)
-      let l:parts = [['down', empty(l:r) ? [] : l:cl[l:r[0] : l:r[1]]],
+      let l:h = s:head_back(l:cl)
+      let l:parts = [['down', empty(l:r) ? [] : l:cl[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1]],
             \ [s:is_group(l:c) ? 'group' : 'from', s:down_list(l:cl)]]
     endif
     for [l:kind, l:lines] in l:parts
@@ -561,7 +581,9 @@ endfunction
 " 親の見出しで id そのもの（印でなく）を指しているか
 function! s:plain_child(lines, id) abort
   let l:r = s:up_range(a:lines)
-  return !empty(l:r) && index(s:plain_links(a:lines[l:r[0] : l:r[1]]), a:id) >= 0
+  if empty(l:r) | return 0 | endif
+  let l:h = s:head_back(a:lines)
+  return index(s:plain_links(a:lines[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1]), a:id) >= 0
 endfunction
 
 function! s:find_by_title(title) abort
@@ -625,8 +647,9 @@ function! s:render(lines, children, ...) abort
     endfor
     let l:lines = s:with_ups(l:lines, l:ups)
   endif
+  let l:lines = s:put_backs(l:lines, map(copy(l:backs), 's:blink(v:val)'))
   let l:d = s:down_start(l:lines)
-  if l:d < 0 && empty(a:children) && empty(l:backs)
+  if l:d < 0 && empty(a:children)
     return l:lines
   endif
   let l:base = l:d < 0 ? l:lines : l:lines[: l:d - 1]
@@ -635,10 +658,6 @@ function! s:render(lines, children, ...) abort
   endwhile
   let l:down = s:arrange_down(s:down_list(l:lines), a:children)
   let l:out = empty(l:down) ? l:base : l:base + ['', 'down:'] + l:down
-  if !empty(l:backs)
-    while !empty(l:out) && l:out[-1] =~# '^\s*$' | call remove(l:out, -1) | endwhile
-    let l:out += ['', 'backlinks:'] + map(copy(l:backs), 's:blink(v:val)')
-  endif
   return l:out
 endfunction
 
@@ -654,6 +673,31 @@ function! s:rescue_tail(lines) abort
   let l:base = l:rest[: l:d - 1]
   while !empty(l:base) && l:base[-1] =~# '^\s*$' | call remove(l:base, -1) | endwhile
   return l:base + [''] + l:text + [''] + l:rest[l:d :]
+endfunction
+
+" バックリンクを、題のすぐ下（from:/group: の下）のかたまりに入れる。旧形（ファイルの最後）のものは外す
+function! s:put_backs(lines, entries) abort
+  let l:lines = copy(a:lines)
+  let l:t = s:back_start(l:lines)
+  if l:t >= 0
+    let l:lines = l:lines[: l:t - 1]
+    while !empty(l:lines) && l:lines[-1] =~# '^\s*$' | call remove(l:lines, -1) | endwhile
+  endif
+  let l:r = s:up_range(l:lines)
+  let l:hb = s:head_back(l:lines)
+  let l:blk = empty(a:entries) ? [] : ['backlinks:'] + a:entries
+  if l:hb >= 0
+    let l:alone = l:hb == l:r[0]
+    call remove(l:lines, l:hb, l:r[1])
+    if empty(l:blk) && l:alone && l:hb < len(l:lines) && l:lines[l:hb] =~# '^\s*$' | call remove(l:lines, l:hb) | endif
+    return extend(l:lines, l:blk, l:hb)
+  endif
+  if empty(l:blk) | return l:lines | endif
+  if !empty(l:r) | return extend(l:lines, l:blk, l:r[1] + 1) | endif
+  let l:ti = match(l:lines[: 40], '^#\( \|$\)')
+  let l:at = l:ti < 0 ? s:yaml_len(l:lines) : l:ti + 1
+  if l:at >= len(l:lines) || l:lines[l:at] !~# '^\s*$' | call add(l:blk, '') | endif
+  return extend(l:lines, l:blk, l:at)
 endfunction
 
 " 印: 「語*」の行は「### 語」に。印の上と下は空行で区切る。印へのリンクの # は記号なし・小文字・空白 - の形に
@@ -1848,9 +1892,7 @@ function! s:list_mark(group, id, text) abort
   let l:d = s:down_start(l:lines)
   let l:base = l:d < 0 ? l:lines : l:lines[: l:d - 1]
   while !empty(l:base) && l:base[-1] =~# '^\s*$' | call remove(l:base, -1) | endwhile
-  let l:backs = s:backs_in(l:lines)
-  call s:store(a:group, l:base + ['', 'down:'] + l:tidy
-        \ + (empty(l:backs) ? [] : ['', 'backlinks:'] + map(l:backs, 's:blink(v:val)')) + [''])
+  call s:store(a:group, l:base + ['', 'down:'] + l:tidy + [''])
   return 1
 endfunction
 
