@@ -56,18 +56,12 @@ keys(CR, 0.8)
 keys(':w' + CR)
 keys('gg\t' + CR)                   # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                        # ⌫ で戻る
-keys('gz', 1.2)                     # グループ整理の画面。新しい名前 → 一番上の「＋」で作る
-keys('分類X', 1.0)
-keys(CR, 1.0)
-keys(':w' + CR, 0.5)
-keys('gz', 1.2)                     # もう一つ作って、Tab で選び → Ctrl+O で移す → 移す先を選ぶ
-keys('分類Y', 1.0)
-keys(CR, 1.0)
-keys('gz', 1.2)
-keys('\t', 0.6)                     # いちばん上（新しい 分類Y）を選ぶ
-keys('\x0f', 2.0)                   # Ctrl+O: 移す先を選ぶ画面へ
-keys('分類X', 1.0)                   # 移す先を名前で探す（一番上に分類X）
-keys(CR, 1.5)
+keys('gz', 1.5)                     # グループの木（テキスト）。最後に1行足して :w で作る
+keys('Go分類X' + ESC, 2.0)
+keys(':w' + CR, 1.5)
+keys('o  分類Y' + ESC, 2.0)          # 字下げ＝分類X の下の小グループ
+keys(':w' + CR, 1.5)
+keys(':bd!' + CR, 0.5)
 keys('gj', 1.0)                     # 今日のノートを入力状態で開く
 keys('末尾の追記' + ESC, 0.5)
 keys(':qa!' + CR, 1)

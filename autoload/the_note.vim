@@ -1153,7 +1153,7 @@ function! the_note#new_from_selection() abort
   call the_note#link_selection_apply('+', trim(s:sel.text), 'd')
 endfunction
 
-" このノートの印から選ぶ（カーソルの話の印＝カーソルの行かそれより下で一番近い印が先頭）
+" このノートの印から選ぶ（カーソルより上で一番近い印が先頭）
 function! s:pick_mark() abort
   let l:marks = []
   let l:near = -1
@@ -1162,14 +1162,13 @@ function! s:pick_mark() abort
     let l:t = s:mark_text(getline(l:n))
     if l:t !=# ''
       call add(l:marks, [string(l:n), '・' . l:t])
-      if l:n >= line('.') && l:near < 0 | let l:near = len(l:marks) - 1 | endif
+      if l:n <= line('.') | let l:near = len(l:marks) - 1 | endif
     endif
   endfor
   if empty(l:marks)
-    echo 'このノートに印がありません（話のあとの行に 語* で印）'
+    echo 'このノートに印がありません（行の最後に * で印）'
     return
   endif
-  if l:near < 0 | let l:near = len(l:marks) - 1 | endif
   let l:items = reverse(copy(l:marks))
   if l:near >= 0
     call filter(l:items, 'v:val[0] !=# l:marks[l:near][0]')
@@ -1511,10 +1510,6 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     endif
     return
   endif
-  if a:ctx.purpose ==# 'grouporg'
-    if type(get(a:ctx, 'result', v:null)) == v:t_dict | call s:org_do(a:ctx.result) | endif
-    return
-  endif
   if a:ctx.purpose ==# 'open'
     if empty(l:rows) | return | endif
     let [l:kind, l:id, l:lnum] = l:rows[0]
@@ -1561,16 +1556,10 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
   call s:place(map(copy(l:rows), 'v:val[1]'), 'h')
 endfunction
 
-" カーソルのある話の印。印は本文のあとに来るので、カーソルの行かそれより下で一番近い印
-" （最後の印より下なら、一番近い上の印）。[行, 印の文字]
+" 印の行（無ければカーソルより上で一番近い印）。[行, 印の文字]
 function! s:mark_here() abort
   let l:d = s:down_start(getline(1, '$'))
-  let l:last = min([line('$'), l:d < 0 ? line('$') : l:d])
-  for l:n in range(line('.'), l:last)
-    let l:t = s:mark_text(getline(l:n))
-    if l:t !=# '' && !s:in_meta(getline(1, '$'), l:n - 1) | return [l:n, l:t] | endif
-  endfor
-  for l:n in range(min([line('.'), l:last]), 1, -1)
+  for l:n in range(min([line('.'), l:d < 0 ? line('$') : l:d]), 1, -1)
     let l:t = s:mark_text(getline(l:n))
     if l:t !=# '' | return [l:n, l:t] | endif
   endfor
@@ -1613,31 +1602,54 @@ endfunction
 
 function! the_note#groups() abort
   call s:autosave()
-  call the_note#browse#start('grouporg', s:dir(), 'index', 0, 0, {'buf': bufnr('%')})
+  silent! wall
+  let l:dir = s:dir()
+  let l:bin = 'python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' org ' . shellescape(l:dir) . ' '
+  let l:text = systemlist(l:bin . 'tree-dump')
+  silent! execute 'edit ' . fnameescape('the-note-groups')
+  setlocal buftype=acwrite bufhidden=wipe noswapfile nobuflisted filetype=thenotegroups
+  setlocal expandtab shiftwidth=2 softtabstop=2 nowrap
+  let b:the_note_dir = l:dir
+  silent %delete _
+  call setline(1, l:text)
+  setlocal nomodified
+  syntax match Comment /^#.*/
+  syntax match Ignore /〔\d\{14}〕/
+  augroup the_note_groups
+    autocmd! * <buffer>
+    autocmd BufWriteCmd <buffer> call s:groups_write()
+  augroup END
+  call cursor(4, 1)
 endfunction
 
-" org の呼び出し。成功なら最後の行（作ったときは ID）を返す。失敗なら ''
-function! s:org_run(args) abort
-  silent! wall
-  let l:cmd = 'python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' org ' . shellescape(s:dir()) . ' '
-        \ . join(map(copy(a:args), 'shellescape(v:val)'), ' ')
-  let l:out = systemlist(l:cmd)
+function! s:groups_write() abort
+  let l:bin = 'python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' org ' . shellescape(b:the_note_dir) . ' '
+  let l:tmp = tempname()
+  call writefile(getline(1, '$'), l:tmp)
+  let l:out = systemlist(l:bin . 'tree-apply ' . shellescape(l:tmp))
+  let l:ask = filter(copy(l:out), 'v:val =~# "^ASK "')
+  if !empty(l:ask)
+    if input('消えたグループを解体する？（子と印は親へ）: ' . l:ask[0][4:] . '  y で実行: ') ==# 'y'
+      let l:out = systemlist(l:bin . 'tree-apply ' . shellescape(l:tmp) . ' yes')
+    else
+      redraw | echo '反映しませんでした' | call delete(l:tmp) | return
+    endif
+    redraw
+  endif
+  call delete(l:tmp)
   let l:err = filter(copy(l:out), 'v:val =~# "^ERR "')
-  let l:msg = filter(copy(l:out), 'v:val =~# "^MSG "')
-  let l:id = filter(copy(l:out), 'v:val =~# "^\\d\\{14}$"')
-  silent! checktime
   if !empty(l:err)
     echohl ErrorMsg | echo l:err[0][4:] | echohl None
-    return ''
+    return
   endif
-  if empty(l:msg)
-    echohl ErrorMsg | echo '失敗しました: ' . join(l:out, ' ') | echohl None
-    return ''
-  endif
-  " 開いている画面を読み直す
-  if filereadable(expand('%:p')) | silent! edit | else | silent! edit index | endif
-  echo l:msg[0][4:]
-  return empty(l:id) ? 'ok' : l:id[0]
+  let l:msg = filter(copy(l:out), 'v:val =~# "^MSG "')
+  let l:pos = line('.')
+  silent %delete _
+  call setline(1, systemlist(l:bin . 'tree-dump'))
+  call cursor(min([l:pos, line('$')]), 1)
+  setlocal nomodified
+  silent! checktime
+  echo empty(l:msg) ? '失敗しました: ' . join(l:out, ' ') : l:msg[0][4:]
 endfunction
 
 let s:root_dir = expand('<sfile>:p:h:h')
@@ -1645,36 +1657,7 @@ function! s:root() abort
   return s:root_dir
 endfunction
 
-" 整理の画面で決まった操作を行う（r: {op, ids, ...}）
-function! s:org_do(r) abort
-  let l:ids = join(a:r.ids, ',')
-  let l:names = join(map(copy(a:r.ids), 's:title(v:val)'), '、')
-  let l:op = a:r.op
-  if l:op ==# 'move' && has_key(a:r, 'new')
-    if a:r.new !=# '' | call s:org_run(['make', l:ids, a:r.new, a:r.parent]) | endif
-  elseif l:op ==# 'move'
-    call s:org_run(['move', l:ids, a:r.target])
-  elseif l:op ==# 'merge'
-    call s:org_run(['merge', l:ids, a:r.target])
-  elseif l:op ==# 'make'
-    if trim(a:r.q) ==# ''
-      echohl WarningMsg | echo '新しいグループの名前を打ってから Ctrl+N（または一番上の ＋ で作れます）' | echohl None
-    else
-      call s:org_run(['make', l:ids, trim(a:r.q), a:r.scope])
-    endif
-  elseif l:op ==# 'root'
-    call s:org_run(['root', l:ids])
-  elseif l:op ==# 'dissolve'
-    if input('「' . l:names . '」を解体する？（子と印は親へ）  y で実行: ') ==# 'y'
-      call s:org_run(['dissolve', l:ids])
-    endif
-    redraw
-  elseif l:op ==# 'rename'
-    let l:name = trim(input('新しい題: ', s:title(a:r.ids[0])))
-    redraw
-    if l:name !=# '' | call s:org_run(['rename', a:r.ids[0], l:name]) | endif
-  endif
-endfunction
+
 
 function! s:topic_root() abort
   call s:ensure_index()

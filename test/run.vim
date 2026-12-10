@@ -288,7 +288,7 @@ call the_note#journal()
 stopinsert
 let s:jid = expand('%:t:r')
 call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j は日付ノートそのものを開く')
-call append(match(getline(1, '$'), '^$') + 1, ['あかいから', 'りんごの理由*', '', 'すっぱい', 'みかん(の)話*', ''])
+call append(match(getline(1, '$'), '^$') + 1, ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい', ''])
 silent update
 call Ok(index(getline(1, '$'), '### りんごの理由') > 0 && index(getline(1, '$'), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(getline(1, '$')))
 let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
@@ -320,7 +320,7 @@ call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_d
 let s:deep = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
 call system(s:py . ' act ' . shellescape(s:st) . ' deep')
 let s:flat = system(s:py . ' list ' . shellescape(s:st) . ' すっぱい')
-call Ok(s:deep =~# 'みかん', '小グループも含む・周辺の文章（上下）でも探す: ' . s:deep)
+call Ok(s:deep =~# 'みかん' && s:deep !~# 'りんご', '小グループも含む・周辺の文章（上下）でも探す: ' . s:deep)
 call Ok(s:flat =~# 'みかん', '日付ノートの印は直下にも出る: ' . s:flat)
 " gs / \l の通常検索では自分自身（印も含む）を出さない
 for s:mode in [0, 1, 2]

@@ -106,5 +106,37 @@ with tempfile.TemporaryDirectory() as v:
     if not os.path.isdir(os.path.join(v, '.the-note-backups')):
         fail.append('バックアップがない')
 
+    # ---- 木のテキスト（gz）: 複数所属・新規・改名・解体 ----
+    v2 = tempfile.mkdtemp(dir=os.environ.get('TMPDIR'))
+    w(v2, 'index', '# index\n\ndown:\n')
+    w(v2, '20260101000001', G('歴史', ('index', 'index')))
+    w(v2, '20260101000003', G('中世', ('index', 'index')))
+    w(v2, '20260101000005', G('哲学', ('index', 'index')))
+    dump = subprocess.run(['python3', '-I', B, 'org', v2, 'tree-dump'], capture_output=True, text=True).stdout
+    if len([l for l in dump.splitlines() if not l.startswith('#')]) != 3:
+        fail.append(f'木の書き出し: {dump}')
+    line = {x.split('  〔')[0]: x for x in dump.splitlines() if '〔' in x}
+    tf = os.path.join(v2, 't.txt')
+
+    def apply(text, *extra):
+        open(tf, 'w').write(text)
+        c = subprocess.run(['python3', '-I', B, 'org', v2, 'tree-apply', tf, *extra], capture_output=True, text=True)
+        return c.returncode, c.stdout
+    c, o = apply('\n'.join([line['歴史'], '  ' + line['中世'], '  古代', line['哲学'], '  ' + line['中世']]) + '\n')
+    mid = r(v2, '20260101000003')
+    if c or '[歴史](20260101000001.md)' not in mid or '[哲学](20260101000005.md)' not in mid:
+        fail.append(f'複数所属にできる: {o} {mid}')
+    if not any('# 古代' in open(os.path.join(v2, f)).read() for f in os.listdir(v2) if f.endswith('.md')):
+        fail.append('新しい行でグループができる')
+    c, o = apply('\n'.join([line['歴史'], '  ' + line['中世'], line['哲学']]).replace('哲学  ', '思想  ') + '\n')
+    if not o.startswith('ASK '):
+        fail.append(f'消えたグループは確認を求める: {o}')
+    c, o = apply('\n'.join([line['歴史'], '  ' + line['中世'], line['哲学'].replace('哲学', '思想')]) + '\n', 'yes')
+    if c or '# 思想' not in r(v2, '20260101000005') or '[哲学]' in r(v2, '20260101000005') or '[歴史](20260101000001.md)' not in r(v2, '20260101000003') or '[哲学](' in r(v2, '20260101000003'):
+        fail.append(f'改名と解体と所属の整理: {o} {r(v2, "20260101000003")}')
+    c, o = apply('\n'.join([line['歴史'], '  ' + line['中世'], '    ' + line['歴史']]) + '\n', 'yes')
+    if not c:
+        fail.append('自分の中に入る並びは断る')
+
 print('ok' if not fail else '\n'.join(fail))
 sys.exit(0 if not fail else 1)

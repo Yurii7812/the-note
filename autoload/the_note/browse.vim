@@ -14,7 +14,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   endif
   let l:st = tempname()
   let l:out = tempname()
-  let l:group = index(['groupadd', 'grouporg'], a:purpose) >= 0
+  let l:group = a:purpose ==# 'groupadd' >= 0
   let l:multi = a:purpose ==# 'link'
   call system(join([s:py(), 'init', shellescape(l:st), shellescape(a:vault), shellescape(a:scope),
         \ a:mode, type(a:deep) == v:t_string ? a:deep : (a:deep ? 1 : 0), l:multi ? 1 : 0,
@@ -47,18 +47,6 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   elseif a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0)
     call filter(l:opts, 'v:val !~# "^--bind=\\%(tab\\|btab\\|ctrl-t\\|ctrl-d\\|ctrl-a\\|right\\|left\\|ctrl-l\\|load\\):"')
   endif
-  if a:purpose ==# 'grouporg'
-    " 整理の画面: 選ぶ・操作はこの画面の中のキーで（Enter / Esc は状態を見て python が決める）
-    let l:Toggle = 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' toggle {2})+' . l:list . '+' . l:head
-    let l:End = {op -> 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' opend ' . op . ' {2} {q})+accept'}
-    call extend(l:opts, [
-          \ '--bind=tab:' . l:Toggle, '--bind=ctrl-space:' . l:Toggle,
-          \ '--bind=ctrl-o:' . l:Move('opstart move {2}'), '--bind=ctrl-g:' . l:Move('opstart merge {2}'),
-          \ '--bind=ctrl-n:' . l:End('make'), '--bind=ctrl-r:' . l:End('rename'),
-          \ '--bind=ctrl-x:' . l:End('dissolve'), '--bind=ctrl-u:' . l:End('root'),
-          \ '--bind=enter:transform(' . l:py . 'key ' . shellescape(l:st) . ' enter {1} {2} {q})',
-          \ '--bind=esc:transform(' . l:py . 'key ' . shellescape(l:st) . ' esc)'])
-  endif
   if l:multi | call extend(l:opts, ['--multi', '--bind=ctrl-space:toggle+down']) | endif
   if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
   let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
@@ -74,13 +62,6 @@ endfunction
 function! s:done(ctx, status) abort
   let l:lines = filereadable(a:ctx.out) ? readfile(a:ctx.out) : []
   call delete(a:ctx.out)
-  " 整理の画面は、python が決めた操作の結果を状態から受け取る
-  if get(a:ctx, 'purpose', '') ==# 'grouporg' && filereadable(a:ctx.st)
-    try
-      let a:ctx.result = get(json_decode(join(readfile(a:ctx.st), '')), 'result', v:null)
-    catch
-    endtry
-  endif
   call delete(a:ctx.st)
   if a:status == 130 || empty(l:lines) | return | endif
   let l:rows = map(l:lines[1:], 'split(v:val, "\t")[0:2]')

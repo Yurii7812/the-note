@@ -52,8 +52,8 @@ def run():
         except ValueError:
             pass
         else:
-            raise AssertionError('mark_after なしで利用者のノートの下に作れてしまった')
-        m.t_create_note({'title': '会話', 'body': '要点', 'parents': [day], 'ai_kind': 'まとめ', 'mark_after': '本文'})
+            raise AssertionError('mark_before なしで利用者のノートの下に作れてしまった')
+        m.t_create_note({'title': '会話', 'body': '要点', 'parents': [day], 'ai_kind': 'まとめ', 'mark_before': '本文'})
         made = [x for x in m.tn.load(temp).values() if x.title == '会話 AI'][0]
         assert f'### [会話 AI]({made.id}.md)' in read(day), read(day)
         assert read(day).count(f'({made.id}.md)') == 1, read(day)
@@ -83,7 +83,7 @@ def run():
         write(target, f'# まとめ\ncontext:\n[まとめ印]({day}.md#まとめ印)\n\n要点\n')
         m.t_append_text({'id': day, 'text': '追加本文', 'explicit_user_request': True})
         m.t_add_mark({'id': day, 'before': '追加本文', 'text': 'まとめ印'})
-        m.t_replace_text({'id': day, 'old_text': '追加本文', 'new_text': f'追加本文\n\n[まとめ]({target}.md)', 'explicit_user_request': True})
+        m.t_replace_text({'id': day, 'old_text': '追加本文', 'new_text': f'[まとめ]({target}.md)\n\n追加本文', 'explicit_user_request': True})
         m.t_set_parents({'id': target, 'parents': [day], 'parent_marks': {day: 'まとめ印'}})
         m.t_set_mark_groups({'id': day, 'mark': 'まとめ印', 'groups': [group]})
         m.t_rename_mark({'id': day, 'mark': 'まとめ印', 'title': f'[まとめ]({target}.md)', 'deduplicate': True})

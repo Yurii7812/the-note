@@ -34,7 +34,7 @@ def save_state(p, s):
 
 
 def marks_of(n):
-    """[(行番号 1 から, 印の文, 周辺の文)]。印は本文のあとに来て、手前の本文を指す。
+    """[(行番号 1 から, 印の文, 周辺の文)]。印は本文の上に来て、下の本文を指す。
     探すときの周辺は上下両方（前の印のあと〜次の印の手前）"""
     end = tn.tail_start(n.lines)
     start = n.head[1] if n.head != (0, 0) else next(
@@ -773,8 +773,137 @@ def org_rename(v, i, title):
     return f'「{n.title}」を「{title}」に改名しました'
 
 
+TREE_HELP = [
+    '# グループの木。字下げ＝所属。:w で反映（直す前に .the-note-backups へ写しを取る）',
+    '# 移す＝行ごと字下げの位置を変える ／ 複数所属＝同じ行を別の親の下にも書く ／ 改名＝題を直す',
+    '# 新しい＝〔〕なしで題だけ書く ／ 行を全部消す＝解体（子と印は親へ） ／ 一番上は字下げなし',
+]
+
+
+def org_tree_dump(v):
+    notes = tn.load(v)
+    ch = children_map(notes)
+    out = list(TREE_HELP)
+    seen = set()
+
+    def walk(i, depth, path):
+        for c in sorted(ch.get(i, []), reverse=True):
+            g = notes.get(c)
+            if not g or not g.is_group or c in path or g.title in HIDDEN_GROUPS:
+                continue
+            out.append('  ' * depth + f'{g.title}  〔{c}〕')
+            if c not in seen:   # 中身は最初の所にだけ書く（同じグループの2回目は行だけ）
+                seen.add(c)
+                walk(c, depth + 1, path | {c})
+    walk('index', 0, {'index'})
+    return out
+
+
+def org_tree_parse(notes, text):
+    import re
+    ents, stack = [], []   # ents: (題, id|None, 親の行の添字|None)
+    for raw in text.splitlines():
+        if not raw.strip() or raw.lstrip().startswith('#'):
+            continue
+        ind = len(raw) - len(raw.lstrip(' \t'))
+        depth = len(raw[:ind].replace('\t', '  ')) // 2
+        body = raw.strip()
+        m = re.match(r'^(.*?)\s*〔(\d{14})〕$', body)
+        title, gid = (m.group(1).strip(), m.group(2)) if m else (body, None)
+        if gid and (gid not in notes or not notes[gid].is_group):
+            raise OrgError(f'知らないグループです: {title}')
+        if not title or any(c in title for c in '[]'):
+            raise OrgError(f'題が使えません: {body}')
+        while len(stack) > depth:
+            stack.pop()
+        if len(stack) < depth:
+            raise OrgError(f'字下げが深すぎます: {body}')
+        ents.append((title, gid, stack[-1] if stack else None))
+        stack.append(len(ents) - 1)
+    return ents
+
+
+def org_tree_apply(v, text, yes=False):
+    notes = tn.load(v)
+    ents = org_tree_parse(notes, text)
+    shown = {e[1] for e in ents if e[1]}
+    missing = [i for i, n in notes.items() if n.is_group and i != 'index' and i not in shown and n.title not in HIDDEN_GROUPS]
+    if missing and not yes:
+        print('ASK ' + '、'.join(notes[i].title for i in missing))
+        return None
+    # 新しいグループ（同じ題は1つ）。作るのは後で、まず希望の親を集める
+    new_titles = []
+    for t, g, _ in ents:
+        if not g and t not in new_titles:
+            new_titles.append(t)
+    key = lambda e: e[1] or ('new:' + e[0])  # noqa: E731
+    want = {}
+    for t, g, par in ents:
+        k = g or 'new:' + t
+        want.setdefault(k, [])
+        pk = 'index' if par is None else key(ents[par])
+        if pk not in want[k]:
+            want[k].append(pk)
+    # 自分の下に入る（輪）を禁止
+    def up(k, seen):
+        for p in want.get(k, []):
+            if p == 'index':
+                continue
+            if p in seen:
+                return k
+            r = up(p, seen | {p})
+            if r:
+                return r
+        return None
+    for k in want:
+        if up(k, {k}):
+            name = notes[k].title if k in notes else k[4:]
+            raise OrgError(f'「{name}」が自分の中に入っています')
+    org_backup(v, notes.keys(), notes)
+    msgs = []
+    if missing:
+        for i in missing:
+            cur = tn.load(v)
+            if i in cur:
+                org_absorb(v, cur, i, [p for p in cur[i].parents if p in cur] or ['index'])
+        msgs.append(f'{len(missing)} 個を解体')
+    notes = tn.load(v)
+    ids = {}
+    for t in new_titles:
+        ids['new:' + t] = tn.create(v, notes, t, '', ['index'], {'type': 'group'})
+        notes = tn.load(v)
+    msgs.append(f'{len(new_titles)} 個を作成') if new_titles else None
+    ren = 0
+    for k, ps in want.items():
+        gid = ids.get(k, k)
+        n = notes.get(gid)
+        if not n:
+            continue
+        pids = [ids.get(p, p) for p in ps]
+        if sorted(pids) != sorted(p for p in n.parents if p in notes) or k in ids:
+            tn.set_parents(notes, n, pids, {})
+    tn.rebuild(v)
+    for t, g, _ in ents:
+        if g and g in notes and notes[g].title != t:
+            org_rename(v, g, t)
+            ren += 1
+    return '整理しました' + ('（' + '・'.join(m for m in msgs if m) + (f'・{ren} 個を改名' if ren else '') + '）' if (msgs or ren) else '')
+
+
 def do_org(a):
     v, op = a[0], a[1]
+    if op == 'tree-dump':
+        print('\n'.join(org_tree_dump(v)))
+        return
+    if op == 'tree-apply':
+        try:
+            msg = org_tree_apply(v, open(a[2], encoding='utf-8').read(), len(a) > 3 and a[3] == 'yes')
+        except OrgError as e:
+            print('ERR ' + str(e))
+            sys.exit(1)
+        if msg:
+            print('MSG ' + msg)
+        return
     ids = [x for x in (a[2] if len(a) > 2 else '').split(',') if x]
     try:
         if op == 'move':

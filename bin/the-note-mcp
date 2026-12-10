@@ -162,14 +162,14 @@ def t_create_note(a):
         parents = list(a.get('parents') or [])
         for p in parents:
             need(notes, p)
-        after = (a.get('mark_after') or '').strip()
+        after = (a.get('mark_before') or '').strip()
         plain = [p for p in parents if not notes[p].is_group]
         if plain and not after:
             # 利用者のノートの下に直接作ると、本文のリンク＋ down: の重複ができる。印にして結ぶ
-            raise ValueError('利用者のノートを親にするときは mark_after（印を置く話の最後の行。本文の終わりなら "(末尾)"）を指定してください。'
+            raise ValueError('利用者のノートを親にするときは mark_before（印を置く話の最初の行。本文の終わりなら "(末尾)"）を指定してください。'
                              'ノートの印 ### [題](ID.md) として結ばれ、本文リンクや down: は作られません')
         if after and (len(parents) != 1 or notes[parents[0]].is_group):
-            raise ValueError('mark_after は、親が利用者のノート1つのときだけ指定できます')
+            raise ValueError('mark_before は、親が利用者のノート1つのときだけ指定できます')
         i = tn.create(v, notes, title, '' if a.get('is_group') else (a.get('body') or ''), parents, yaml)
         if after:
             par = notes[parents[0]]
@@ -265,26 +265,26 @@ def _vs(x):
     return "'" + x.replace("'", "''") + "'"
 
 
-def mark_lines(n, text, after):
-    """ノート n の after の行（話の最後の行。'(末尾)' なら本文の終わり）のすぐ下に「### text」を足した行の一覧"""
+def mark_lines(n, text, before):
+    """ノート n の before の行（'(末尾)' なら本文の終わり）のすぐ上に「### text」を足した行の一覧"""
     end = tn.tail_start(n.lines)
     lines = list(n.lines)
-    if after.strip() in ('(末尾)', '（末尾）'):
+    if before.strip() in ('(末尾)', '（末尾）'):
         k = end
         while k > n.ylen and not lines[k - 1].strip():
             k -= 1
     else:
-        ks = [k for k in range(n.ylen, end) if n.lines[k].strip() == after.strip()]
+        ks = [k for k in range(n.ylen, end) if n.lines[k].strip() == before.strip()]
         if not ks:
-            raise ValueError(f'その行がありません: {after.strip()}')
-        k = ks[0] + 1
+            raise ValueError(f'その行がありません: {before.strip()}')
+        k = ks[0]
     # 印は上下を空行で区切る
     lines[k:k] = ([''] if k > 0 and lines[k - 1].strip() else []) + ['### ' + text] + ([''] if k < len(lines) and lines[k].strip() else [])
     return lines
 
 
 def t_add_mark(a):
-    """利用者のノートに、印になる文を1行差し込む（after の行のすぐ下。印はその話の終わりに置き、手前の本文を指す。利用者の文は変えない）"""
+    """利用者のノートに、印になる文を1行差し込む（before の行のすぐ上。印は話の始まりに置き、下の本文を指す。利用者の文は変えない）"""
     v = vault()
     text = a['text'].strip().rstrip('*').strip()
     if not text or '\n' in text:
@@ -292,10 +292,10 @@ def t_add_mark(a):
     with lock:
         notes = tn.load(v)
         n = need(notes, a['id'])
-        before = (a.get('after') or a.get('before') or '').strip()
+        before = (a.get('before') or a.get('after') or '').strip()
         lines = mark_lines(n, text, before)
         tn.write_lines(n.path, lines)
-    return f'印を足しました: ### {text}（「{before[:20]}」の下）'
+    return f'印を足しました: ### {text}（「{before[:20]}」の上）'
 
 
 def t_add_mark_to_group(a):
@@ -556,10 +556,10 @@ def t_rename_mark(a):
         target = notes[requested.group(2)] if dedup else None
         dup_rows = set()
         if dedup:
-            j = i - 1   # 印は本文のあと。すぐ上（空行を除く）の行が同じリンクなら重複
-            while j >= 0 and not n.lines[j].strip():
-                j -= 1
-            if j >= 0:
+            j = tn.meta_end(n.lines, i) + 1   # 印のすぐ下（空行を除く）の行が同じリンクなら重複
+            while j < len(n.lines) and not n.lines[j].strip():
+                j += 1
+            if j < len(n.lines):
                 direct = tn.LINK.fullmatch(n.lines[j].strip())
                 if direct and direct.group(2) == target.id and not direct.group(3):
                     dup_rows.add(j)
@@ -696,15 +696,15 @@ TOOLS = [
     ('list_notes', 'ノートの一覧（ID・種類・題・親）。query で題を絞る', {'query': S('題に含まれる文字'), 'limit': {'type': 'integer'}}, [], t_list_notes, True),
     ('read_note', 'ノートを1つ読む（ファイルの中身そのまま＋処理の状態）', {'id': S('ノートの ID（14桁）か index')}, ['id'], t_read_note, True),
     ('search', '全文検索（ファイル:行:中身）', {'text': S('探す文字'), 'limit': {'type': 'integer'}}, ['text'], t_search, True),
-    ('create_note', 'ノートを作る。切り抜きは ai_kind=切り抜き（本文は利用者の文そのまま・source と lines を付ける）。まとめ・補足は題の最後に「 AI」が付く。is_group=true でグループ（本文なし）。parents は親の ID（相手がグループなら group:、それ以外は context: に入る）。利用者のノート（日付ノートなど）を親にするときは mark_after が必須: 話の最後の行を渡すと、そこに印 ### [題](ID.md) が足されて結ばれる（本文リンクや down: の重複は作られない。本文の終わりなら "(末尾)"）',
+    ('create_note', 'ノートを作る。切り抜きは ai_kind=切り抜き（本文は利用者の文そのまま・source と lines を付ける）。まとめ・補足は題の最後に「 AI」が付く。is_group=true でグループ（本文なし）。parents は親の ID（相手がグループなら group:、それ以外は context: に入る）。利用者のノート（日付ノートなど）を親にするときは mark_before が必須: 話の最後の行を渡すと、そこに印 ### [題](ID.md) が足されて結ばれる（本文リンクや down: の重複は作られない。本文の終わりなら "(末尾)"）',
      {'title': S('題'), 'body': S('本文（Markdown）'), 'parents': L('親の ID'), 'is_group': {'type': 'boolean'},
-      'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'mark_after': S('親が利用者のノートのとき: 印を置く場所＝話の最後の行（そのまま）。本文の終わりなら (末尾)'), 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
+      'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'mark_before': S('親が利用者のノートのとき: 印を置く場所＝話の最初の行（そのまま）。本文の終わりなら (末尾)'), 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
      ['title', 'parents'], t_create_note, False),
     ('add_parents', 'ノートに親を足す（利用者のノートにもしてよい。本文は変えない）', {'id': S('ノートの ID'), 'parents': L('足す親の ID')}, ['id', 'parents'], t_add_parents, False),
     ('add_related', 'ノートの本文の最後に「関連 AI: [題](ID.md) …」の1行を足す（利用者のノートに AI がリンクを足す唯一の方法）', {'id': S('ノートの ID'), 'links': L('リンク先の ID')}, ['id', 'links'], t_add_related, False),
     ('edit_ai_note', 'AI が作ったノート（YAML に ai:）の題・本文を直す。利用者のノートは直せない', {'id': S('ノートの ID'), 'title': S('新しい題'), 'body': S('新しい本文（親と down は変わらない）')}, ['id'], t_edit_ai_note, False),
     ('delete_ai_note', 'AI が作ったノート（YAML に ai:）を消す。利用者のノートは消せない', {'id': S('ノートの ID')}, ['id'], t_delete_ai_note, False),
-    ('add_mark', '利用者のノートに「印」を足す: 印になる短い文を1行（「### 文」の見出しになる）、after の行（話の最後の行）のすぐ下に差し込む。まとめノートへつなぐ印は、text に `[題](ID.md)` を渡して印そのものをリンクにする（down: や本文の重複リンクは作らない）。印は話の終わりに置き、手前の本文を指す目印。利用者の文は変えない', {'id': S('ノートの ID'), 'after': S('印を置く場所: この行（話の最後の行・文そのまま）のすぐ下'), 'text': S('印の文（短く。### は自動で付く）')}, ['id', 'after', 'text'], t_add_mark, False),
+    ('add_mark', '利用者のノートに「印」を足す: 印になる短い文を1行（「### 文」の見出しになる）、after の行（話の最後の行）のすぐ下に差し込む。まとめノートへつなぐ印は、text に `[題](ID.md)` を渡して印そのものをリンクにする（down: や本文の重複リンクは作らない）。印は話の終わりに置き、手前の本文を指す目印。利用者の文は変えない', {'id': S('ノートの ID'), 'before': S('印を置く場所: この行（話の最初の行・文そのまま）のすぐ上'), 'text': S('印の文（短く。### は自動で付く）')}, ['id', 'before', 'text'], t_add_mark, False),
     ('add_mark_to_group', '印をグループに載せる（グループの down に [印](ID.md#印) が入る）。切り抜きの代わりにこれを使う', {'group': S('グループの ID'), 'id': S('印のあるノートの ID'), 'mark': S('印の文字（### は無くてよい）')}, ['group', 'id', 'mark'], t_add_mark_to_group, False),
 
     ('set_parents', 'ノート・グループの親を指定した一覧に置き換える。空の配列で親を解除。親の印も指定できる。本文は変えない。利用者の指示に従う', {'id': S('対象ID'), 'parents': L('新しい親IDの全一覧'), 'parent_marks': {'type': 'object', 'additionalProperties': {'type': 'string'}, 'description': '親IDと印名の対応。空文字で印参照だけ解除。省略された既存の印参照は保持'}}, ['id', 'parents'], t_set_parents, False),
