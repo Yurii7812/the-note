@@ -371,6 +371,7 @@ for s:mode in [0, 1, 2]
   call system(s:py . ' act ' . shellescape(s:st) . ' rel')
   let s:all = system(s:py . ' list ' . shellescape(s:st) . ' ""')
   call Ok(stridx(s:all, "\t" . s:jid . "\t") < 0, '関係表示でも自分を除外: ' . s:all)
+  call system(s:py . ' act ' . shellescape(s:st) . ' rel')
   call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:group . ' ' . s:mode . ' 1 0 ' . s:jid)
   let s:scoped = system(s:py . ' list ' . shellescape(s:st) . ' ""')
   call Ok(stridx(s:scoped, "\t" . s:jid . "\t") < 0, '範囲内でも自分を除外: ' . s:scoped)
