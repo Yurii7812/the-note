@@ -165,18 +165,11 @@ def migrate(v):
         tn.write_lines(g.path, lines)
 
     notes = tn.load(str(v))
-    roots = [n for n in notes.values() if n.is_group and n.title == 'トピックインデックス']
-    if len(roots) > 1:
-        raise ValueError('トピックインデックスが複数あります。先に区別してください。')
-    root = roots[0].id if roots else tn.create(str(v), notes, 'トピックインデックス', '', ['index'], {'type': 'group'})
-    notes = tn.load(str(v))
     for n in notes.values():
         if n.title == 'AI向けマニュアル' and 'index' in n.parents:
             tn.set_parents(notes, n, [p for p in n.parents if p != 'index'])
             print('AI向けマニュアル: index から独立（IDは変更しない）')
-        elif n.id != root and n.is_group and n.title != '日記' and 'index' in n.parents:
-            tn.set_parents(notes, n, list(dict.fromkeys(root if p == 'index' else p for p in n.parents)))
-            print(f'分類: {n.title} → トピックインデックス')
+    # 分類グループは index 直下のまま。余分な中間グループは作らない。
     # Normalize the topic groups into two blocks: subgroups and references.
     notes = tn.load(str(v))
     for g in notes.values():
@@ -211,7 +204,7 @@ def migrate(v):
         tn.create(str(v), notes, 'ジャーナリング一本化・分類の最新運用 AI',
                   '2026-12-10 利用者の最新決定。従来の記述と矛盾する場合はこちらを優先する。\n\n'
                   '- 日付ノートそのものがジャーナリング。別の日記・予定ボード・ジャーナル子ノートは作らない。\n'
-                  '- 分類はトピックインデックスで行う。通常の記録は日付順のまま、印への参照を分類する。\n'
+                  '- index 自体をトピックインデックスとして使う。分類グループを index の直下に置き、不要な中間グループは作らない。通常の記録は日付順のまま、印への参照を分類する。\n'
                   '- グループは小グループと印が中心。新しいものを上に置く。まとめ専用の分類欄は作らない。\n'
                   '- AIへの質問・回答・まとめは必要なときだけ独立したリンク先にする。AIは明示的な依頼がない限り分類しない。\n'
                   '- AI向けマニュアルは分類Indexとは独立させる。\n',

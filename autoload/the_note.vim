@@ -1629,12 +1629,8 @@ function! the_note#mark_to_group() abort
 endfunction
 
 function! s:topic_root() abort
-  let l:id = s:find_by_title('トピックインデックス')
-  if l:id ==# ''
-    call s:ensure_index()
-    let l:id = s:create('トピックインデックス', 'index', 1)
-  endif
-  return l:id
+  call s:ensure_index()
+  return 'index'
 endfunction
 
 " \j は日付ノートそのものを開く。旧ジャーナルの統合は移行ツールで行う。

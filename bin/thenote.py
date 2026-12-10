@@ -261,8 +261,8 @@ def create(v, notes, title, body, parents, yaml):
     return i
 
 
-def set_parents(notes, n, parents):
-    head = head_lines(notes, [p for p in parents if p in notes and p != n.id], n.anchors)
+def set_parents(notes, n, parents, anchors=None):
+    head = head_lines(notes, [p for p in parents if p in notes and p != n.id], n.anchors if anchors is None else anchors)
     lines = list(n.lines)
     if n.head != (0, 0):
         lines[n.head[0]:n.head[1]] = head
@@ -292,4 +292,4 @@ def rebuild(v):
     subprocess.run(['vim', '-Nu', 'NONE', '-i', 'NONE', '-n', '-es', '--cmd', 'set rtp^=' + ROOT.replace(' ', '\\ '),
                     '--cmd', 'let g:the_note_dir=$THE_NOTE_VAULT', '-c', 'runtime plugin/the_note.vim',
                     '-c', 'TheNoteRebuild', '-c', 'qa!'], env=env, stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120, check=True)

@@ -19,4 +19,5 @@ for t in run keys; do
     echo "$t: 失敗"; cat "$T/result" 2>/dev/null || echo '（結果なし）'; fail=1
   fi
 done
+python3 -I test/mcp.py || fail=1
 exit $fail

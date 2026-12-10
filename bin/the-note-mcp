@@ -8,6 +8,10 @@
 親（Vim）がいなくなったら、ngrok ごと止まる。状態は ~/.local/state/the-note/mcp.json に書く。
 """
 import contextlib
+import datetime
+import tempfile
+from collections import Counter
+from pathlib import Path
 import hmac
 import io
 import json
@@ -27,7 +31,7 @@ CONF = os.environ.get('THE_NOTE_MCP_CONF') or os.path.expanduser('~/.config/the-
 STATE = os.environ.get('THE_NOTE_MCP_STATE') or os.path.expanduser('~/.local/state/the-note/mcp.json')
 NGROK = [os.path.expanduser('~/.local/share/the-note/bin/ngrok'), os.path.expanduser('~/.local/bin/ngrok'),
          '/usr/local/bin/ngrok', '/usr/bin/ngrok']
-VERSION = '1.0'
+VERSION = '1.1'
 lock = threading.Lock()
 state = {'local': None, 'public': None, 'error': None, 'pid': os.getpid()}
 ngrok_proc = None
@@ -36,7 +40,7 @@ stopping = False
 INSTRUCTIONS = """the-note は利用者のメインのノート（Vim の小さなノート。1ファイル1ノート・Markdown）。
 - 何かする前に、必ず read_manual で「AI向けマニュアル」を読み、その決まりに従う。
 - 整理するのは、利用者が「整理して」と言ったときだけ。まず status で、処理が要るノートと未所属を見る。
-- 利用者が書いた本文は書き換えない・消さない。AI ができるのは、印（「### 文」の1行）を差し込む・印をグループに載せる・ノートを作る（まとめ・補足）・親（context/group）を足す・「関連 AI:」の1行を足す・AI が作ったノートを直す/消す・処理済みの記録を付けること。
+- 利用者の指示に従って、ノート・グループの親の変更、印の分類の追加/解除、改名、順序変更、不要なグループの解体ができる。本文の変更やノートの退避は個別に明示された場合だけ。操作機能があることは、勝手に整理・編集してよいという意味ではない。
 - 整理は切り抜きではなく、所属と「印」で行う。ノートが丸ごとそのグループの話なら、add_parents でグループを親にするだけ（ノートのリンクだけ。印は載せない）。
 - 印をグループに載せるのは、ノートはそのグループに属さないが、その中の一部の話だけが属すとき（日記・ジャーナルの中の話など）だけ。そのときは add_mark で印（### の見出し）を差し込み（利用者が付けた印があればそれを使う）、add_mark_to_group で載せる。印は少なく、話のまとまりごとに1つ。
 - 印（### 語）のすぐ下の context:/group:/down:/backlinks: と、ノートの最後の down:/backlinks: はプログラムが書く所。手で書き換えない。
@@ -155,7 +159,7 @@ def t_add_parents(a):
         add = [p for p in a['parents'] if p not in n.parents]
         for p in add:
             need(notes, p)
-        tn.set_parents(notes, n, n.parents + add)
+        tn.set_parents(notes, n, validate_parents(notes, n, n.parents + add))
         tn.rebuild(v)
     return f'親を足しました: {n.title} ← ' + ', '.join(notes[p].title for p in add) if add else 'もう親になっています'
 
@@ -191,7 +195,7 @@ def t_edit_ai_note(a):
             end = tn.tail_start(lines)
             start = n.head[1] if n.head != (0, 0) else next(k for k in range(n.ylen, len(lines)) if lines[k].startswith('#')) + 1
             body = a['body'].rstrip('\n').split('\n') if a['body'].strip() else []
-            lines[start:end] = [''] + body + ([''] if downs else [''])
+            lines[start:end] = [''] + body + ['']
         tn.write_lines(n.path, lines)
         tn.rebuild(v)
     return f'直しました: {n.id}'
@@ -276,6 +280,343 @@ def t_mark_done(a):
     return r.stdout.strip()
 
 
+# ---------------------------------------------------------------- 構造操作（バックアップ付きのステージング）
+def snapshot(v):
+    return {p.name: p.read_bytes() for p in Path(v).glob('*.md') if p.is_file()}
+
+
+def put_bytes(path, data):
+    fd, name = tempfile.mkstemp(prefix='.the-note-', dir=str(path.parent))
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        if path.exists():
+            os.chmod(name, path.stat().st_mode & 0o777)
+        os.replace(name, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name)
+
+
+@contextlib.contextmanager
+def staged_edit():
+    """変更を別の一時ディレクトリで作り、成功した場合だけ実ノートに反映する。"""
+    with lock:
+        v = Path(vault())
+        original = snapshot(v)
+        with tempfile.TemporaryDirectory(prefix='the-note-mcp-edit-') as tmp:
+            stage = Path(tmp)
+            for name, data in original.items():
+                (stage / name).write_bytes(data)
+            yield str(stage)
+            tn.rebuild(str(stage))
+            final = snapshot(stage)
+            changed = sorted(name for name in original.keys() | final.keys()
+                             if original.get(name) != final.get(name))
+            if not changed:
+                return
+            if snapshot(v) != original:
+                raise ValueError('操作中にノートが変更されました。保存してから再実行してください')
+            backup = v / '.the-note-backups' / ('mcp-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
+            backup.mkdir(parents=True, exist_ok=False)
+            for name in changed:
+                if name in original:
+                    (backup / name).write_bytes(original[name])
+            committed = []
+            try:
+                for name in changed:
+                    p = v / name
+                    if name in final:
+                        put_bytes(p, final[name])
+                    else:
+                        p.unlink()
+                    committed.append(name)
+            except Exception:
+                for name in reversed(committed):
+                    p = v / name
+                    if name in original:
+                        put_bytes(p, original[name])
+                    else:
+                        p.unlink(missing_ok=True)
+                raise
+
+
+def validate_parents(notes, n, parents):
+    parents = list(dict.fromkeys(parents))
+    for p in parents:
+        need(notes, p)
+        todo, seen = [p], set()
+        while todo:
+            i = todo.pop()
+            if i == n.id:
+                raise ValueError('親子関係が循環します')
+            if i not in seen and i in notes:
+                seen.add(i)
+                todo.extend(notes[i].parents)
+    if n.id == 'index' and parents:
+        raise ValueError('index に親は設定できません')
+    return parents
+
+
+def t_set_parents(a):
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        parents = validate_parents(notes, n, a['parents'])
+        anchors = {p: val for p, val in n.anchors.items() if p in parents}
+        for p, value in a.get('parent_marks', {}).items():
+            if p not in parents:
+                raise ValueError('印を指定した親が親一覧にありません: ' + p)
+            if not value:
+                anchors.pop(p, None)
+                continue
+            _, name = mark_location(notes[p], value)
+            anchors[p] = (re.sub(r'[\[\]]', '', name), tn.anchor(name))
+        tn.set_parents(notes, n, parents, anchors)
+    return f'親を変更しました: {n.title} ← ' + (', '.join(notes[p].title for p in parents) or '（なし）')
+
+
+def t_remove_parents(a):
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        parents = [p for p in n.parents if p not in a['parents']]
+        tn.set_parents(notes, n, parents)
+    return f'指定した親を解除しました: {n.title}'
+
+
+def mark_location(n, value):
+    name = re.sub(r'^#+\s*', '', value.strip())
+    key = tn.anchor_key(name)
+    end = tn.tail_start(n.lines)
+    found = [(i, m.group(1)) for i, line in enumerate(n.lines[:end])
+             if (m := tn.MARK.match(line)) and tn.anchor_key(m.group(1)) == key]
+    if len(found) != 1:
+        raise ValueError('印が存在しないか、名前が重複しています: ' + name)
+    return found[0]
+
+
+def mark_ref(line, i, key):
+    m = tn.LINK.fullmatch(line.strip())
+    return m and m.group(2) == i and m.group(3) and tn.anchor_key(m.group(3)) == key
+
+
+def put_down(n, rows):
+    lines = list(n.lines)
+    b = tn._back_at(lines)
+    d = tn._down_at(lines, b)
+    if d is None:
+        if rows:
+            lines[b:b] = ['', 'down:', *rows, '']
+    else:
+        lines[d:b] = ['down:', *rows, ''] if rows else []
+    tn.write_lines(n.path, lines)
+
+
+def t_set_mark_groups(a):
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        _, title = mark_location(n, a['mark'])
+        key = tn.anchor_key(title)
+        wanted = set(a['groups'])
+        for g in wanted:
+            target = need(notes, g)
+            if not target.is_group or g in (n.id, 'index') or g in n.parents:
+                raise ValueError('分類先として使えないグループ: ' + target.title)
+        link = '[' + re.sub(r'[\[\]]', '', title) + '](' + n.id + '.md#' + tn.anchor(title) + ')'
+        for g in notes.values():
+            if not g.is_group:
+                continue
+            rows = list(tn.down_lines(g.lines))
+            have = any(mark_ref(l, n.id, key) for l in rows)
+            if have and g.id not in wanted:
+                put_down(g, [l for l in rows if not mark_ref(l, n.id, key)])
+            elif not have and g.id in wanted:
+                # 小グループのかたまりの後、印・ノートのかたまりの先頭。
+                pos = next((i for i, l in enumerate(rows) if (m := tn.LINK.fullmatch(l.strip()))
+                            and (m.group(3) or not notes.get(m.group(2)) or not notes[m.group(2)].is_group)), len(rows))
+                if pos == len(rows) and rows and rows[-1].strip():
+                    rows.append('')
+                    pos += 1
+                rows[pos:pos] = [link]
+                put_down(g, rows)
+    return f'分類先を変更しました: {title} → ' + (', '.join(notes[g].title for g in a['groups']) or '（なし）')
+
+
+def t_reorder_children(a):
+    with staged_edit() as v:
+        n = need(tn.load(v), a['id'])
+        old = [l for l in tn.down_lines(n.lines) if l.strip()]
+        new = a['order']
+        if any('\n' in l or '\r' in l for l in new) or Counter(old) != Counter(l for l in new if l.strip()):
+            raise ValueError('既存の down の各行をそのまま1回ずつ指定してください。空行による区切りは変更できます')
+        put_down(n, new)
+    return f'子・印の順序を変更しました: {n.title}'
+
+
+def valid_title(value):
+    title = value.strip()
+    if not title or '\n' in title or '\r' in title:
+        raise ValueError('題または印は空でない1行にしてください')
+    return title
+
+
+def t_rename_note(a):
+    title = valid_title(a['title'])
+    if any(c in title for c in '[]'):
+        raise ValueError('ノートの題には角括弧を使えません')
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        if n.id == 'index':
+            raise ValueError('index は改名できません')
+        old, new = tn.link(notes, n.id), f'[{title}]({n.id}.md)'
+        for x in notes.values():
+            lines = [l.replace(old, new) for l in x.lines]
+            if x.id == n.id:
+                k = next(k for k, l in enumerate(lines) if k >= x.ylen and l.startswith('# '))
+                lines[k] = '# ' + title
+            if lines != x.lines:
+                tn.write_lines(x.path, lines)
+    return f'題を変更しました: {n.title} → {title}'
+
+
+def t_rename_mark(a):
+    title = valid_title(a['title'])
+    key = tn.anchor_key(title)
+    if not key:
+        raise ValueError('印の名前が無効です')
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        i, old = mark_location(n, a['mark'])
+        for k, l in enumerate(n.lines[:tn.tail_start(n.lines)]):
+            m = tn.MARK.match(l)
+            if k != i and m and tn.anchor_key(m.group(1)) == key:
+                raise ValueError('同じ印の名前が既にあります')
+        def repl(m):
+            if m.group(2) != n.id or not m.group(3) or tn.anchor_key(m.group(3)) != tn.anchor_key(old):
+                return m.group(0)
+            label = re.sub(r'[\[\]]', '', title) if m.group(1) == re.sub(r'[\[\]]', '', old) else m.group(1)
+            return f'[{label}]({n.id}.md#{tn.anchor(title)})'
+        for x in notes.values():
+            lines = [tn.LINK.sub(repl, l) for l in x.lines]
+            if x.id == n.id:
+                lines[i] = '### ' + title
+            if lines != x.lines:
+                tn.write_lines(x.path, lines)
+    return f'印と参照先を改名しました: {old} → {title}'
+
+
+def t_replace_text(a):
+    if a.get('explicit_user_request') is not True:
+        raise ValueError('利用者がこの本文の変更を明示的に指示した場合だけ実行できます')
+    old, new = a['old_text'], a['new_text']
+    if not old:
+        raise ValueError('置換する元の文章を指定してください')
+    with staged_edit() as v:
+        n = need(tn.load(v), a['id'])
+        if n.is_group:
+            raise ValueError('グループの本文は編集しません')
+        start = n.head[1] if n.head != (0, 0) else next(
+            (i + 1 for i, l in enumerate(n.lines) if i >= n.ylen and l.startswith('# ')), n.ylen)
+        end = tn.tail_start(n.lines)
+        body = '\n'.join(n.lines[start:end])
+        if body.count(old) != 1:
+            raise ValueError('元の文章が一意に一致しません')
+        # 構造操作は専用の道具を使う。印の行や生成された関係行の一部にも触れない。
+        pos = body.index(old)
+        first = start + body[:pos].count('\n')
+        last = first + old.count('\n')
+        for k in range(first, min(last + 1, end)):
+            if tn.MARK.match(n.lines[k]) or tn.META.match(n.lines[k]) or tn.in_meta(n.lines, k):
+                raise ValueError('印や関係の行は専用の操作を使ってください')
+        if any(tn.META.match(l) or tn.MARK.match(l) for l in new.splitlines()):
+            raise ValueError('印や関係の行は専用の操作を使ってください')
+        tn.write_lines(n.path, n.lines[:start] + body.replace(old, new, 1).split('\n') + n.lines[end:])
+    return f'指定された本文を変更しました: {n.title}'
+
+
+
+def t_append_text(a):
+    if a.get('explicit_user_request') is not True:
+        raise ValueError('利用者が追記する内容・対象を明示した場合だけ実行できます')
+    value = a['text']
+    if not value.strip():
+        raise ValueError('追記する本文が空です')
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        if n.is_group:
+            raise ValueError('グループに本文は書きません')
+        # 本文の末尾だけに追加。down/backlinks は生成領域なので触れない。
+        if any(tn.META.match(l) for l in value.splitlines()):
+            raise ValueError('関係の行は専用の操作を使ってください')
+        tn.insert_before_down(n, value.rstrip('\n').split('\n'))
+    return f'指定された文章を追記しました: {n.title}'
+
+
+def t_dissolve_group(a):
+    """余分な分類階層だけ外す。子や印を親に移し、元のグループはバックアップへ。"""
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        if n.id == 'index' or not n.is_group or n.body:
+            raise ValueError('本文のない通常グループだけ解体できます')
+        parents = list(n.parents)
+        if not parents:
+            raise ValueError('親がないグループは先に移動先を指定してください')
+        for p in parents:
+            if not need(notes, p).is_group:
+                raise ValueError('親がグループではありません')
+        for x in notes.values():
+            if x.id == n.id:
+                continue
+            if any(m.group(2) == n.id for l in x.body for m in tn.LINK.finditer(l)):
+                raise ValueError('本文からこのグループを参照しているノートがあります: ' + x.title)
+        rows = [l for l in tn.down_lines(n.lines) if l.strip()]
+        if any(not tn.LINK.fullmatch(l.strip()) for l in rows):
+            raise ValueError('グループに独自の行があります。先に整理してください')
+        marks = [l for l in rows if tn.LINK.fullmatch(l.strip()).group(3)]
+        if marks and 'index' in parents:
+            raise ValueError('index に印を直接移すことはできません。先に分類先を指定してください')
+        for x in notes.values():
+            if x.id != n.id and n.id in x.parents:
+                if n.id in x.anchors:
+                    raise ValueError('グループの印を親にしたノートがあります')
+                ups = [q for p in x.parents for q in (parents if p == n.id else [p])]
+                tn.set_parents(notes, x, validate_parents(notes, x, ups))
+        current = tn.load(v)
+        for p in parents:
+            g = current[p]
+            old = list(tn.down_lines(g.lines))
+            put_down(g, old + [l for l in marks if l not in old])
+        Path(n.path).unlink()
+    return f'グループを解体しました: {n.title}（子は元の親へ、原本はバックアップへ）'
+
+
+def t_archive_note(a):
+    if a.get('explicit_user_request') is not True:
+        raise ValueError('利用者がこのノートの退避を明示的に指示した場合だけ実行できます')
+    with staged_edit() as v:
+        notes = tn.load(v)
+        n = need(notes, a['id'])
+        if n.id == 'index' or n.title == 'AI向けマニュアル':
+            raise ValueError('管理ノートは退避できません')
+        if any(n.id in x.parents for x in notes.values() if x.id != n.id):
+            raise ValueError('子ノートが残っています。先に親を付け替えてください')
+        if any(l.strip() for l in tn.down_lines(n.lines)):
+            raise ValueError('下位項目が残っています。先に移動してください')
+        if any(m.group(2) == n.id for x in notes.values() if x.id != n.id
+               for l in x.body for m in tn.LINK.finditer(l)) or any(
+               m.group(2) == n.id and m.group(3) for x in notes.values() if x.id != n.id
+               for l in tn.down_lines(x.lines) for m in tn.LINK.finditer(l)):
+            raise ValueError('本文または分類から参照されています。先にリンクを変更してください')
+        Path(n.path).unlink()
+    return f'退避しました: {n.title}（原本は .the-note-backups に保存）'
+
+
 S = lambda d: {'type': 'string', 'description': d}  # noqa: E731
 L = lambda d: {'type': 'array', 'items': {'type': 'string'}, 'description': d}  # noqa: E731
 TOOLS = [
@@ -294,6 +635,17 @@ TOOLS = [
     ('delete_ai_note', 'AI が作ったノート（YAML に ai:）を消す。利用者のノートは消せない', {'id': S('ノートの ID')}, ['id'], t_delete_ai_note, False),
     ('add_mark', '利用者のノートに「印」を足す: 印になる短い文を1行（「### 文」の見出しになる）、before の行のすぐ上に差し込む。印は「このあたりにこういう話がある」という目印。利用者の文は変えない', {'id': S('ノートの ID'), 'before': S('印を置く場所: この行（文そのまま）のすぐ上'), 'text': S('印の文（短く。### は自動で付く）')}, ['id', 'before', 'text'], t_add_mark, False),
     ('add_mark_to_group', '印をグループに載せる（グループの down に [印](ID.md#印) が入る）。切り抜きの代わりにこれを使う', {'group': S('グループの ID'), 'id': S('印のあるノートの ID'), 'mark': S('印の文字（### は無くてよい）')}, ['group', 'id', 'mark'], t_add_mark_to_group, False),
+
+    ('set_parents', 'ノート・グループの親を指定した一覧に置き換える。空の配列で親を解除。親の印も指定できる。本文は変えない。利用者の指示に従う', {'id': S('対象ID'), 'parents': L('新しい親IDの全一覧'), 'parent_marks': {'type': 'object', 'additionalProperties': {'type': 'string'}, 'description': '親IDと印名の対応。空文字で印参照だけ解除。省略された既存の印参照は保持'}}, ['id', 'parents'], t_set_parents, False),
+    ('remove_parents', '指定の親だけ解除する。本文は変えない', {'id': S('対象ID'), 'parents': L('解除する親ID')}, ['id', 'parents'], t_remove_parents, False),
+    ('set_mark_groups', '印の分類先を一覧で指定する。追加・解除・移動ができる。空配列で全分類を解除。本文は変えない', {'id': S('印のあるノートID'), 'mark': S('印の名前'), 'groups': L('分類先グループIDの全一覧')}, ['id', 'mark', 'groups'], t_set_mark_groups, False),
+    ('reorder_children', 'down の項目の並び順と空行区切りを変更。既存の行をすべてそのまま渡す', {'id': S('対象ID'), 'order': L('既存の down の行を新しい順序で。空文字は区切り')}, ['id', 'order'], t_reorder_children, False),
+    ('rename_note', 'ノート・グループの題を変更し、既存の同名リンクも更新する', {'id': S('対象ID'), 'title': S('新しい題')}, ['id', 'title'], t_rename_note, False),
+    ('rename_mark', '印を改名して既存のアンカー参照をすべて更新する。印以外の本文は変えない', {'id': S('ノートID'), 'mark': S('旧名'), 'title': S('新しい印の名')}, ['id', 'mark', 'title'], t_rename_mark, False),
+    ('replace_text', '利用者が個別に明示した本文の変更のみ。元の文章が一意に一致した場合に置換。バックアップ付き', {'id': S('ノートID'), 'old_text': S('元の文章そのまま'), 'new_text': S('新しい文章'), 'explicit_user_request': {'type': 'boolean'}}, ['id', 'old_text', 'new_text', 'explicit_user_request'], t_replace_text, False),
+    ('append_text', '利用者が個別に明示した文章を、指定ノートの本文末尾に追記。生成領域は変更しない', {'id': S('ノートID'), 'text': S('追記する文章'), 'explicit_user_request': {'type': 'boolean'}}, ['id', 'text', 'explicit_user_request'], t_append_text, False),
+    ('dissolve_group', '不要なグループ階層を一段取り除く。子は元の親へ移し、グループ原本はバックアップに残す。明示されたグループだけ', {'id': S('解体するグループID')}, ['id'], t_dissolve_group, False),
+    ('archive_note', '利用者が個別に明示したノートをバックアップへ退避。子や参照が残る場合は拒否。永久削除はしない', {'id': S('対象ID'), 'explicit_user_request': {'type': 'boolean'}}, ['id', 'explicit_user_request'], t_archive_note, False),
     ('mark_done', 'ノートを処理済みにする（until を渡すと、その行まで）。整理し終えたノートに必ず付ける', {'id': S('ノートの ID'), 'until': S('最後に処理した行の文（省くと本文の最後まで）')}, ['id'], t_mark_done, False),
 ]
 BY = {t[0]: t for t in TOOLS}
@@ -301,7 +653,7 @@ BY = {t[0]: t for t in TOOLS}
 
 def tool_list():
     return [{'name': n, 'description': d, 'inputSchema': {'type': 'object', 'properties': p, 'required': r},
-             'annotations': {'readOnlyHint': ro, 'destructiveHint': n == 'delete_ai_note'}}
+             'annotations': {'readOnlyHint': ro, 'destructiveHint': n in ('delete_ai_note', 'archive_note', 'dissolve_group', 'replace_text', 'set_parents', 'remove_parents', 'set_mark_groups')}}
             for n, d, p, r, _, ro in TOOLS]
 
 
