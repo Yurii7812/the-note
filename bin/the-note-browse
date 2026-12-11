@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import thenote as tn  # noqa: E402
@@ -648,6 +649,30 @@ def path_of(notes, s):
     return ' › '.join(reversed(chain))
 
 
+def text_width(t):
+    """端末での幅（全角は 2）"""
+    return sum(2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in re.sub(r'\x1b\[[0-9;]*m', '', t))
+
+
+def fit(parts, share=0.55):
+    """説明を、一覧の幅（右の下見を除いた幅）に収まるよう、項目の切れ目で折り返す"""
+    try:
+        cols = int(os.environ.get('FZF_COLUMNS', '0')) or 100
+    except ValueError:
+        cols = 100
+    width = max(20, int(cols * share) - 4)
+    lines, cur = [], ''
+    for p in parts:
+        if cur and text_width(cur + '   ' + p) > width:
+            lines.append(cur)
+            cur = p
+        else:
+            cur = cur + '   ' + p if cur else p
+    if cur:
+        lines.append(cur)
+    return '\n'.join(lines)
+
+
 def do_header(s):
     if s.get('special') == BLOCKS:
         notes = tn.load(s['vault'])
@@ -657,7 +682,7 @@ def do_header(s):
             n = notes.get(sp['id'])
             b = next((b for b in blocks_of(n) if b['k'] == sp['k']), None) if n else None
             name = (b['name'] or plain(b['lines'][0][1])[:30]) if b and (b['name'] or b['lines']) else ''
-            print(f'{BLD}ブロックを分ける{OFF}  ｜ {name}\n{DIM}Enter … 選んだ行の上に --- を入れる   ← … 戻る{OFF}')
+            print(f'{BLD}ブロックを分ける{OFF}  ｜ {name}\n{DIM}' + fit(['Enter … 選んだ行の上に --- を入れる', '← … 戻る']) + OFF)
             return
         scope = s.get('scope', 'note')
         where = SCOPE_NAMES[scope]
@@ -668,9 +693,11 @@ def do_header(s):
             where += '：' + ' › '.join(notes[g].title for g in st if g in notes) if st else '：index'
         unc = '  ｜ 未分類だけ' if s.get('unc') else ''
         enter = {'go': 'その場所へ', 'link': 'リンクを入れる', 'group': 'グループに入れる'}.get(s.get('act'), '')
-        btab = '   S-Tab … 未分類だけ ⇔ 全部' if s.get('act') == 'group' else ''
-        print(f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}{unc}\n'
-              f'{DIM}Enter … {enter}   → … 中へ（ブロックを分ける）  ← … 戻る   Ctrl+R … 名前   Tab … このノート → 全体 → グループ{btab}{OFF}')
+        keys = [f'Enter … {enter}', '→ … 中へ（分ける）', '← … 戻る', 'Ctrl+R … 名前', 'Tab … このノート → 全体 → グループ']
+        if s.get('act') == 'group':
+            keys.append('S-Tab … 未分類だけ ⇔ 全部')
+        title = fit([f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}'] + (['｜ 未分類だけ'] if unc else []))
+        print(title + f'\n{DIM}' + fit(keys) + OFF)
         return
     if s.get('special') in GROUP_SPECIALS:
         notes = tn.load(s['vault'])
@@ -689,8 +716,8 @@ def do_header(s):
                       f'{DIM}Tab 選ぶ/外す   Ctrl+O 移す   Ctrl+G 統合   Ctrl+N 名前を打って新グループにまとめる\n'
                       f'Ctrl+R 改名   Ctrl+X 解体   Ctrl+U 一番上へ   → 中へ  ← 上へ   名前を打つと検索（新しい名前は一番上の ＋ で作る）{OFF}')
         else:
-            print(f'{BLD}印を載せるグループ{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n'
-                  f'{DIM}Enter … 決める   → … 中へ   ← … 上へ   名前を打つ … 検索   新しい名前なら一番上の ＋ で作る{OFF}')
+            print(f'{BLD}印を載せるグループ{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n{DIM}'
+                  + fit(['Enter … 決める', '→ … 中へ', '← … 上へ', '名前を打つ … 検索', '新しい名前なら一番上の ＋ で作る'], 0.5) + OFF)
         return
     if s.get('special'):
         print('分類先を検索（名前優先）' if s['special'] == 'groupadd' else 'このノートの印を検索（印の名前優先）')
