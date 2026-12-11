@@ -17,9 +17,9 @@ endfunction
 " 1. 日記
 TheNoteDiary
 let s:day = expand('%:t:r')
-call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d'), '日記の題')
-call Ok(getline(2) ==# 'up:', '日記の親は up:')
-let s:group = matchstr(getline(3), '\d\{14}')
+call Ok(the_note#gl(1) ==# '# ' . strftime('%Y-%m-%d'), '日記の題')
+call Ok(the_note#gl(2) ==# 'up:', '日記の親は up:')
+let s:group = matchstr(the_note#gl(3), '\d\{14}')
 call Ok(index(Body(s:group), '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)') >= 0, '日記の down')
 TheNoteDiary
 call Ok(expand('%:t:r') ==# s:day, '同じ日の日記を開く')
@@ -36,7 +36,7 @@ call the_note#new_child(1, '子A')
 stopinsert
 let s:a = expand('%:t:r')
 call Ok(s:a !=# s:day, '\h で子へ移る')
-call Ok(getline(1) ==# '# 子A', '子の題')
+call Ok(the_note#gl(1) ==# '# 子A', '子の題')
 let s:dl = Body(s:day)
 call Ok(s:dl[index(s:dl, '本文の行') + 1] ==# '[子A](' . s:a . '.md)', '直下にリンク: ' . string(s:dl))
 call Ok(s:dl[3:4] ==# ['backlinks:', '[子A](' . s:a . '.md)'], '親のバックリンクに子: ' . string(s:dl))
@@ -61,7 +61,7 @@ call Ok(Body(s:day)[-1] ==# '[子A改](' . s:a . '.md)', 'up を外す: ' . stri
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:a . '.md')
 call setline(3, '[x](' . s:b . '.md)')
 write
-call Ok(getline(3) ==# '[子B](' . s:b . '.md)', 'up の名前の追従: ' . getline(3))
+call Ok(the_note#gl(3) ==# '[子B](' . s:b . '.md)', 'up の名前の追従: ' . the_note#gl(3))
 call Ok(Body(s:b)[-2:] ==# ['backlinks:', '[子A改](' . s:a . '.md)'], 'B のバックリンクに子: ' . string(Body(s:b)))
 call Ok(index(Body(s:day), 'down:') < 0, '子がいなくなれば down: も消える: ' . string(Body(s:day)))
 
@@ -95,7 +95,7 @@ call cursor(1, 1)
 call the_note#jump_link(1)
 call Ok(line('.') == 3 && col('.') == 1, 'Tab 1: ' . line('.'))
 call the_note#jump_link(1)
-call Ok(getline('.') =~# s:a, 'Tab 2: ' . getline('.'))
+call Ok(the_note#gl('.') =~# s:a, 'Tab 2: ' . the_note#gl('.'))
 call the_note#jump_link(0)
 call Ok(line('.') == 3, 'Shift+Tab: ' . line('.'))
 normal! G
@@ -103,7 +103,7 @@ let s:lastpos = line('.')
 call the_note#jump_link(1)
 let s:p1 = line('.')
 call the_note#jump_link(1)
-call Ok(line('.') == s:p1 && s:p1 >= 3, 'Tab は最後で止まる ' . s:p1 . ' ' . line('.') . ' ' . getline('.'))
+call Ok(line('.') == s:p1 && s:p1 >= 3, 'Tab は最後で止まる ' . s:p1 . ' ' . line('.') . ' ' . the_note#gl('.'))
 
 " 8c. 題なしで作り、あとで付ける
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
@@ -111,10 +111,10 @@ call cursor(5, 1)
 call the_note#new_child(1, '', 'd')
 stopinsert
 let s:c = expand('%:t:r')
-call Ok(getline(1) ==# '# ', '題なしで作る: ' . getline(1))
+call Ok(the_note#gl(1) ==# '# ', '題なしで作る: ' . the_note#gl(1))
 call Ok(Body(s:day)[index(Body(s:day), '本文の行') + 1] ==# '[' . s:c . '](' . s:c . '.md)', '題なしのリンクは id: ' . string(Body(s:day)))
 call the_note#set_title('あとで付けた題')
-call Ok(getline(1) ==# '# あとで付けた題', 'set_title')
+call Ok(the_note#gl(1) ==# '# あとで付けた題', 'set_title')
 let s:dl = Body(s:day)
 call Ok(s:dl[index(s:dl, '本文の行') + 1] ==# '[あとで付けた題](' . s:c . '.md)', '本文のリンクの名前: ' . string(s:dl))
 call Ok(s:dl[index(s:dl, 'backlinks:') + 1] ==# '[あとで付けた題](' . s:c . '.md)', 'バックリンクの名前と順: ' . string(s:dl))
@@ -138,7 +138,7 @@ let s:rg = systemlist('rg -l -F りんご ' . shellescape(g:the_note_dir))
 call Ok(len(s:rg) == 1, '全文検索の rg: ' . string(s:rg))
 call the_note#write_at_end()
 stopinsert
-let s:dl = getline(1, '$')
+let s:dl = the_note#lines()
 call Ok(line('.') == len(s:dl) && s:dl[-2] ==# '' && s:dl[-3] !=# '', 'zw: ' . line('.') . ' ' . string(s:dl))
 call setline('.', '')
 write
@@ -146,8 +146,8 @@ write
 " 8g. 見た目: リンクは隠す
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call Ok(&l:conceallevel == 2 && &l:concealcursor ==# 'nvc', 'conceal: ' . &l:conceallevel . &l:concealcursor)
-call Ok(synIDattr(synID(3, 1, 0), 'name') ==# 'TheNoteLinkOpen', 'リンクの [ を隠す: ' . synIDattr(synID(3, 1, 0), 'name'))
-call Ok(synIDattr(synID(3, 2, 0), 'name') ==# 'TheNoteLink', 'リンクの題: ' . synIDattr(synID(3, 2, 0), 'name'))
+call Ok(getline(3) !~# '](' && the_note#gl(3) =~# '^\[.*\](\d\{14}\.md)$', 'リンク先は行に無い（折り返しの幅を取らない）: ' . getline(3))
+call Ok(get(get(prop_list(3), 0, {}), 'type', '') ==# 'the_note_link' && prop_list(3)[0].col == 1 && prop_list(3)[0].length == len(getline(3)), 'リンクの題に印: ' . string(prop_list(3)))
 
 " 8h. \h で関係 u（作ったノートが親）
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:a . '.md')
@@ -176,11 +176,11 @@ execute 'edit' fnameescape(g:the_note_dir . '/' . s:g . '.md')
 function! L(i) abort
   return '[' . ['まとめ一覧', '小グループ', 'ノート1', 'ノート2'][a:i] . '](' . s:idsn[a:i] . '.md)'
 endfunction
-let s:d0 = index(getline(1, '$'), 'note:')
+let s:d0 = index(the_note#lines(), 'note:')
 call deletebufline('%', s:d0 + 2, '$')
 call append(s:d0 + 1, [L(0), '', L(1), '', L(3), L(2)])
 write
-call Ok(getline(s:d0 + 1, '$') ==# ['note:', L(0), '', L(1), '', L(3), L(2)], '手の並びを保つ: ' . string(getline(1, '$')))
+call Ok(the_note#lines()[s:d0 :] ==# ['note:', L(0), '', L(1), '', L(3), L(2)], '手の並びを保つ: ' . string(the_note#lines()))
 call the_note#new_child(0, 'ノート3')
 stopinsert
 silent update
@@ -198,7 +198,7 @@ execute 'edit' fnameescape(g:the_note_dir . '/' . s:g . '.md')
 call append(s:d0 + 1, '[x](' . s:idsn[1] . '.md)')
 write
 call Ok(index(Body(s:idsn[1]), '[G](' . s:g . '.md)') >= 0, '手で足した down → 相手の up: ' . string(Body(s:idsn[1])))
-call Ok(getline(s:d0 + 2) ==# L(1), '手で足した行はその場所に: ' . string(getline(1, '$')))
+call Ok(the_note#gl(s:d0 + 2) ==# L(1), '手で足した行はその場所に: ' . string(the_note#lines()))
 
 " 8k. 日記は特別扱い: 新しい子は日記より下に入る
 call writefile(['# index', '', 'group:', '[日記](' . s:group . '.md)', '', '[G](' . s:g . '.md)'], g:the_note_dir . '/index.md')
@@ -222,22 +222,22 @@ let s:g1 = s:mkgroup('G1')
 
 call Ok(index(Body('index'), '[G1](' . s:g1 . '.md)') >= 0, '分類グループは index の直下')
 call Ok(Body(s:g1)[0:4] ==# ['---', 'type: group', '---', '# G1', 'up:'], '\g はグループ: ' . string(Body(s:g1)))
-call Ok(getline(1) ==# '# G1' && !&modified, 'YAML は画面に出ない: ' . getline(1))
+call Ok(the_note#gl(1) ==# '# G1' && !&modified, 'YAML は画面に出ない: ' . the_note#gl(1))
 call setline(line('$') + 1, 'メモ')
 silent update
-call Ok(Body(s:g1)[0:3] ==# ['---', 'type: group', '---', '# G1'] && getline(1) ==# '# G1', '保存しても YAML は残り、画面には出ない: ' . string(Body(s:g1)))
+call Ok(Body(s:g1)[0:3] ==# ['---', 'type: group', '---', '# G1'] && the_note#gl(1) ==# '# G1', '保存しても YAML は残り、画面には出ない: ' . string(Body(s:g1)))
 call the_note#toggle_yaml()
-call Ok(getline(1, 3) ==# ['---', 'type: group', '---'], '\y で YAML を出す')
+call Ok(the_note#lines()[0:2] ==# ['---', 'type: group', '---'], '\y で YAML を出す')
 silent update
 call Ok(Body(s:g1)[0:3] ==# ['---', 'type: group', '---', '# G1'], '出したまま保存')
 call the_note#toggle_yaml()
-call Ok(getline(1) ==# '# G1', '\y で隠す')
+call Ok(the_note#gl(1) ==# '# G1', '\y で隠す')
 $delete _
 silent update
 call append(line('$'), '')
 call cursor(line('$'), 1)
 call feedkeys("i\<C-d>\<Esc>", 'tx')
-call Ok(getline('.') =~# strftime('%Y-%m-%d'), 'Ctrl+D で日付: ' . getline('.'))
+call Ok(the_note#gl('.') =~# strftime('%Y-%m-%d'), 'Ctrl+D で日付: ' . the_note#gl('.'))
 undo
 TheNoteIndex
 let s:g2 = s:mkgroup('G2')
@@ -284,33 +284,33 @@ call popup_clear()
 call the_note#journal()
 stopinsert
 let s:jid = expand('%:t:r')
-call Ok(getline(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j は日付ノートそのものを開く')
-call append(match(getline(1, '$'), '^$') + 1, ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい', ''])
+call Ok(the_note#gl(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j は日付ノートそのものを開く')
+call append(match(the_note#lines(), '^$') + 1, ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい', ''])
 silent update
-call Ok(index(getline(1, '$'), '### りんごの理由') > 0 && index(getline(1, '$'), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(getline(1, '$')))
+call Ok(index(the_note#lines(), '### りんごの理由') > 0 && index(the_note#lines(), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(the_note#lines()))
 let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
 TheNoteIndex
 call the_note#journal()
 call Ok(expand('%:t:r') ==# s:jid && len(glob(g:the_note_dir . '/*.md', 0, 1)) == s:journal_count, '\j は既存ノートを開き直す')
-call Ok(index(getline(1, '$'), '### りんごの理由') >= 0, '\j は既存の本文を保つ')
+call Ok(index(the_note#lines(), '### りんごの理由') >= 0, '\j は既存の本文を保つ')
 call the_note#journal()
 call Ok(expand('%:t:r') ==# s:jid && len(glob(g:the_note_dir . '/*.md', 0, 1)) == s:journal_count, '\j を繰り返しても増えない')
-let s:ml = index(getline(1, '$'), '### りんごの理由') + 1
-let s:ml2 = index(getline(1, '$'), '### みかん(の)話') + 1
+let s:ml = index(the_note#lines(), '### りんごの理由') + 1
+let s:ml2 = index(the_note#lines(), '### みかん(の)話') + 1
 function! ML(t) abort
   return index(Body(s:jid), '### ' . a:t) + 1
 endfunction
 TheNoteIndex
 call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': 1}, '', [['mark', s:jid, ML('りんごの理由')]])
 let s:ln = search('#りんごの理由)', 'n')
-call Ok(s:ln > 0 && getline(s:ln) ==# '[りんごの理由](' . s:jid . '.md#りんごの理由)', '印へのリンク: ' . string(getline(1, '$')))
+call Ok(s:ln > 0 && the_note#gl(s:ln) ==# '[りんごの理由](' . s:jid . '.md#りんごの理由)', '印へのリンク: ' . string(the_note#lines()))
 call cursor(s:ln, 2)
 call the_note#follow()
-call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# '### りんごの理由', '印へのリンクを開くとその行: ' . getline('.'))
+call Ok(expand('%:t:r') ==# s:jid && the_note#gl('.') ==# '### りんごの理由', '印へのリンクを開くとその行: ' . the_note#gl('.'))
 call Ok(synIDattr(synID(line('.'), 1, 1), 'name') ==# 'TheNoteMark', '印の色')
 TheNoteIndex
 call the_note#browse_done({'purpose': 'open'}, '', [['mark', s:jid, ML('みかん(の)話')]])
-call Ok(getline('.') ==# '### みかん(の)話', 'gs で印を選ぶとその行')
+call Ok(the_note#gl('.') ==# '### みかん(の)話', 'gs で印を選ぶとその行')
 let s:py = 'python3 -I ' . shellescape(expand('<sfile>:p:h:h') . '/bin/the-note-browse')
 let s:st = tempname()
 call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' ' . s:group . ' 1 1')
@@ -343,7 +343,7 @@ call delete(s:st)
 
 " 8o. 印の子
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
-call the_note#new_mark_child(index(getline(1, '$'), '### りんごの理由') + 1, '赤い理由')
+call the_note#new_mark_child(index(the_note#lines(), '### りんごの理由') + 1, '赤い理由')
 stopinsert
 let s:mc = expand('%:t:r')
 call Ok(Body(s:mc)[1:2] ==# ['from:', '[りんごの理由](' . s:jid . '.md#りんごの理由)'], '印の子の親の行: ' . string(Body(s:mc)))
@@ -371,7 +371,7 @@ catch
   let s:err = v:exception
 endtry
 call Ok(s:err ==# '', 'nomodifiable でもエラーにならない: ' . s:err)
-call Ok(!&modifiable && join(getline(1, '$'), "\n") =~# 'もう一つの印', 'nomodifiable のままで中身は直る')
+call Ok(!&modifiable && join(the_note#lines(), "\n") =~# 'もう一つの印', 'nomodifiable のままで中身は直る')
 setlocal modifiable
 edit #
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
@@ -413,7 +413,7 @@ silent! %bwipeout!
 
 " 8t. 印の下の group: を手で書くとグループに載る・消すと外れる
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
-let s:hi = index(getline(1, '$'), '### 下に書いた印') + 1
+let s:hi = index(the_note#lines(), '### 下に書いた印') + 1
 call append(s:hi, ['group:', '[G2](' . s:g2 . '.md)'])
 silent update
 call Ok(index(Body(s:g2), '[下に書いた印](' . s:jid . '.md#下に書いた印)') > index(Body(s:g2), 'note:'), '印の下に書くとグループに載る: ' . string(Body(s:g2)))
@@ -424,14 +424,14 @@ silent! %bwipeout!
 
 " 8s. 同じノートの中の印へリンクして、そこへ飛ぶ
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
-let s:ml2 = index(getline(1, '$'), '### みかん(の)話') + 1
+let s:ml2 = index(the_note#lines(), '### みかん(の)話') + 1
 call cursor(s:ml2 + 2, 1)
 call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': line('.')}, '', [['mark', s:jid, s:ml2]])
 let s:self = search('(' . s:jid . '.md#', 'n')
-call Ok(s:self > 0, '自分の印へのリンク: ' . string(getline(1, '$')))
+call Ok(s:self > 0, '自分の印へのリンク: ' . string(the_note#lines()))
 call cursor(s:self, 2)
 execute "normal \<CR>"
-call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# '### みかん(の)話', '自分の印へ飛ぶ: ' . getline('.'))
+call Ok(expand('%:t:r') ==# s:jid && the_note#gl('.') ==# '### みかん(の)話', '自分の印へ飛ぶ: ' . the_note#gl('.'))
 silent! %bwipeout!
 
 " 9. 作り直し: 壊した down を直す
@@ -443,13 +443,13 @@ call Ok(Body(s:b)[-1] ==# '[子A改](' . s:a . '.md)', '作り直し: ' . string
 
 " 10. 自動保存でも YAML と保存フック（印の変換・バックリンク更新）を保つ
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
-call append(match(getline(1, '$'), '^$') + 1, ['自動保存の印*', '[子A改](' . s:a . '.md)', ''])
+call append(match(the_note#lines(), '^$') + 1, ['自動保存の印*', '[子A改](' . s:a . '.md)', ''])
 doautocmd <nomodeline> InsertLeave
 call Ok(!&modified && index(Body(s:g1), '### 自動保存の印') >= 0, 'Esc で印を変換して保存')
 call Ok(Body(s:g1)[0:2] ==# ['---', 'type: group', '---'], '自動保存でも YAML を保存')
 call Ok(index(Body(s:a), '[自動保存の印](' . s:g1 . '.md)') >= 0, '自動保存でもバックリンクを更新（上の印まで遡る）: ' . string(Body(s:a)))
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:a . '.md')
-call append(match(getline(1, '$'), '^$') + 1, ['移動時の自動保存', ''])
+call append(match(the_note#lines(), '^$') + 1, ['移動時の自動保存', ''])
 TheNoteIndex
 call Ok(index(Body(s:a), '移動時の自動保存') >= 0, '移動時の自動保存')
 
@@ -463,19 +463,19 @@ let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
 call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
 call delete(s:st)
 call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
-call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gm', 'n') =~# 'mark_n' && maparg('ga', 'n') =~# 'mark_add' && maparg('gr', 'n') =~# 'review', 'リンク・印の g 系キー')
+call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gx', 'n') =~# 'mark_n' && maparg('gm', 'n') =~# 'open#current' && maparg('ga', 'n') =~# 'mark_add' && maparg('gr', 'n') =~# 'review', 'リンク・印の g 系キー')
 " 11a. (n) と、本文の行に印を付ける（gl / gc / gr / go の一覧）
 call writefile(['# 印の試験', '', '一つ目の文', '二つ目の文', '', '三つ目の文'], g:the_note_dir . '/20000101000097.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000097.md')
 call cursor(4, 1)
 call the_note#mark_n()
-call Ok(getline(1, '$') == ['# 印の試験', '', '一つ目の文', '', '### (1)', '', '二つ目の文', '', '三つ目の文'], 'gm: 行の上に (n)、上と下に空行: ' . string(getline(1, '$')))
-call Ok(getline('.') ==# '二つ目の文', 'gm のあとカーソルは同じ文に')
+call Ok(the_note#lines() == ['# 印の試験', '', '一つ目の文', '', '### (1)', '', '二つ目の文', '', '三つ目の文'], 'gx: 行の上に (n)、上と下に空行: ' . string(the_note#lines()))
+call Ok(the_note#gl('.') ==# '二つ目の文', 'gx のあとカーソルは同じ文に')
 call the_note#mark_n()
-call Ok(len(filter(getline(1, '$'), 'v:val =~# "^###"')) == 1, 'すでに印がある行には重ねない')
+call Ok(len(filter(the_note#lines(), 'v:val =~# "^###"')) == 1, 'すでに印がある行には重ねない')
 call cursor(9, 1)
 call the_note#mark_n()
-call Ok(index(getline(1, '$'), '### (2)') >= 0, '次の (n) は (2)')
+call Ok(index(the_note#lines(), '### (2)') >= 0, '次の (n) は (2)')
 let s:st = tempname()
 call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' 20000101000097 1 0 0 20000101000097 spotgroup 11')
 let s:sl = systemlist(s:py . ' list ' . shellescape(s:st) . ' ""')
@@ -490,18 +490,18 @@ call delete(s:st)
 " gl: 本文の行を選ぶと、その行に (n) を付けて、カーソルの下にリンク
 call cursor(3, 1)
 call the_note#browse_done({'purpose': 'spotlink', 'buf': bufnr('%'), 'lnum': 3, 'self': '20000101000097'}, '', [['line', '20000101000097', 3]])
-call Ok(getline(1, 6) == ['# 印の試験', '', '### (3)', '', '一つ目の文', '[(3)](20000101000097.md#3)'], 'gl で行に (n)・リンク: ' . string(getline(1, '$')))
+call Ok(the_note#lines()[0:5] == ['# 印の試験', '', '### (3)', '', '一つ目の文', '[(3)](20000101000097.md#3)'], 'gl で行に (n)・リンク: ' . string(the_note#lines()))
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
 call writefile(['# 印の下', '', '### 印X', '', '本文X'], g:the_note_dir . '/20000101000096.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000096.md')
 call cursor(4, 1)
 call the_note#browse_done({'purpose': 'spotlink', 'buf': bufnr('%'), 'lnum': 4, 'self': '20000101000096'}, '', [['mark', '20000101000096', 3]])
 silent update
-call Ok(getline(1, '$')[2:3] == ['### 印X', ''] && getline(5) =~# '^\[' && index(getline(1, '$'), 'from:') < 0, 'gl は印の関係にしない: ' . string(getline(1, '$')))
+call Ok(the_note#lines()[2:3] == ['### 印X', ''] && the_note#gl(5) =~# '^\[' && index(the_note#lines(), 'from:') < 0, 'gl は印の関係にしない: ' . string(the_note#lines()))
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000097.md')
 " 名前を付けると、リンクの表示も変わる
-call Ok(the_note#rename_mark('20000101000097', index(getline(1, '$'), '### (3)') + 1, '一つ目'), '(n) に名前')
-call Ok(index(getline(1, '$'), '### 一つ目') >= 0 && index(getline(1, '$'), '[一つ目](20000101000097.md#一つ目)') >= 0, '名前を付けるとリンクの表示も: ' . string(getline(1, '$')))
+call Ok(the_note#rename_mark('20000101000097', index(the_note#lines(), '### (3)') + 1, '一つ目'), '(n) に名前')
+call Ok(index(the_note#lines(), '### 一つ目') >= 0 && index(the_note#lines(), '[一つ目](20000101000097.md#一つ目)') >= 0, '名前を付けるとリンクの表示も: ' . string(the_note#lines()))
 
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
 " 11b. 印そのものがリンクなら、同じノートを印の下の down: に重ねない
@@ -518,9 +518,9 @@ write
 call the_note#add_mark_to_group(s:g1, s:jid, '途中まとめ')
 call Ok(index(Body(s:g1), '[途中まとめ](' . s:jid . '.md#途中まとめ)') >= 0, 'リンク付き印の分類')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
-call cursor(search('\.md#途中まとめ)', 'w'), 1)
+call cursor(match(the_note#lines(), '\.md#途中まとめ)') + 1, 1)
 call the_note#follow()
-call Ok(expand('%:t:r') ==# s:jid && getline('.') ==# '### [途中まとめ](' . s:a . '.md)', '分類からリンク付き印へ')
+call Ok(expand('%:t:r') ==# s:jid && the_note#gl('.') ==# '### [途中まとめ](' . s:a . '.md)', '分類からリンク付き印へ')
 call the_note#follow()
 call Ok(expand('%:t:r') ==# s:a, 'リンク付き印からまとめへ')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
@@ -551,12 +551,12 @@ call cursor(s:ln, 1)
 execute "normal! 0vll\<Esc>"
 call the_note#link_from_register()
 let s:ln = search('の話をする$', 'nw')
-call Ok(getline(s:ln) =~# '^\[りんご\](' . s:a . '\.md#印の名)の話をする$', '選択がコピーしたリンクになる: ' . getline(s:ln))
+call Ok(the_note#gl(s:ln) =~# '^\[りんご\](' . s:a . '\.md#印の名)の話をする$', '選択がコピーしたリンクになる: ' . the_note#gl(s:ln))
 call setreg('"', 'ただの文字', 'v')
 call setline(s:ln, 'りんごの話をする')
 execute "normal! 0vll\<Esc>"
 silent! call the_note#link_from_register()
-call Ok(getline(s:ln) ==# 'りんごの話をする', 'リンクでなければ変えない')
+call Ok(the_note#gl(s:ln) ==# 'りんごの話をする', 'リンクでなければ変えない')
 " 同じノート内のリンクも、印のバックリンクになる
 let s:sid = '20001231235959'
 call writefile(['# 自己', '', '### 印の話', '', '本文', '', '[印の話](' . s:sid . '.md#印の話)', '続き'], g:the_note_dir . '/' . s:sid . '.md')
@@ -570,9 +570,9 @@ let s:sl = readfile(g:the_note_dir . '/' . s:sid . '.md')
 let s:bi = index(s:sl, 'backlinks:')
 call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[印の話](' . s:sid . '.md)', 'ノート内リンクでも印にバックリンク（上の印に遡る）: ' . string(s:sl))
 execute 'edit! ' . fnameescape(g:the_note_dir . '/' . s:sid . '.md')
-call cursor(index(getline(1, '$'), '[印の話](' . s:sid . '.md)') + 1, 2)
+call cursor(index(the_note#lines(), '[印の話](' . s:sid . '.md)') + 1, 2)
 call the_note#follow()
-call Ok(getline('.') ==# '### 印の話', 'バックリンク [印](ID.md) の Enter で、その印へ: ' . getline('.'))
+call Ok(the_note#gl('.') ==# '### 印の話', 'バックリンク [印](ID.md) の Enter で、その印へ: ' . the_note#gl('.'))
 TheNoteRebuild
 call Ok(readfile(g:the_note_dir . '/' . s:sid . '.md') ==# s:sl, '何度やっても同じ（自己バックリンクで増えない）')
 " 印の名前を手で変えたら、自分のノートと他のノートのリンクも新しい名前になる
@@ -605,7 +605,7 @@ call Ok(the_note#file_links('/no/such/file.txt') ==# [], '無いファイルは�
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:sid . '.md')
 call append(line('$'), [s:src])
 write
-call Ok(index(getline(1, '$'), s:fl[0]) >= 0 && index(getline(1, '$'), s:src) < 0, '保存でパスだけの行がリンクになる')
+call Ok(index(the_note#lines(), s:fl[0]) >= 0 && index(the_note#lines(), s:src) < 0, '保存でパスだけの行がリンクになる')
 " 取り込んだファイルのリンクの _ が、下の行の表示を壊さない
 call writefile(['# 色', '', '[教科書_稼ぎ方_x.html](attachments/教科書_稼ぎ方_x.html)', '', '下の文章'], g:the_note_dir . '/20001231235930.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20001231235930.md')
@@ -619,8 +619,8 @@ execute 'edit ' . fnameescape(g:the_note_dir . '/20001231235920.md')
 call cursor(search('一番下の文章', 'nw'), 4)
 let s:topline = line('w0')
 write
-call Ok(getline('.') ==# '一番下の文章' && col('.') == 4, '保存で行が増えてもカーソルは同じ文章: ' . getline('.') . ' ' . line('.'))
-call Ok(index(getline(1, '$'), '### 新しい印') >= 0, '印が変換された')
+call Ok(the_note#gl('.') ==# '一番下の文章' && col('.') == 4, '保存で行が増えてもカーソルは同じ文章: ' . the_note#gl('.') . ' ' . line('.'))
+call Ok(index(the_note#lines(), '### 新しい印') >= 0, '印が変換された')
 " 印の下の関係（group: など）の行で gl: 関係に混ざらず、本文の最初に入る
 let s:ga = '20001231235910'
 call writefile(['# 関係', '', '### 印の話', 'group:', '[相手](' . s:sid . '.md)', '', '本文'], g:the_note_dir . '/' . s:ga . '.md')
@@ -629,7 +629,7 @@ for s:ln in [3, 4, 5]
   execute 'edit! ' . fnameescape(g:the_note_dir . '/' . s:ga . '.md')
   call cursor(s:ln, 1)
   call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': line('.'), 'self': s:ga}, '', [['note', s:sid, 1]])
-  let s:gl3 = getline(1, '$')
+  let s:gl3 = the_note#lines()
   call Ok(s:gl3[3:6] ==# ['group:', '[相手](' . s:sid . '.md)', '', '[自己](' . s:sid . '.md)'], '印・関係の行の gl は本文の最初に入る（行 ' . s:ln . '）: ' . string(s:gl3))
 endfor
 if empty(g:fail)

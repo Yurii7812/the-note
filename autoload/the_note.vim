@@ -902,7 +902,7 @@ endfunction
 function! s:set_buffer_lines_(buf, new) abort
   " 前と後ろで同じ行は触らず、違う真ん中だけを置き換える。
   " （後ろの行を消して入れ直すと、カーソルや表示位置が飛ぶ。触らなければ Vim が行の増減に合わせて追従する）
-  let l:old = getbufline(a:buf, 1, '$')
+  let l:old = s:buf_lines(a:buf)
   let l:n = len(a:new)
   let l:i = 0
   while l:i < len(l:old) && l:i < l:n && l:old[l:i] ==# a:new[l:i]
@@ -917,7 +917,11 @@ function! s:set_buffer_lines_(buf, new) abort
   " 今の窓のカーソルは、前の部分ならそのまま、後ろの部分なら行の増減ぶんずらして戻す
   " （最後の行にカーソルがあって下に行を足すと、Vim がカーソルを動かしてしまう）
   let l:cur = a:buf == bufnr('%') ? getcurpos() : []
-  let l:curtext = empty(l:cur) ? '' : getline('.')
+  let l:curtext = empty(l:cur) ? '' : s:gl('.')
+  " 書き換える行の中のカーソルは、元の形の位置で覚える（あとで畳むときに直る）
+  if !empty(l:cur) && l:cur[1] > l:i && l:cur[1] <= l:old_end
+    let l:cur[2] = s:to_full(get(s:props_by_line(a:buf, l:cur[1]), l:cur[1], []), s:lt(a:buf), l:cur[2] - 1) + 1
+  endif
   let l:follow = 0
   call s:set_buffer_mid(a:buf, l:old, l:i, l:old_end, l:new_mid)
   if !empty(l:cur)
@@ -937,6 +941,7 @@ function! s:set_buffer_lines_(buf, new) abort
       call cursor(l:ln, l:ln == l:cur[1] || l:follow ? l:cur[2] : 1)
     endif
   endif
+  call s:fold_buf(a:buf)
 endfunction
 
 function! s:set_buffer_mid(buf, old, i, old_end, new_mid) abort
@@ -1008,11 +1013,11 @@ endfunction
 function! the_note#setup() abort
   let l:p = expand('<afile>:p')
   if !s:is_note(l:p) | return | endif
-  let b:the_note_ups = s:ups_in(getline(1, '$'))
-  let b:the_note_downs = s:downs_in(getline(1, '$'))
-  let b:the_note_links = s:body_links(getline(1, '$'))
-  let b:the_note_mark_heads = s:mark_heads(getline(1, '$'))
-  let b:the_note_marks = s:mark_texts(getline(1, '$'))
+  let b:the_note_ups = s:ups_in(s:lines())
+  let b:the_note_downs = s:downs_in(s:lines())
+  let b:the_note_links = s:body_links(s:lines())
+  let b:the_note_mark_heads = s:mark_heads(s:lines())
+  let b:the_note_marks = s:mark_texts(s:lines())
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
   nnoremap <buffer><silent> nt        :call the_note#retitle(0)<CR>
   nnoremap <buffer><silent> nT        :call the_note#retitle(1)<CR>
@@ -1033,7 +1038,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gl :call the_note#insert_link()<CR>
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
-  nnoremap <buffer><silent> gm :call the_note#mark_n()<CR>
+  nnoremap <buffer><silent> gx :call the_note#mark_n()<CR>
   nnoremap <buffer><silent> ga :call the_note#mark_add()<CR>
   nnoremap <buffer><silent> gr :call the_note#review()<CR>
   nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
@@ -1044,24 +1049,27 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gp :call the_note#paste_clipboard('p')<CR>
   nnoremap <buffer><silent> gP :call the_note#paste_clipboard('P')<CR>
   nnoremap <buffer><silent> go :call the_note#browse_marks()<CR>
-  nnoremap <buffer><silent> gx :call the_note#open#current()<CR>
+  nnoremap <buffer><silent> gm :call the_note#open#current()<CR>
   " スワップは作らず、こまめに自動で保存する。外（AI など）で書き換えられたら黙って読み直す
   setlocal noswapfile autoread
   augroup the_note_buffer
     autocmd! * <buffer>
-    autocmd BufWritePre  <buffer> call s:before_write() | call s:yaml_put_back()
-    autocmd BufWritePost <buffer> call s:yaml_take_out() | call s:after_write()
+    " 保存はバッファを触らずに書く（隠した YAML と、畳んだリンク先を戻してファイルへ）
+    autocmd BufWriteCmd <buffer> call s:write_cmd()
+    autocmd TextChanged,InsertLeave <buffer> call s:fold_changed()
+    autocmd TextYankPost <buffer> call s:on_yank()
     " nested: 自動保存でも BufWritePre/Post（YAML と関係の同期）を必ず通す
     autocmd TextChanged,TextChangedI,TextChangedP <buffer> call s:schedule_autosave()
     autocmd InsertLeave,BufLeave,WinLeave,FocusLost <buffer> nested call s:autosave()
     autocmd BufUnload <buffer> call s:cancel_autosave(str2nr(expand('<abuf>')))
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
-    autocmd FileChangedShellPost,BufEnter <buffer> call s:hide_yaml()
+    autocmd FileChangedShellPost,BufEnter <buffer> call s:hide_yaml() | call s:fold_quiet()
   augroup END
   call the_note#syntax()
   call s:hide_yaml()
+  call s:fold_quiet()
   " 無いノートへのリンクは、開いたときに消す（あとで自動で保存される）
-  if s:has_dead(getline(1, '$'))
+  if s:has_dead(s:lines())
     let l:new = s:render(s:full_lines(bufnr('%')), s:children(expand('<afile>:t:r')), s:backlinks_of(expand('<afile>:t:r')), s:mark_rel(expand('<afile>:t:r')))
     call writefile(l:new, expand('<afile>:p'))
     call s:set_buffer(bufnr('%'), l:new)
@@ -1084,9 +1092,9 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', '全体の検索（題・印・本文）'], ['go', 'このノートの印へ飛ぶ（Tab で本文の行）'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gm', 'カーソルの行に (n)（名前のまだない印）を付ける'], ['ga', '名前を打って印を付け、そのままグループへ'], ['gc', '印をグループに入れる（Tab で本文の行を探して印を付けて入れる）'], ['gr', '整理: 本文の行に (n)・印を付ける／(n) に名前／グループへ（Tab で切替）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gx', 'カーソルの行に (n)（名前のまだない印）を付ける'], ['ga', '名前を打って印を付け、そのままグループへ'], ['gc', '印をグループに入れる（Tab で本文の行を探して印を付けて入れる）'], ['gr', '整理: 本文の行に (n)・印を付ける／(n) に名前／グループへ（Tab で切替）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', '印へのリンクを入れる（Tab で本文の行を探して (n) を付けてリンク。選択中は、その文字をリンクに）'], ['Tab / S-Tab（一覧で）', '印 ⇔ 本文の行 ／ このノート ⇔ 全部']]],
-        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gx', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -1199,7 +1207,7 @@ function! s:before_write() abort
     throw '同じ名前のグループが既にあります'
   endif
   let l:id = expand('<afile>:t:r')
-  let l:raw = getline(1, '$')
+  let l:raw = s:lines()
   let l:old = s:convert_files(l:raw)
   " down に手で書き足したリンクは、相手の up に自分を書いて本当の子にする
   let l:known = get(b:, 'the_note_downs', [])
@@ -1237,7 +1245,7 @@ endfunction
 
 function! s:after_write() abort
   let l:id = expand('<afile>:t:r')
-  let l:new_ups = s:ups_in(getline(1, '$'))
+  let l:new_ups = s:ups_in(s:lines())
   let l:old_ups = get(b:, 'the_note_ups', [])
   " 外した親・足した親・題が変わったかもしれない親を全部作り直す
   for l:p in uniq(sort(l:old_ups + l:new_ups))
@@ -1245,14 +1253,14 @@ function! s:after_write() abort
       call s:update(l:p)
     endif
   endfor
-  let l:new_links = s:body_links(getline(1, '$'))
+  let l:new_links = s:body_links(s:lines())
   let l:old_links = get(b:, 'the_note_links', l:new_links)
   for l:t in uniq(sort(filter(copy(l:old_links), 'index(l:new_links, v:val) < 0') + filter(copy(l:new_links), 'index(l:old_links, v:val) < 0')))
     if l:t !=# l:id | call s:update(l:t) | endif
   endfor
   let b:the_note_links = l:new_links
   let b:the_note_ups = l:new_ups
-  let b:the_note_downs = s:downs_in(getline(1, '$'))
+  let b:the_note_downs = s:downs_in(s:lines())
   let l:title = s:title_in(getline(1, 20), l:id)
   let l:old_title = get(b:, 'the_note_title', l:title)
   if l:title !=# l:old_title
@@ -1402,8 +1410,24 @@ endfunction
 
 " Tab / Shift+Tab 次の / 前のリンクへ
 function! the_note#jump_link(forward) abort
-  " 端まで来たら止まる（ぐるっと回らない）
-  call search(s:link_pat, a:forward ? 'W' : 'bW')
+  " 端まで来たら止まる（ぐるっと回らない）。畳んだリンク（印）と、畳む前のリンクの両方
+  let l:here = [line('.'), col('.')]
+  let l:cands = []
+  for [l:n, l:ps] in items(s:props_by_line(bufnr('%')))
+    for l:p in l:ps
+      if l:p.start | call add(l:cands, [str2nr(l:n), l:p.col]) | endif
+    endfor
+  endfor
+  let l:raw = searchpos(s:link_pat, a:forward ? 'nW' : 'nbW')
+  if l:raw[0] > 0 | call add(l:cands, l:raw) | endif
+  if a:forward
+    call filter(l:cands, 'v:val[0] > l:here[0] || (v:val[0] == l:here[0] && v:val[1] > l:here[1])')
+    call sort(l:cands, {a, b -> a[0] != b[0] ? a[0] - b[0] : a[1] - b[1]})
+  else
+    call filter(l:cands, 'v:val[0] < l:here[0] || (v:val[0] == l:here[0] && v:val[1] < l:here[1])')
+    call sort(l:cands, {a, b -> a[0] != b[0] ? b[0] - a[0] : b[1] - a[1]})
+  endif
+  if !empty(l:cands) | call cursor(l:cands[0][0], l:cands[0][1]) | endif
 endfunction
 
 " グループを作る（gz の画面や試験から）。parent の下に。作ったグループの ID を返す
@@ -1413,7 +1437,7 @@ endfunction
 
 " 先頭の YAML は画面から外して b:the_note_yaml に覚える（一切表示しない）。保存のときだけファイルに戻す。\y で出す・隠す
 function! s:full_lines(buf) abort
-  let l:lines = getbufline(a:buf, 1, '$')
+  let l:lines = s:buf_lines(a:buf)
   " 読み直したばかりで YAML がバッファにあるときは、覚えている方を足さない
   if s:yaml_len(l:lines[: 30]) > 0 | return l:lines | endif
   return getbufvar(a:buf, 'the_note_yaml', []) + l:lines
@@ -1442,30 +1466,12 @@ function! s:hide_yaml() abort
   call s:quiet('silent 1,' . l:n . 'delete _')
 endfunction
 
-function! s:yaml_put_back() abort
-  let l:y = get(b:, 'the_note_yaml', [])
-  if empty(l:y) || get(b:, 'the_note_show_yaml', 0) || s:yaml_len(getline(1, 30)) > 0 | return | endif
-  let b:the_note_view = winsaveview()
-  let l:ma = &l:modifiable
-  setlocal modifiable
-  silent! undojoin
-  call append(0, l:y)
-  let &l:modifiable = l:ma
-endfunction
-
-function! s:yaml_take_out() abort
-  if !exists('b:the_note_view') | return | endif
-  let l:n = len(get(b:, 'the_note_yaml', []))
-  if l:n > 0 && s:yaml_len(getline(1, 30)) == l:n
-    let l:ma = &l:modifiable
-    setlocal modifiable
-    silent! undojoin
-    silent execute '1,' . l:n . 'delete _'
-    let &l:modifiable = l:ma
+" 読み込んだときに畳む（履歴に残さない）
+function! s:fold_quiet() abort
+  if match(getline(1, '$'), s:fold_pat) >= 0
+    call s:quiet('call s:fold_buf(' . bufnr('%') . ')')
   endif
-  setlocal nomodified
-  call winrestview(b:the_note_view)
-  unlet b:the_note_view
+  call s:shadow()
 endfunction
 
 function! the_note#toggle_yaml() abort
@@ -1483,11 +1489,249 @@ function! the_note#toggle_yaml() abort
   endif
 endfunction
 
+" ---------------------------------------------------------------- リンク先を行から外す
+" [題](ID.md#印) の「(ID.md#印)」は、隠しても折り返しの幅を取る（何も無い行が出る）。
+" そこでバッファには「題」だけを置き、行き先は文字に付けた印（テキストプロパティ）に覚える。
+" 読むとき（s:lines / s:gl）と保存のときだけ元の形に戻す。ファイルはいつも [題](ID.md) のまま。
+let s:fold_pat = '\(!\=\[\)\([^\]]\+\)\(\](\%(\%(\d\{14}\|index\)\.md\%(#[^)]*\)\=\|attachments\/[^)]*\))\)'
+let s:lid = 0
+
+function! s:prop_type() abort
+  if empty(prop_type_get('the_note_link'))
+    call prop_type_add('the_note_link', {'highlight': 'TheNoteLink', 'priority': 20})
+  endif
+endfunction
+
+function! s:lt(buf) abort
+  let l:lt = getbufvar(a:buf, 'the_note_lt', 0)
+  if type(l:lt) != v:t_dict
+    let l:lt = {}
+    call setbufvar(a:buf, 'the_note_lt', l:lt)
+  endif
+  return l:lt
+endfunction
+
+" バッファのリンクの印を、行ごとに（{行番号: [印, …]}）
+function! s:props_by_line(buf, ...) abort
+  let l:by = {}
+  if empty(prop_type_get('the_note_link')) || !bufloaded(a:buf) | return l:by | endif
+  let l:opt = {'bufnr': a:buf, 'types': ['the_note_link']}
+  if a:0
+    let l:ps = map(prop_list(a:1, l:opt), 'extend(v:val, {"lnum": a:1})')
+  else
+    let l:ps = prop_list(1, extend(l:opt, {'end_lnum': -1}))
+  endif
+  for l:p in l:ps
+    if l:p.length > 0
+      if !has_key(l:by, l:p.lnum) | let l:by[l:p.lnum] = [] | endif
+      call add(l:by[l:p.lnum], l:p)
+    endif
+  endfor
+  for l:k in keys(l:by) | call sort(l:by[l:k], {a, b -> a.col - b.col}) | endfor
+  return l:by
+endfunction
+
+" 印の付いた行の文字を、元の [題](…) の形に（[s, e) の範囲だけなら、丸ごと入っているリンクだけ戻す）
+function! s:ex_text(text, ps, lt, ...) abort
+  let l:t = a:text
+  let [l:s0, l:e0] = a:0 ? [a:1, a:2] : [0, len(a:text)]
+  for l:p in reverse(copy(a:ps))
+    let l:e = get(a:lt, l:p.id, [])
+    let l:s = l:p.col - 1
+    let l:end = l:s + l:p.length
+    if empty(l:e) || l:s < l:s0 || l:end > l:e0 | continue | endif
+    let l:t = strpart(l:t, 0, l:end) . (l:p.end ? l:e[1] : '') . strpart(l:t, l:end)
+    let l:t = strpart(l:t, 0, l:s) . (l:p.start ? l:e[0] : '') . strpart(l:t, l:s)
+  endfor
+  return a:0 ? strpart(l:t, l:s0, len(l:t) - len(a:text) + l:e0 - l:s0) : l:t
+endfunction
+
+" 畳んだ行の位置 c（0 から・バイト）を、元の形の行の位置に
+function! s:to_full(ps, lt, c) abort
+  let l:add = 0
+  for l:p in a:ps
+    let l:e = get(a:lt, l:p.id, ['', ''])
+    let l:s = l:p.col - 1
+    if a:c >= l:s + l:p.length
+      let l:add += (l:p.start ? len(l:e[0]) : 0) + (l:p.end ? len(l:e[1]) : 0)
+    elseif a:c >= l:s
+      let l:add += l:p.start ? len(l:e[0]) : 0
+      break
+    else
+      break
+    endif
+  endfor
+  return a:c + l:add
+endfunction
+
+" 元の形の行（バッファ全部・1行）
+function! s:buf_lines(buf) abort
+  let l:lines = getbufline(a:buf, 1, '$')
+  let l:by = s:props_by_line(a:buf)
+  if empty(l:by) | return l:lines | endif
+  let l:lt = s:lt(a:buf)
+  for [l:n, l:ps] in items(l:by)
+    let l:lines[l:n - 1] = s:ex_text(l:lines[l:n - 1], l:ps, l:lt)
+  endfor
+  return l:lines
+endfunction
+
+function! s:lines() abort
+  return s:buf_lines(bufnr('%'))
+endfunction
+
+function! s:gl(lnum) abort
+  let l:n = type(a:lnum) == v:t_string ? line(a:lnum) : a:lnum
+  return s:ex_text(getline(l:n), get(s:props_by_line(bufnr('%'), l:n), l:n, []), s:lt(bufnr('%')))
+endfunction
+
+" 試験用: 今のバッファを元の形で
+function! the_note#lines() abort
+  return s:lines()
+endfunction
+
+function! the_note#gl(lnum) abort
+  return s:gl(a:lnum)
+endfunction
+
+" 元の形のリンクを、文字＋印に畳む。行の位置の写し（元の形の位置 → 畳んだ位置）も返す
+function! s:fold_text(full) abort
+  let l:out = ''
+  let l:props = []
+  let l:map = []
+  let l:start = 0
+  while 1
+    let l:m = matchstrpos(a:full, s:fold_pat, l:start)
+    if l:m[1] < 0 | break | endif
+    let l:ml = matchlist(l:m[0], s:fold_pat)
+    let l:out .= strpart(a:full, l:start, l:m[1] - l:start)
+    call add(l:map, [l:m[1], len(l:ml[1]), len(l:ml[2]), len(l:ml[3]), len(l:out)])
+    call add(l:props, [len(l:out) + 1, len(l:ml[2]), l:ml[1], l:ml[3]])
+    let l:out .= l:ml[2]
+    let l:start = l:m[2]
+  endwhile
+  return [l:out . strpart(a:full, l:start), l:props, l:map]
+endfunction
+
+" バッファの中の [題](ID.md) を畳む。畳むものが無ければ何もしない
+function! s:fold_buf(buf) abort
+  if !bufloaded(a:buf) || !s:is_note(fnamemodify(bufname(a:buf), ':p')) | return 0 | endif
+  let l:lines = getbufline(a:buf, 1, '$')
+  if match(l:lines, s:fold_pat) < 0 | return 0 | endif
+  call s:prop_type()
+  let l:lt = s:lt(a:buf)
+  let l:by = s:props_by_line(a:buf)
+  let l:cur = a:buf == bufnr('%') ? getcurpos() : []
+  let l:ma = getbufvar(a:buf, '&modifiable')
+  if !l:ma | call setbufvar(a:buf, '&modifiable', 1) | endif
+  try
+    for l:i in range(len(l:lines))
+      if l:lines[l:i] !~# s:fold_pat | continue | endif
+      let l:ps = get(l:by, l:i + 1, [])
+      let l:full = s:ex_text(l:lines[l:i], l:ps, l:lt)
+      let [l:out, l:props, l:map] = s:fold_text(l:full)
+      call setbufline(a:buf, l:i + 1, l:out)
+      for [l:col, l:len, l:pre, l:post] in l:props
+        let s:lid += 1
+        let l:lt[s:lid] = [l:pre, l:post]
+        call prop_add(l:i + 1, l:col, {'bufnr': a:buf, 'type': 'the_note_link', 'length': l:len, 'id': s:lid})
+      endfor
+      if !empty(l:cur) && l:cur[1] == l:i + 1
+        let l:f = s:to_full(l:ps, l:lt, l:cur[2] - 1)
+        let l:c = s:fold_col(l:map, l:f)
+        call cursor(l:i + 1, min([l:c + 1, max([1, len(l:out)])]))
+      endif
+    endfor
+  finally
+    if !l:ma | call setbufvar(a:buf, '&modifiable', 0) | endif
+  endtry
+  return 1
+endfunction
+
+" 元の形の位置 f を、畳んだ行の位置に
+function! s:fold_col(map, f) abort
+  let l:shift = 0
+  for [l:ms, l:a, l:t, l:b, l:ns] in a:map
+    if a:f < l:ms | break | endif
+    if a:f < l:ms + l:a + l:t | return l:ns + max([0, a:f - l:ms - l:a]) | endif
+    " 閉じ（](…)）の中は、リンクの文字の後ろ
+    if a:f < l:ms + l:a + l:t + l:b | return l:ns + l:t | endif
+    let l:shift = l:ns + l:t - (l:ms + l:a + l:t + l:b)
+  endfor
+  return a:f + l:shift
+endfunction
+
+" 打ったり貼ったりして出てきたリンクを畳む（同じ「元に戻す」の中に入れる）
+function! s:fold_changed() abort
+  if mode() !=# 'n' | return | endif
+  if match(getline(1, '$'), s:fold_pat) >= 0
+    silent! undojoin
+    call s:fold_buf(bufnr('%'))
+  endif
+  call s:shadow()
+endfunction
+
+" 消した行のリンク先を取り戻せるように、直前の中身を覚えておく
+function! s:shadow() abort
+  let b:the_note_shadow = {'lines': getline(1, '$'), 'by': s:props_by_line(bufnr('%'))}
+endfunction
+
+" コピー・削除したリンクは、レジスタに元の形で入れる（貼るとまた畳まれる）
+function! s:on_yank() abort
+  let l:ev = v:event
+  if l:ev.regtype !~# '^[vV]$' || empty(l:ev.regcontents) | return | endif
+  let l:rc = l:ev.regcontents
+  if l:ev.operator ==# 'y'
+    let l:src = {'lines': getline(1, '$'), 'by': s:props_by_line(bufnr('%'))}
+  else
+    let l:src = get(b:, 'the_note_shadow', {})
+    if empty(l:src) | return | endif
+  endif
+  if empty(l:src.by) | return | endif
+  let l:lt = s:lt(bufnr('%'))
+  let l:l1 = line("'[")
+  let l:out = []
+  for l:k in range(len(l:rc))
+    let l:n = l:l1 + l:k
+    if l:n > len(l:src.lines) | return | endif
+    let l:text = l:src.lines[l:n - 1]
+    if l:ev.regtype ==# 'V'
+      let [l:s, l:e] = [0, len(l:text)]
+    else
+      let l:s = l:k == 0 ? col("'[") - 1 : 0
+      let l:e = l:s + len(l:rc[l:k])
+    endif
+    if strpart(l:text, l:s, l:e - l:s) !=# l:rc[l:k] | return | endif
+    call add(l:out, s:ex_text(l:text, get(l:src.by, l:n, []), l:lt, l:s, l:e))
+  endfor
+  if l:out ==# l:rc | return | endif
+  let l:names = [l:ev.regname ==# '' ? '"' : l:ev.regname]
+  if l:ev.regname ==# ''
+    call add(l:names, l:ev.operator ==# 'y' ? '0' : (l:ev.regtype ==# 'V' || len(l:rc) > 1 ? '1' : '-'))
+    if &clipboard =~# 'unnamedplus' | call add(l:names, '+') | elseif &clipboard =~# 'unnamed' | call add(l:names, '*') | endif
+  endif
+  for l:r in l:names
+    call setreg(l:r, l:out, l:ev.regtype)
+  endfor
+endfunction
+
+" 保存: バッファは触らず、元の形（YAML とリンク先）でファイルに書く
+function! s:write_cmd() abort
+  let l:file = expand('<afile>:p')
+  call s:before_write()
+  let l:lines = s:full_lines(bufnr('%'))
+  if writefile(l:lines, l:file) != 0
+    throw '書けません: ' . l:file
+  endif
+  if l:file ==# expand('%:p') | setlocal nomodified | endif
+  call s:after_write()
+endfunction
+
 " \h は関係も聞く（d: 子 / u: 親 / o: 本文のリンクだけ。Enter は d）。a:2 で関係を渡せば聞かない
 " \n  何を作るか聞く: Enter 子 / m 印の子 / h 子＋この下にリンク / u 親 / o 本文のリンクだけ
 function! the_note#new_note() abort
   " 印の行なら、その印の子。ふつうは子ノートを作って、カーソル行の下にリンクを入れる
-  if s:mark_text(getline('.')) !=# '' && !s:in_meta(getline(1, '$'), line('.') - 1)
+  if s:mark_text(s:gl('.')) !=# '' && !s:in_meta(s:lines(), line('.') - 1)
     call the_note#new_mark_child(line('.'))
   else
     call the_note#new_child(1, '', 'd')
@@ -1504,9 +1748,9 @@ endfunction
 function! s:pick_mark() abort
   let l:marks = []
   let l:near = -1
-  let l:d = s:down_start(getline(1, '$'))
+  let l:d = s:down_start(s:lines())
   for l:n in range(1, l:d < 0 ? line('$') : l:d)
-    let l:t = s:mark_text(getline(l:n))
+    let l:t = s:mark_text(s:gl(l:n))
     if l:t !=# ''
       call add(l:marks, [string(l:n), '・' . l:t])
       if l:n <= line('.') | let l:near = len(l:marks) - 1 | endif
@@ -1526,7 +1770,7 @@ endfunction
 
 " lnum の印の子を作る（親の行は [印](ID.md#印)）
 function! the_note#new_mark_child(lnum, ...) abort
-  let l:t = s:mark_text(getline(a:lnum))
+  let l:t = s:mark_text(s:gl(a:lnum))
   if l:t ==# '' | return | endif
   let l:id = s:create(a:0 ? a:1 : '', expand('%:t:r'), 0, l:t)
   call s:open(l:id)
@@ -1595,7 +1839,7 @@ endfunction
 " 本文にリンクを入れる行（この行の下に入れる）。ふつうはカーソル行。
 " カーソルが題・up・down の中なら、本文の終わり
 function! s:link_anchor() abort
-  let l:all = getline(1, '$')
+  let l:all = s:lines()
   let l:i = line('.') - 1
   let l:r = s:up_range(l:all)
   let l:d = s:down_start(l:all)
@@ -1630,7 +1874,7 @@ endfunction
 
 " 本文の最後の行へ（down: より上）
 function! s:goto_body_end() abort
-  let l:d = s:down_start(getline(1, '$'))
+  let l:d = s:down_start(s:lines())
   let l:n = l:d < 0 ? line('$') : l:d
   while l:n > 1 && getline(l:n) =~# '^\s*$'
     let l:n -= 1
@@ -1640,8 +1884,8 @@ endfunction
 
 " カーソルの下のリンク（無ければその行の最初のリンク）を開く
 function! the_note#follow() abort
-  let l:line = getline('.')
-  let l:col = col('.') - 1
+  let l:line = s:gl('.')
+  let l:col = s:to_full(get(s:props_by_line(bufnr('%'), line('.')), line('.'), []), s:lt(bufnr('%')), col('.') - 1)
   let l:first = ''
   let l:anchor = ''
   let l:name = ''
@@ -1676,7 +1920,7 @@ endfunction
 
 function! the_note#backlinks() abort
   let l:id = expand('%:t:r')
-  let l:lines = getline(1, '$')
+  let l:lines = s:lines()
   let l:skip = s:ups_in(l:lines) + s:downs_in(l:lines) + [l:id]
   let l:items = []
   for l:c in s:grep('(' . l:id . '.md', 0)
@@ -1780,7 +2024,7 @@ endfunction
 
 function! s:goto_mark(anchor) abort
   for l:n in range(1, line('$'))
-    let l:t = s:mark_text(getline(l:n))
+    let l:t = s:mark_text(s:gl(l:n))
     if l:t !=# '' && s:anchor_key(l:t) ==# s:anchor_key(a:anchor)
       call cursor(l:n, 1)
       normal! zz
@@ -1813,7 +2057,7 @@ function! the_note#browse_open() abort
   call the_note#browse#start('open', s:dir(), '*', 2, 0, {'self': s:here()})
 endfunction
 
-" ---------------------------------------------------------------- 印と (n)（go / gl / gc / ga / gm / gr）
+" ---------------------------------------------------------------- 印と (n)（go / gl / gc / ga / gx / gr）
 " 一覧は本文の順。カーソルに一番近い印（カーソルより上で一番近い印）を選んだ状態で、真ん中に出す。
 " Tab: 印 ⇔ 本文の行（gr は 本文の行 → 名前のない (n) → 未分類の印 → 全部の印）。S-Tab: このノート ⇔ 全部。
 " 本文の行を選ぶと、その行の上に印を付ける（上と下に空行）。(n) は名前がまだない印（### (1)）。
@@ -1869,7 +2113,7 @@ endfunction
 function! s:put_mark(id, flnum, name) abort
   let s:shift = {'at': 0, 'n': 0}
   if a:id ==# expand('%:t:r')
-    let l:lines = getline(1, '$')
+    let l:lines = s:lines()
     let l:k = a:flnum - s:yoff() - 1
   else
     let l:lines = s:read(a:id)
@@ -1904,9 +2148,9 @@ endfunction
 function! s:rename_mark(id, flnum, to) abort
   if a:id ==# expand('%:t:r')
     let l:n = a:flnum - s:yoff()
-    let l:from = s:mark_text(getline(l:n))
+    let l:from = s:mark_text(s:gl(l:n))
     if l:from ==# '' | return 0 | endif
-    if index(map(s:mark_texts(getline(1, '$')), 's:anchor_key(v:val)'), s:anchor_key(a:to)) >= 0 | return 0 | endif
+    if index(map(s:mark_texts(s:lines()), 's:anchor_key(v:val)'), s:anchor_key(a:to)) >= 0 | return 0 | endif
     call setline(l:n, '### ' . a:to)
     silent write
     return 1
@@ -1966,7 +2210,7 @@ function! the_note#review(...) abort
   call the_note#browse#start('review', s:dir(), s:here(), 1, 0, s:spot_ctx(a:0 ? a:1 : {}))
 endfunction
 
-" gm  カーソルの行に (n) を付ける
+" gx  カーソルの行に (n) を付ける
 function! the_note#mark_n() abort
   if !s:is_note(expand('%:p')) | return | endif
   let l:t = s:put_mark(expand('%:t:r'), line('.') + s:yoff(), '')
@@ -1978,7 +2222,7 @@ function! the_note#mark_add() abort
   if !s:is_note(expand('%:p')) | return | endif
   let l:id = expand('%:t:r')
   let l:k = line('.') - 1
-  let l:lines = getline(1, '$')
+  let l:lines = s:lines()
   let l:h = s:mark_text(l:lines[l:k]) !=# '' ? l:k : s:mark_above(l:lines, l:k)
   if l:h >= 0
     let l:t = s:name_if_unnamed(l:id, l:h + 1 + s:yoff(), s:mark_text(l:lines[l:h]))
@@ -2056,7 +2300,7 @@ function! s:spot_done(ctx, rows) abort
     call the_note#browse#start('groupadd', s:dir(), '*', 0, 0, {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t})
   elseif l:p ==# 'spotvisual'
     let l:ln = s:sel.lnum + (s:shift.n > 0 && s:shift.at <= s:sel.lnum ? s:shift.n : 0)
-    let l:line = getline(l:ln)
+    let l:line = s:gl(l:ln)
     call setline(l:ln, strpart(l:line, 0, s:sel.start) . '[' . s:sel.text . '](' . l:id . '.md#' . s:anchor(l:t) . ')' . strpart(l:line, s:sel.end))
     silent write
   else
@@ -2144,7 +2388,7 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
       if l:q ==# '' || !(a:0 ? a:1 : s:ask_create(l:q)) | return | endif
       call the_note#link_selection_apply('+', l:q, 'd')
     elseif l:rows[0][0] ==# 'mark'
-      let l:line = getline(s:sel.lnum)
+      let l:line = s:gl(s:sel.lnum)
       call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start) . s:row_link(l:rows[0], s:sel.text) . strpart(l:line, s:sel.end))
       silent write
     else
@@ -2177,9 +2421,9 @@ endfunction
 
 " 印の行（無ければカーソルより上で一番近い印）。[行, 印の文字]
 function! s:mark_here() abort
-  let l:d = s:down_start(getline(1, '$'))
+  let l:d = s:down_start(s:lines())
   for l:n in range(min([line('.'), l:d < 0 ? line('$') : l:d]), 1, -1)
-    let l:t = s:mark_text(getline(l:n))
+    let l:t = s:mark_text(s:gl(l:n))
     if l:t !=# '' | return [l:n, l:t] | endif
   endfor
   return [0, '']
@@ -2322,7 +2566,10 @@ function! s:capture_sel() abort
   endif
   let l:line = getline(l:l1)
   let l:end = l:c2 - 1 + len(matchstr(l:line[l:c2 - 1 :], '.'))
-  let s:sel = {'buf': bufnr('%'), 'lnum': l:l1, 'start': l:c1 - 1, 'end': l:end,
+  " 位置は元の形（リンク先を戻した行）で覚える
+  let l:ps = get(s:props_by_line(bufnr('%'), l:l1), l:l1, [])
+  let l:lt = s:lt(bufnr('%'))
+  let s:sel = {'buf': bufnr('%'), 'lnum': l:l1, 'start': s:to_full(l:ps, l:lt, l:c1 - 1), 'end': s:to_full(l:ps, l:lt, l:end),
         \ 'text': l:line[l:c1 - 1 : l:end - 1]}
   return trim(s:sel.text) !=# ''
 endfunction
@@ -2345,7 +2592,7 @@ function! the_note#link_from_register() abort
     return
   endif
   let l:target = matchlist(l:found, l:re)[1]
-  let l:line = getline(s:sel.lnum)
+  let l:line = s:gl(s:sel.lnum)
   call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start)
         \ . '[' . s:sel.text . '](' . l:target . ')' . strpart(l:line, s:sel.end))
   silent write
@@ -2379,13 +2626,16 @@ endfunction
 " 試験からも呼べるように分けてある。id が '+' なら title で作る
 function! the_note#link_selection_apply(id, title, rel) abort
   let l:self = expand('%:t:r')
+  " 子を作ると、このノートの上にバックリンクの行が増える。そのぶん選んだ行をずらす
+  let l:n0 = line('$')
   if a:id ==# '+'
     let l:id = s:create(a:title, a:rel ==# 'd' ? l:self : '')
   else
     let l:id = a:id
     if a:rel ==# 'd' | call s:relate(l:id, 'd') | endif
   endif
-  let l:line = getline(s:sel.lnum)
+  let s:sel.lnum += line('$') - l:n0
+  let l:line = s:gl(s:sel.lnum)
   call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start)
         \ . '[' . s:sel.text . '](' . l:id . '.md)' . strpart(l:line, s:sel.end))
   if a:rel ==# 'u' | call s:relate(l:id, 'u') | endif
@@ -2402,7 +2652,7 @@ function! s:relate(id, rel) abort
     if l:new !=# l:old | call s:store(a:id, l:new) | endif
   elseif a:rel ==# 'u'
     let l:want = winsaveview().curswant
-    call s:set_buffer(bufnr('%'), s:add_ups(getline(1, '$'), [a:id]))
+    call s:set_buffer(bufnr('%'), s:add_ups(s:lines(), [a:id]))
     call winrestview({'curswant': l:want})
   endif
 endfunction
@@ -2426,7 +2676,7 @@ function! s:insert_lines(texts) abort
   let l:at = s:link_anchor()
   " 印（### 語）やその下の関係のすぐ下に、空行なしでリンクを置くと、印の関係（from: など）と見なされる。
   " そこでは空行を1つ挟む
-  let l:all = getline(1, '$')
+  let l:all = s:lines()
   if l:at == l:cur && getline(l:cur) =~# '^\s*$' && s:after_mark(l:all, l:cur - 1)
     call append(l:cur, a:texts)
     call cursor(l:cur + len(a:texts), 1)
@@ -2480,7 +2730,7 @@ function! the_note#panel_refresh() abort
   if l:pb < 0 || s:panel_win() < 0 | return | endif
   if !s:is_note(expand('%:p')) | return | endif
   let l:id = expand('%:t:r')
-  let l:lines = getline(1, '$')
+  let l:lines = s:lines()
   let l:text = []
   let l:ids = []
   for l:u in s:ups_in(l:lines)
@@ -2656,7 +2906,7 @@ augroup END
 " ---------------------------------------------------------------- zw 本文の一番下から書く
 
 function! the_note#write_at_end() abort
-  let l:lines = getline(1, '$')
+  let l:lines = s:lines()
   let l:d = s:down_start(l:lines)
   let l:end = l:d < 0 ? len(l:lines) : l:d     " 本文の終わり（1 から数えた行。down: の前）
   let l:last = l:end
