@@ -1056,6 +1056,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <C-j> :call the_note#divider_end()<CR>
   inoremap <buffer><silent> <C-j> <Cmd>call the_note#divider_end()<CR>
   inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
+  nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
   nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
@@ -1109,7 +1110,7 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L (挿入)', '押した行の下で分ける（空行・---・空行を入れて、その下で書く）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
         \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
