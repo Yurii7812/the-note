@@ -329,6 +329,27 @@ def plain(l):
     return tn.LINK.sub(lambda m: m.group(1), l).strip()
 
 
+def block_key(b):
+    """ブロックを指す # の key: 名前か、名前がなければ最初の行（全部）"""
+    if b['name']:
+        return tn.anchor_key(b['name'])
+    return tn.anchor_key(plain(b['lines'][0][1]).replace('[', '').replace(']', '')) if b['lines'] else ''
+
+
+def group_blocks(notes, gid):
+    """グループに載っているブロック: [(ノート, ブロック)]"""
+    out = []
+    for l in tn.down_lines(notes[gid].lines) if gid in notes else []:
+        m = tn.LINK.search(l)
+        if m and m.group(3) and m.group(2) in notes:
+            n = notes[m.group(2)]
+            key = tn.anchor_key(m.group(3))
+            b = next((b for b in blocks_of(n) if block_key(b) == key), None)
+            if b:
+                out.append((n, b))
+    return out
+
+
 def blocks_of(n):
     """本文を --- で区切ったブロック: [{'k': 代表の行（1 から。名前の行か最初の文）, 'name', 'lines': [(行, 文)], 'lo', 'hi'}]
     lo..hi はブロックの行（0 から・hi は含まない）。名前は先頭の「### 語」（その下の関係の行は本文に入れない）"""
@@ -398,7 +419,7 @@ def block_rows_of(n, pos, neg, where, unc=None):
     for j, b in enumerate(blocks_of(n)):
         if (pos or neg) and not block_hit(n, b, j == 0, pos, neg):
             continue
-        if unc is not None and b['name'] and unc.get((n.id, tn.anchor_key(b['name']))):
+        if unc is not None and unc.get((n.id, block_key(b))):
             continue
         out.append(('block', n.id, b['k'], block_item(n, b, pos, where)))
     return out
@@ -447,9 +468,8 @@ def block_rows(s, q, notes):
             out.append(('group', c, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{cnt}{OFF}'))
     if cur == 'index':
         return out
-    for n, k, t in group_marks(notes, cur):
-        b = next((b for b in blocks_of(n) if b['name'] and tn.anchor_key(b['name']) == tn.anchor_key(t)), None)
-        if b and (not (pos or neg) or block_hit(n, b, False, pos, neg)):
+    for n, b in group_blocks(notes, cur):
+        if not (pos or neg) or block_hit(n, b, False, pos, neg):
             out.append(('block', n.id, b['k'], block_item(n, b, pos, True)))
     for c in sorted(ch.get(cur, []), reverse=True):
         n = notes.get(c)

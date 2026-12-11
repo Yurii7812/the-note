@@ -1102,7 +1102,7 @@ function! the_note#help() abort
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
         \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
-        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で冒頭が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ最初の行でリンク。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
         \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
@@ -2033,9 +2033,19 @@ function! s:anchor_key(a) abort
 endfunction
 
 function! s:goto_mark(anchor) abort
+  let l:key = s:anchor_key(a:anchor)
   for l:n in range(1, line('$'))
     let l:t = s:mark_text(s:gl(l:n))
-    if l:t !=# '' && s:anchor_key(l:t) ==# s:anchor_key(a:anchor)
+    if l:t !=# '' && s:anchor_key(l:t) ==# l:key
+      call cursor(l:n, 1)
+      normal! zz
+      return
+    endif
+  endfor
+  " 名前のないブロック: 最初の行の文で指している
+  for l:n in range(1, line('$'))
+    let l:t = s:gl(l:n)
+    if l:t =~# '\S' && s:anchor_key(s:plain_line(l:t)) ==# l:key
       call cursor(l:n, 1)
       normal! zz
       return
@@ -2122,6 +2132,11 @@ function! s:block_at(lines, k) abort
   return [l:top, l:h, l:j < l:end && a:lines[l:j] !=# '---' ? l:j : -1]
 endfunction
 
+" リンクの文字だけにした行（名前のないブロックを、最初の行で指すとき）
+function! s:plain_line(line) abort
+  return trim(substitute(substitute(a:line, s:link_pat, '\1', 'g'), '[][]', '', 'g'))
+endfunction
+
 " 名前を打たなかったときの名前: ブロックの最初の文の頭（20字まで）
 function! s:default_name(line) abort
   let l:t = substitute(a:line, s:link_pat, '\1', 'g')
@@ -2205,6 +2220,10 @@ function! s:block_name(id, k, ask) abort
       return l:t
     endif
     return l:to
+  endif
+  if !a:ask
+    " gl / gc: 名前のないブロックは、名前を付けずに最初の行（全部）でリンク・分類する（本文には何も足さない）
+    return s:plain_line(l:line)
   endif
   let l:to = s:ask_name('名前（そのまま Enter で「' . s:default_name(l:line) . '」）: ')
   if l:to is v:none | return '' | endif

@@ -53,10 +53,9 @@ keys('gs', 1.2)                     # 探す画面（このノートから。Tab
 keys('\t', 1.0)
 keys('2026', 0.8)
 keys(CR, 0.8)                       # 日付ノートを開く
-keys('gl', 1.5)                     # ブロックへのリンク: Tab で全体 → 探して Enter → 名前を聞かれて、そのまま Enter（冒頭が名前）
+keys('gl', 1.5)                     # ブロックへのリンク: Tab で全体 → 探して Enter（名前のないブロックは最初の行でリンク）
 keys('\t', 1.0)
 keys('子の本文', 1.5)
-keys(CR, 1.5)
 keys(CR, 1.5)
 keys(':w' + CR)
 keys('gg\t' + CR)                   # Tab で最初のリンクへ → Enter で開く
@@ -82,7 +81,7 @@ try:
     did, diary = n[day]
     if child[1:3] != ['from:', f'[{day}]({did}.md)']: fail.append(f'子の親: {child}')
     if '子の本文' not in child: fail.append(f'子の本文: {child}')
-    if '### 子の本文' not in child or child.index('### 子の本文') > child.index('子の本文'): fail.append(f'選んだブロックの先頭に名前: {child}')
+    if any(l.startswith('### ') for l in child): fail.append(f'名前のないブロックに名前を足した: {child}')
     link = f'[子の本文]({cid}.md#子の本文)'
     if link not in diary: fail.append(f'日記のリンク: {diary}')
     if '末尾の追記' not in diary: fail.append(f'gj で入力状態: {diary}')

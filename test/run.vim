@@ -500,26 +500,35 @@ call system(s:py . ' key ' . shellescape(s:st) . ' left')
 call Ok(BList(s:st, '')[0] =~# "^block\t", '← で戻る')
 call delete(s:st)
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:bid . '.md')
-" gl: 名前のないブロックは名前を聞く。そのまま Enter なら冒頭が名前
+" gl: 名前のないブロックは、名前を付けずに最初の行（全部）でリンクする（本文には何も足さない）
 call cursor(16, 1)
-let g:the_note_ask = ['']
+let s:before = the_note#lines()
 call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 16, 'self': s:bid}, '', [['block', s:bid, 3]])
-call Ok(the_note#lines()[2:4] == ['### 一つ目の文', '', '一つ目の文'] && the_note#lines()[-1] ==# '[一つ目の文](' . s:bid . '.md#一つ目の文)', 'gl: 名前が無ければ冒頭を名前にしてリンク: ' . string(the_note#lines()))
-" 名前があればそのままリンク
+call Ok(the_note#lines()[0:15] == s:before[0:15] && the_note#lines()[-1] ==# '[一つ目の文](' . s:bid . '.md#一つ目の文)', 'gl: 名前が無ければ最初の行でリンク: ' . string(the_note#lines()))
+call cursor(line('$'), 2)
+call the_note#follow()
+call Ok(line('.') == 3, '最初の行でつないだリンクは、その行へ飛ぶ: ' . line('.'))
+" 名前があればその名前でリンク
 call cursor(1, 1)
 call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid}, '', [['block', s:bid, index(the_note#lines(), '### 名前B') + 1]])
 call Ok(index(the_note#lines(), '[名前B](' . s:bid . '.md#名前b)') > 0, 'gl: 名前のあるブロックへのリンク: ' . string(the_note#lines()))
-" 打った名前になる
+" Ctrl+R: 名前を付ける（打った名前）。Esc ならやめる
 let g:the_note_ask = ['三つ目']
-call cursor(line('$'), 1)
-call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': line('$'), 'self': s:bid}, '', [['block', s:bid, index(the_note#lines(), '三つ目の文') + 1]])
-call Ok(index(the_note#lines(), '### 三つ目') >= 0 && index(the_note#lines(), '[三つ目](' . s:bid . '.md#三つ目)') >= 0, 'gl: 打った名前: ' . string(the_note#lines()))
-" Esc ならやめる
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'key': 'ctrl-r', 'state': {}}, '', [['block', s:bid, index(the_note#lines(), '三つ目の文') + 1]])
+call Ok(index(the_note#lines(), '### 三つ目') >= 0, 'Ctrl+R: 打った名前: ' . string(the_note#lines()))
 let s:before = the_note#lines()
 let g:the_note_ask = [v:none]
-call writefile(['# 別', '', '別の文'], g:the_note_dir . '/20000101000095.md')
-call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid}, '', [['block', '20000101000095', 3]])
-call Ok(the_note#lines() == s:before && readfile(g:the_note_dir . '/20000101000095.md') == ['# 別', '', '別の文'], 'Esc なら何も変えない')
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'key': 'ctrl-r', 'state': {}}, '', [['block', s:bid, 3]])
+call Ok(the_note#lines() == s:before, 'Ctrl+R で Esc なら何も変えない')
+" gc で入れたあとも、グループの一覧に名前のないブロックが出る
+call the_note#add_mark_to_group(s:g1, s:bid, '一つ目の文')
+let s:st = tempname()
+call BState(s:st, {'scope': 'groups', 'gstack': [s:g1]})
+call Ok(join(BList(s:st, ''), '') =~# '一つ目の続き', '名前のないブロックもグループの中に出る')
+call BState(s:st, {'act': 'group'})
+call system(s:py . ' act ' . shellescape(s:st) . ' unc')
+call Ok(join(BList(s:st, ''), '') !~# '一つ目の続き', '入れたら未分類から消える')
+call delete(s:st)
 " 分ける: 選んだ行の上に ---
 let s:k = index(the_note#lines(), '二つ目の続き') + 1
 call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {}}, '', [['split', s:bid, s:k]])
