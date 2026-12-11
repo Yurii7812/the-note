@@ -1051,6 +1051,9 @@ function! the_note#setup() abort
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
   nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
+  " 改行して --- を入れ、その下の新しいブロックで書き始める
+  nnoremap <buffer><silent> g- :call the_note#divider()<CR>
+  inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
   nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
@@ -1101,8 +1104,8 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
-        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ最初の行でリンク。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / 入力中 Ctrl+L', '改行して --- を入れ、下の新しいブロックで書き始める'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
         \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
@@ -1600,6 +1603,10 @@ function! the_note#lines() abort
   return s:lines()
 endfunction
 
+function! the_note#default_name(line) abort
+  return s:default_name(a:line)
+endfunction
+
 function! the_note#gl(lnum) abort
   return s:gl(a:lnum)
 endfunction
@@ -1626,6 +1633,8 @@ endfunction
 " バッファの中の [題](ID.md) を畳む。畳むものが無ければ何もしない
 function! s:fold_buf(buf) abort
   if !bufloaded(a:buf) || !s:is_note(fnamemodify(bufname(a:buf), ':p')) | return 0 | endif
+  " 入力中の行は触らない（入力を終えたときに畳む）
+  if a:buf == bufnr('%') && mode() =~# '^[iR]' | return 0 | endif
   let l:lines = getbufline(a:buf, 1, '$')
   if match(l:lines, s:fold_pat) < 0 | return 0 | endif
   call s:prop_type()
@@ -1723,11 +1732,23 @@ function! s:on_yank() abort
   for l:r in l:names
     call setreg(l:r, l:out, l:ev.regtype)
   endfor
+  " ~/.vimrc がヤンクをクリップボード（wl-copy）へ送っているなら、元の形で送り直す（先に畳んだ形が送られている）
+  if l:ev.operator ==# 'y' && exists('#YankToClipboard#TextYankPost') && executable('wl-copy') && !get(g:, 'the_note_no_clipboard', 0)
+    call system('wl-copy', l:out + (l:ev.regtype ==# 'V' ? [''] : []))
+  endif
 endfunction
 
 " 保存: バッファは触らず、元の形（YAML とリンク先）でファイルに書く
 function! s:write_cmd() abort
   let l:file = expand('<afile>:p')
+  if mode() =~# '^[iR]' && l:file ==# expand('%:p')
+    " 入力中（自動保存）は、書いている所を動かさない: 整えずにファイルへ書くだけ。
+    " 変更ありのままにしておき、入力を終えたとき（Esc）に整えて保存する
+    if writefile(s:full_lines(bufnr('%')), l:file) != 0
+      throw '書けません: ' . l:file
+    endif
+    return
+  endif
   call s:before_write()
   let l:lines = s:full_lines(bufnr('%'))
   if writefile(l:lines, l:file) != 0
@@ -2137,11 +2158,13 @@ function! s:plain_line(line) abort
   return trim(substitute(substitute(a:line, s:link_pat, '\1', 'g'), '[][]', '', 'g'))
 endfunction
 
-" 名前を打たなかったときの名前: ブロックの最初の文の頭（20字まで）
+" 名前を打たなかったときの名前: ブロックの最初の文（最初の行の「。」「！」「？」まで）
 function! s:default_name(line) abort
   let l:t = substitute(a:line, s:link_pat, '\1', 'g')
   let l:t = trim(substitute(l:t, '[][#*`|]', '', 'g'))
-  return trim(strcharpart(l:t, 0, 20))
+  let l:t = substitute(l:t, '^\%([-+>]\|\d\+\.\)\s\+', '', '')
+  let l:m = matchstr(l:t, '^.\{-}[。．！？!?]')
+  return trim(l:m !=# '' ? substitute(l:m, '[。．]$', '', '') : l:t)
 endfunction
 
 " id のノートの flnum 行目（ファイルの行）の上に、ブロックの名前「### name」を付ける。付けた（またはもうあった）名前を返す
@@ -2205,7 +2228,7 @@ function! the_note#rename_mark(id, flnum, to) abort
   return s:rename_mark(a:id, a:flnum, a:to)
 endfunction
 
-" ブロック（代表の行 k: 名前の行か最初の文。ファイルの行）の名前。無ければ聞いて付ける（空なら冒頭の文）。
+" ブロック（代表の行 k: 名前の行か最初の文。ファイルの行）の名前。無ければ聞いて付ける（空なら最初の文）。
 " ask が 1 なら、名前があっても聞いて変える。やめたら ''
 function! s:block_name(id, k, ask) abort
   let l:lines = s:read(a:id)
@@ -2221,15 +2244,15 @@ function! s:block_name(id, k, ask) abort
     endif
     return l:to
   endif
-  if !a:ask
-    " gl / gc: 名前のないブロックは、名前を付けずに最初の行（全部）でリンク・分類する（本文には何も足さない）
-    return s:plain_line(l:line)
-  endif
-  let l:to = s:ask_name('名前（そのまま Enter で「' . s:default_name(l:line) . '」）: ')
+  let l:to = s:ask_new_name(l:line)
+  return l:to ==# '' ? '' : s:put_mark(a:id, a:k, l:to)
+endfunction
+
+" 名前のないブロック（最初の行 a:line）の名前を聞く。そのまま Enter なら最初の文。Esc なら ''
+function! s:ask_new_name(line) abort
+  let l:to = s:ask_name('名前（そのまま Enter で「' . s:default_name(a:line) . '」）: ')
   if l:to is v:none | return '' | endif
-  if l:to ==# '' | let l:to = s:default_name(l:line) | endif
-  if l:to ==# '' | return '' | endif
-  return s:put_mark(a:id, a:k, l:to)
+  return l:to ==# '' ? s:default_name(a:line) : l:to
 endfunction
 
 " ブロックを分ける: k 行目（ファイルの行）の上に --- を入れる。分けたあとのブロックの最初の行を返す（できなければ 0）
@@ -2265,6 +2288,15 @@ function! the_note#blocks(act, ...) abort
 endfunction
 
 " ga  カーソルのあるブロックに名前を付ける・変える（ブロックのどこからでも）
+" 改行して --- を入れ（上と下に空行）、下の空行で書き始める（入力のまま）
+function! the_note#divider() abort
+  let l:n = line('.')
+  let l:new = (getline(l:n) =~# '^\s*$' ? [] : ['']) + ['---', '']
+  call append(l:n, l:new)
+  call cursor(l:n + len(l:new), 1)
+  if mode() !~# '^[iR]' | startinsert | endif
+endfunction
+
 function! the_note#name_block() abort
   if !s:is_note(expand('%:p')) | return | endif
   let l:id = expand('%:t:r')
@@ -2327,13 +2359,21 @@ function! s:blocks_done(ctx, rows) abort
     return
   endif
   call cursor(a:ctx.lnum, 1)
-  let l:t = s:block_name(l:id, l:k, 0)
-  if l:t ==# '' | return | endif
   if l:act ==# 'group'
+    " 名前のないブロックは名前を聞くが、付けるのはグループを選んでから（途中でやめたら何も変えない）
+    let l:line = get(s:read(l:id), l:k - 1, '')
+    let l:t = s:mark_text(l:line)
+    let l:new = l:t ==# ''
+    if l:new | let l:t = s:ask_new_name(l:line) | endif
+    if l:t ==# '' | return | endif
     let l:st.focus = {'id': l:id, 'line': l:k}
     call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
-          \ {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t, 'then_blocks': l:st})
-  elseif get(a:ctx, 'visual', 0)
+          \ {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t, 'mark_k': l:new ? l:k : 0, 'then_blocks': l:st})
+    return
+  endif
+  let l:t = s:block_name(l:id, l:k, 0)
+  if l:t ==# '' | return | endif
+  if get(a:ctx, 'visual', 0)
     let l:ln = s:sel.lnum + (s:shift.n > 0 && s:shift.at <= s:sel.lnum ? s:shift.n : 0)
     let l:line = s:gl(l:ln)
     call setline(l:ln, strpart(l:line, 0, s:sel.start) . '[' . s:sel.text . '](' . l:id . '.md#' . s:anchor(l:t) . ')' . strpart(l:line, s:sel.end))
@@ -2395,6 +2435,11 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
       let l:g = s:create(l:q, l:rows[0][1], 1)
     else
       let l:g = l:rows[0][1]
+    endif
+    if get(a:ctx, 'mark_k', 0) > 0 && s:is_group(l:g) && l:g !=# 'index'
+      " gc: 選んだので、ここで名前を付ける
+      let a:ctx.mark_text = s:put_mark(a:ctx.mark_id, a:ctx.mark_k, a:ctx.mark_text)
+      if a:ctx.mark_text ==# '' | return | endif
     endif
     if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
       echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に載せました'

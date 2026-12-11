@@ -12,9 +12,29 @@ function! s:typeahead() abort
   let l:keys = ''
   while getchar(1)
     let l:c = getchar(0)
-    let l:keys .= type(l:c) == v:t_number ? nr2char(l:c) : l:c
+    let l:keys .= type(l:c) == v:t_number ? nr2char(l:c) : s:term_key(l:c)
   endwhile
   return l:keys
+endfunction
+
+" Vim の中の特別なキー（矢印・S-Tab など）を、端末（fzf）に送る文字に直す。知らないキーは捨てる
+let s:term_keys = {"\<Up>": "\e[A", "\<Down>": "\e[B", "\<Right>": "\e[C", "\<Left>": "\e[D",
+      \ "\<S-Tab>": "\e[Z", "\<BS>": "\x7f", "\<Del>": "\e[3~", "\<Home>": "\e[H", "\<End>": "\e[F",
+      \ "\<PageUp>": "\e[5~", "\<PageDown>": "\e[6~", "\<C-Space>": "\x00"}
+function! s:term_key(c) abort
+  return a:c[0] ==# "\x80" ? get(s:term_keys, a:c, '') : a:c
+endfunction
+
+" fzf の一覧が出たら（最初の load）印のファイルを作る。それまでに打たれた文字は Vim が預かって、出てから渡す
+" （fzf が立ち上がる前に端末へ送ると、fzf が端末の入力を捨てるので消える）
+function! s:ready_bind(opts, ready) abort
+  let l:touch = 'execute-silent(: > ' . shellescape(a:ready) . ')'
+  let l:i = match(a:opts, '^--bind=load:')
+  if l:i >= 0
+    let a:opts[l:i] .= '+' . l:touch
+  else
+    call add(a:opts, '--bind=load:' . l:touch)
+  endif
 endfunction
 
 function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
@@ -72,8 +92,10 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   endif
   if l:multi | call extend(l:opts, ['--multi', '--bind=ctrl-space:toggle+down']) | endif
   if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
+  let l:ready = tempname()
+  call s:ready_bind(l:opts, l:ready)
   let l:cmd = l:init . ' && fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
-  let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})
+  let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st, 'ready': l:ready})
   call s:run(l:cmd, l:ctx, l:pre)
 endfunction
 
@@ -106,8 +128,10 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
         \ '--expect=ctrl-r']
   if a:ctx.act ==# 'group' | call add(l:opts, '--bind=btab:' . l:Act('unc')) | endif
+  let l:ready = tempname()
+  call s:ready_bind(l:opts, l:ready)
   let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(a:out)
-  let l:ctx = extend(copy(a:ctx), {'purpose': 'blocks', 'out': a:out, 'st': a:st})
+  let l:ctx = extend(copy(a:ctx), {'purpose': 'blocks', 'out': a:out, 'st': a:st, 'ready': l:ready})
   call s:run(l:cmd, l:ctx, a:pre)
 endfunction
 
@@ -118,25 +142,34 @@ function! s:run(cmd, ctx, pre) abort
   let g:the_note_browse_cmd = l:cmd
   let l:pre .= s:typeahead()
   let l:buf = term_start(['sh', '-c', l:cmd], {'hidden': 1, 'term_finish': 'close',
-        \ 'exit_cb': {j, status -> timer_start(1, {-> s:done(l:ctx, status)})}})
-  call popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
+        \ 'exit_cb': {j, status -> timer_start(1, {-> s:done(l:ctx, status, 0)})}})
+  let l:ctx.popup = popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
         \ 'minheight': &lines * 8 / 10, 'maxheight': &lines * 8 / 10, 'border': [],
         \ 'borderchars': ['─', '│', '─', '│', '╭', '╮', '╯', '╰']})
-  let l:pre .= s:typeahead()
-  if l:pre !=# '' | call term_sendkeys(l:buf, l:pre) | endif
-  " 開いた直後（fzf が立ち上がるまで）に打たれた文字も、拾って渡す
-  call timer_start(20, {-> s:forward(l:buf, 60)})
+  " 開いた直後（fzf の一覧が出るまで）に打たれた文字は預かって、一覧が出たら渡す（10 秒まで）
+  call timer_start(20, {-> s:forward(l:buf, l:ctx.ready, l:pre, 500)})
 endfunction
 
-function! s:forward(buf, left) abort
-  let l:k = s:typeahead()
-  if l:k !=# '' && bufexists(a:buf) && term_getstatus(a:buf) =~# 'running' | call term_sendkeys(a:buf, l:k) | endif
-  if a:left > 0 && bufexists(a:buf) && term_getstatus(a:buf) =~# 'running'
-    call timer_start(20, {-> s:forward(a:buf, a:left - 1)})
+function! s:forward(buf, ready, keys, left) abort
+  let l:keys = a:keys . s:typeahead()
+  if !bufexists(a:buf) || term_getstatus(a:buf) !~# 'running' | return | endif
+  if filereadable(a:ready) || a:left <= 0
+    if l:keys !=# '' | call term_sendkeys(a:buf, l:keys) | endif
+    return
   endif
+  call timer_start(20, {-> s:forward(a:buf, a:ready, l:keys, a:left - 1)})
 endfunction
 
-function! s:done(ctx, status) abort
+function! s:done(ctx, status, tries) abort
+  " 浮かべた端末がまだ閉じていなければ閉じてから（閉じる前だと、今の窓が端末のままで、ノートを直せない）
+  if has_key(a:ctx, 'popup') && !empty(popup_getpos(a:ctx.popup))
+    call popup_close(a:ctx.popup)
+  endif
+  if &buftype ==# 'terminal' && a:tries < 50
+    call timer_start(20, {-> s:done(a:ctx, a:status, a:tries + 1)})
+    return
+  endif
+  call delete(get(a:ctx, 'ready', ''))
   let l:lines = filereadable(a:ctx.out) ? readfile(a:ctx.out) : []
   if a:ctx.purpose ==# 'blocks' && filereadable(a:ctx.st)
     " 画面の続き（名前を付けたり分けたりしたあと、同じ表示で開き直す）

@@ -500,14 +500,12 @@ call system(s:py . ' key ' . shellescape(s:st) . ' left')
 call Ok(BList(s:st, '')[0] =~# "^block\t", '← で戻る')
 call delete(s:st)
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:bid . '.md')
-" gl: 名前のないブロックは、名前を付けずに最初の行（全部）でリンクする（本文には何も足さない）
+" gl: 名前のないブロックは名前を聞く。そのまま Enter なら最初の文が名前
 call cursor(16, 1)
-let s:before = the_note#lines()
+let g:the_note_ask = ['']
 call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 16, 'self': s:bid}, '', [['block', s:bid, 3]])
-call Ok(the_note#lines()[0:15] == s:before[0:15] && the_note#lines()[-1] ==# '[一つ目の文](' . s:bid . '.md#一つ目の文)', 'gl: 名前が無ければ最初の行でリンク: ' . string(the_note#lines()))
-call cursor(line('$'), 2)
-call the_note#follow()
-call Ok(line('.') == 3, '最初の行でつないだリンクは、その行へ飛ぶ: ' . line('.'))
+call Ok(the_note#lines()[2:4] == ['### 一つ目の文', '', '一つ目の文'] && the_note#lines()[-1] ==# '[一つ目の文](' . s:bid . '.md#一つ目の文)', 'gl: 名前が無ければ最初の文を名前にしてリンク: ' . string(the_note#lines()))
+call Ok(the_note#default_name('- 今日は眠い。でも書く') ==# '今日は眠い', '最初の文（「。」まで）')
 " 名前があればその名前でリンク
 call cursor(1, 1)
 call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid}, '', [['block', s:bid, index(the_note#lines(), '### 名前B') + 1]])
@@ -524,11 +522,18 @@ call Ok(the_note#lines() == s:before, 'Ctrl+R で Esc なら何も変えない')
 call the_note#add_mark_to_group(s:g1, s:bid, '一つ目の文')
 let s:st = tempname()
 call BState(s:st, {'scope': 'groups', 'gstack': [s:g1]})
-call Ok(join(BList(s:st, ''), '') =~# '一つ目の続き', '名前のないブロックもグループの中に出る')
+call Ok(join(BList(s:st, ''), '') =~# '一つ目の続き', 'グループの中にブロックが出る')
 call BState(s:st, {'act': 'group'})
 call system(s:py . ' act ' . shellescape(s:st) . ' unc')
 call Ok(join(BList(s:st, ''), '') !~# '一つ目の続き', '入れたら未分類から消える')
 call delete(s:st)
+" gc: 名前は、グループを選んでから付ける（選ばずにやめたら何も変えない）
+let s:before = the_note#lines()
+let s:k = index(Body(s:bid), '二つ目の文') + 1
+call the_note#browse_done({'purpose': 'groupadd', 'buf': bufnr('%'), 'mark_id': s:bid, 'mark_text': '二つ目の名', 'mark_k': s:k}, '', [])
+call Ok(the_note#lines() == s:before, 'gc: グループを選ばなければ名前も付けない')
+call the_note#browse_done({'purpose': 'groupadd', 'buf': bufnr('%'), 'mark_id': s:bid, 'mark_text': '二つ目の名', 'mark_k': s:k}, '', [['group', s:g1, 1]])
+call Ok(index(the_note#lines(), '### 二つ目の名') >= 0 && join(readfile(g:the_note_dir . '/' . s:g1 . '.md'), "\n") =~# s:bid . '.md#二つ目の名', 'gc: 選んだら名前を付けて載せる: ' . string(the_note#lines()))
 " 分ける: 選んだ行の上に ---
 let s:k = index(the_note#lines(), '二つ目の続き') + 1
 call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {}}, '', [['split', s:bid, s:k]])
@@ -543,11 +548,18 @@ call Ok(s:k > 0 && the_note#lines()[s:k - 2 : s:k + 2] == ['---', '', '### 続�
 call cursor(index(the_note#lines(), '二つ目の文') + 1, 1)
 let g:the_note_ask = ['名前C']
 call the_note#name_block()
-call Ok(index(the_note#lines(), '### 名前C') >= 0 && index(the_note#lines(), '[名前C](' . s:bid . '.md#名前c)') > 0, 'ga: 名前を変えるとリンクも: ' . string(the_note#lines()))
+call Ok(index(the_note#lines(), '### 名前C') >= 0 && join(readfile(g:the_note_dir . '/' . s:g1 . '.md'), "\n") =~# '\[名前C\](' . s:bid . '.md#名前c)', 'ga: 名前を変えるとリンクも: ' . string(the_note#lines()))
 " gs: 選んだブロックへ移動
 TheNoteIndex
 call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': ''}, '', [['block', s:bid, index(Body(s:bid), '### 名前C') + 1]])
 call Ok(expand('%:t:r') ==# s:bid && the_note#gl('.') ==# '### 名前C', 'gs: ブロックへ移動: ' . the_note#gl('.'))
+" g- / Ctrl+L: 改行して --- を入れ、下の空行へ
+call writefile(['# 区切り', '', '一行目', '二行目'], g:the_note_dir . '/20000101000095.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000095.md')
+call cursor(3, 1)
+call the_note#divider()
+call Ok(the_note#lines() == ['# 区切り', '', '一行目', '', '---', '', '二行目'] && line('.') == 6, 'g-: 改行して ---: ' . string(the_note#lines()) . line('.'))
+stopinsert
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
 call writefile(['# 印の下', '', '### 印X', '', '本文X'], g:the_note_dir . '/20000101000096.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000096.md')
