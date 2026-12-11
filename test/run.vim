@@ -577,9 +577,11 @@ stopinsert
 " gc の Ctrl+T: 続けて ⇔ 1回で（覚えておく）
 let s:st = tempname()
 call BState(s:st, {'act': 'group'})
-call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '続けて分類', 'gc: 最初は続けて分類')
+call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '1回でやめる', 'gc: 最初は1回でやめる')
 call system(s:py . ' act ' . shellescape(s:st) . ' cont')
-call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '1回でやめる', 'gc: Ctrl+T で 1回でやめる')
+call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '続けて', 'gc: Ctrl+T で続けて')
+call BState(s:st, {'act': 'link'})
+call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '続けて', 'gl も同じ設定（共通）')
 call system(s:py . ' act ' . shellescape(s:st) . ' cont')
 call delete(s:st)
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない

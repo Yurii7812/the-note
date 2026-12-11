@@ -1109,8 +1109,8 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L (挿入)', '押した行の下で分ける（空行・---・空行を入れて、その下で書く）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ。Ctrl+T で続けて ⇔ 1回で）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
-        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L (挿入)', '押した行の下で分ける（空行・---・空行を入れて、その下で書く）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
         \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
@@ -2339,13 +2339,14 @@ function! the_note#name_block() abort
 endfunction
 
 " 一覧で選んだあと
-" gc で入れたあと一覧に戻って続けるか（一覧の Ctrl+T で切り替え。browse.json に覚えている）
-function! s:gc_cont() abort
+" gs / gl / gc 共通: 決めたあと一覧に戻って続けるか（一覧の Ctrl+T で切り替え。browse.json に覚えている）
+function! s:cont() abort
   let l:f = empty($THE_NOTE_BROWSE_PREFS) ? expand('~/.local/state/the-note/browse.json') : $THE_NOTE_BROWSE_PREFS
   try
-    return get(json_decode(join(readfile(l:f), '')), 'gc_cont', v:true) ? 1 : 0
+    let l:p = json_decode(join(readfile(l:f), ''))
+    return get(l:p, 'cont', get(l:p, 'gc_cont', v:false)) ? 1 : 0
   catch
-    return 1
+    return 0
   endtry
 endfunction
 
@@ -2378,6 +2379,7 @@ function! s:blocks_done(ctx, rows) abort
       call cursor(max([1, min([l:k - s:yoff(), line('$')])]), 1)
       normal! zz
     endif
+    call s:again(l:act, l:st, l:more)
     return
   endif
   if bufnr('%') != a:ctx.buf | return | endif
@@ -2392,6 +2394,7 @@ function! s:blocks_done(ctx, rows) abort
       call cursor(a:ctx.lnum, 1)
       call s:insert_lines([s:link(l:id)])
       silent! update
+      call s:again(l:act, l:st, l:more)
     endif
     return
   endif
@@ -2418,7 +2421,14 @@ function! s:blocks_done(ctx, rows) abort
   else
     call s:insert_lines([s:mark_link(l:id, l:t)])
     silent! update
+    call s:again(l:act, l:st, l:more)
   endif
+endfunction
+
+" 「続けて」なら、同じ一覧をもう一度開く（選んだ文字をリンクにしたときは続けない）
+function! s:again(act, st, more) abort
+  if !s:cont() || get(a:more, 'visual', 0) | return | endif
+  call timer_start(10, {-> the_note#blocks(a:act, a:st, a:more)})
 endfunction
 
 " （旧 gk）このノートの印へのリンクを入れる（このノートの印だけの一覧）
@@ -2481,7 +2491,7 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
       echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に載せました'
     endif
-    if has_key(a:ctx, 'then_blocks') && s:gc_cont()
+    if has_key(a:ctx, 'then_blocks') && s:cont()
       " gc: 一覧に戻って続けて分類する（一覧の Ctrl+T で「1回でやめる」にできる）
       call timer_start(10, {-> the_note#blocks('group', a:ctx.then_blocks)})
     endif

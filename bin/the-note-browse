@@ -144,6 +144,12 @@ def load_prefs():
         return {}
 
 
+def cont_pref():
+    """gs / gl / gc 共通の「続けて」。前の gc だけの設定（gc_cont）も引き継ぐ"""
+    pr = load_prefs()
+    return bool(pr.get('cont', pr.get('gc_cont', False)))
+
+
 def save_prefs(key, value):
     """変えたものだけ覚える（\\m のように表示を決めて開いたときの表示は覚えない）"""
     os.makedirs(os.path.dirname(PREFS), exist_ok=True)
@@ -694,11 +700,10 @@ def do_header(s):
         unc = '  ｜ 未分類だけ' if s.get('unc') else ''
         enter = {'go': 'その場所へ', 'link': 'リンクを入れる', 'group': 'グループに入れる'}.get(s.get('act'), '')
         keys = [f'Enter … {enter}', '→ … 中へ（分ける）', '← … 戻る', 'Ctrl+R … 名前', 'Tab … このノート → 全体 → グループ']
-        mode = []
         if s.get('act') == 'group':
             keys.append('S-Tab … 未分類だけ ⇔ 全部')
-            keys.append('Ctrl+T … 続けて ⇔ 1回で')
-            mode = ['｜ 続けて分類' if load_prefs().get('gc_cont', True) else '｜ 1回でやめる']
+        keys.append('Ctrl+T … 続けて ⇔ 1回で')
+        mode = ['｜ 続けて' if cont_pref() else '｜ 1回でやめる']
         title = fit([f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}'] + (['｜ 未分類だけ'] if unc else []) + mode)
         print(title + f'\n{DIM}' + fit(keys) + OFF)
         return
@@ -744,8 +749,8 @@ def do_act(s, a, arg):
         elif a == 'unc':
             s['unc'] = not s.get('unc')
         elif a == 'cont':
-            # gc: 入れたら一覧に戻って続けるか、1 回でやめるか（閉じても覚えておく）
-            save_prefs('gc_cont', not load_prefs().get('gc_cont', True))
+            # gs / gl / gc 共通: 決めたら一覧に戻って続けるか、1 回でやめるか（閉じても覚えておく）
+            save_prefs('cont', not cont_pref())
         return
     if a == 'mode':
         s['mode'] = 2 if s['mode'] == 0 else 0
