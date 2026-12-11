@@ -2415,11 +2415,25 @@ endfunction
 
 " リンクの行をカーソルの直下に入れる。カーソルの行が空行なら、その行に入れる（空行を増やさない）。
 " 入れたあとは、入れた最後の行にカーソルを置く
+" n 行目（1 から）が印の行か、印の下の関係の中か
+function! s:after_mark(all, n) abort
+  return a:n >= 1 && a:n <= len(a:all) && a:all[a:n - 1] !~# '^\s*$' && (s:mark_text(a:all[a:n - 1]) !=# '' || s:in_meta(a:all, a:n - 1))
+endfunction
+
 function! s:insert_lines(texts) abort
   if empty(a:texts) | return | endif
   let l:cur = line('.')
   let l:at = s:link_anchor()
-  if l:at == l:cur && getline(l:cur) =~# '^\s*$'
+  " 印（### 語）やその下の関係のすぐ下に、空行なしでリンクを置くと、印の関係（from: など）と見なされる。
+  " そこでは空行を1つ挟む
+  let l:all = getline(1, '$')
+  if l:at == l:cur && getline(l:cur) =~# '^\s*$' && s:after_mark(l:all, l:cur - 1)
+    call append(l:cur, a:texts)
+    call cursor(l:cur + len(a:texts), 1)
+  elseif l:at != l:cur && s:after_mark(l:all, l:at)
+    call append(l:at, [''] + a:texts)
+    call cursor(l:at + 1 + len(a:texts), 1)
+  elseif l:at == l:cur && getline(l:cur) =~# '^\s*$'
     call setline(l:cur, a:texts[0])
     call append(l:cur, a:texts[1 :])
     call cursor(l:cur + len(a:texts) - 1, 1)

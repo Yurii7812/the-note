@@ -491,6 +491,14 @@ call delete(s:st)
 call cursor(3, 1)
 call the_note#browse_done({'purpose': 'spotlink', 'buf': bufnr('%'), 'lnum': 3, 'self': '20000101000097'}, '', [['line', '20000101000097', 3]])
 call Ok(getline(1, 6) == ['# 印の試験', '', '### (3)', '', '一つ目の文', '[(3)](20000101000097.md#3)'], 'gl で行に (n)・リンク: ' . string(getline(1, '$')))
+" 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
+call writefile(['# 印の下', '', '### 印X', '', '本文X'], g:the_note_dir . '/20000101000096.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000096.md')
+call cursor(4, 1)
+call the_note#browse_done({'purpose': 'spotlink', 'buf': bufnr('%'), 'lnum': 4, 'self': '20000101000096'}, '', [['mark', '20000101000096', 3]])
+silent update
+call Ok(getline(1, '$')[2:3] == ['### 印X', ''] && getline(5) =~# '^\[' && index(getline(1, '$'), 'from:') < 0, 'gl は印の関係にしない: ' . string(getline(1, '$')))
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000097.md')
 " 名前を付けると、リンクの表示も変わる
 call Ok(the_note#rename_mark('20000101000097', index(getline(1, '$'), '### (3)') + 1, '一つ目'), '(n) に名前')
 call Ok(index(getline(1, '$'), '### 一つ目') >= 0 && index(getline(1, '$'), '[一つ目](20000101000097.md#一つ目)') >= 0, '名前を付けるとリンクの表示も: ' . string(getline(1, '$')))
