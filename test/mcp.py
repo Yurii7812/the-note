@@ -118,9 +118,14 @@ def run():
         today = datetime.date.today().strftime('%Y-%m-%d')
         m.t_journal({'text': 'メモ1'})
         m.t_journal({'text': 'メモ2'})
-        dayfiles = [f for f in p.glob('*.md') if f.read_text(encoding='utf-8').startswith('# ' + today + '\n')]
+        dayfiles = [f for f in p.glob('*.md') if f.read_text(encoding='utf-8').startswith('---\ndiary: ' + today + '\n---\n# ' + today + '\n')]
         assert len(dayfiles) == 1, dayfiles
         body = dayfiles[0].read_text(encoding='utf-8')
+        # 題を変えても同じ日記に書く
+        dayfiles[0].write_text(body.replace('# ' + today + '\n', '# 題を変えた日\n'), encoding='utf-8')
+        m.t_journal({'text': 'メモ3'})
+        assert 'メモ3' in dayfiles[0].read_text(encoding='utf-8'), dayfiles[0].read_text(encoding='utf-8')
+        assert len([f for f in p.glob('*.md') if 'diary: ' + today in f.read_text(encoding='utf-8')]) == 1
         assert 'ai:' not in body and 'メモ1\nメモ2' in body.replace('\n\n', '\n'), body
         assert 'up:' in body and '日記' in body, body
         def call(name, client):

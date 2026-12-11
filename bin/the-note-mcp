@@ -191,9 +191,14 @@ def t_journal(a):
     made = ''
     with staged_edit() as v:
         notes = tn.load(v)
-        found = [n for n in notes.values() if n.title.strip() == day and not n.is_group]
+        # 日記は YAML の diary: 日付 で探す（題を変えても見つかる）。前の日記は題で見つけて diary: を足す
+        found = [n for n in notes.values() if n.yaml.get('diary') == day]
+        old = [n for n in notes.values() if n.title.strip() == day and not n.is_group]
         if found:
             n = found[0]
+        elif old:
+            old[0].set_yaml({'diary': day})
+            n = tn.load(v)[old[0].id]
         else:
             groups = [n for n in notes.values() if n.is_group and n.title.strip() == '日記']
             if groups:
@@ -201,7 +206,7 @@ def t_journal(a):
             else:
                 gid = tn.create(v, notes, '日記', '', ['index'] if 'index' in notes else [], {'type': 'group'})
                 notes = tn.load(v)
-            i = tn.create(v, notes, day, '', [gid], {})
+            i = tn.create(v, notes, day, '', [gid], {'diary': day})
             notes = tn.load(v)
             n = notes[i]
             made = '（新しく作りました）'

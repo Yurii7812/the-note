@@ -23,6 +23,15 @@ let s:group = matchstr(the_note#gl(3), '\d\{14}')
 call Ok(index(Body(s:group), '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)') >= 0, '日記の down')
 TheNoteDiary
 call Ok(expand('%:t:r') ==# s:day, '同じ日の日記を開く')
+call Ok(readfile(g:the_note_dir . '/' . s:day . '.md')[0:2] ==# ['---', 'diary: ' . strftime('%Y-%m-%d'), '---'], '日記の YAML に diary: 日付')
+" 題を変えても、同じ日の日記を開く
+call writefile(map(readfile(g:the_note_dir . '/' . s:day . '.md'), {_, l -> l ==# '# ' . strftime('%Y-%m-%d') ? '# 題を変えた日記' : l}), g:the_note_dir . '/' . s:day . '.md')
+silent edit!
+TheNoteIndex
+TheNoteDiary
+call Ok(expand('%:t:r') ==# s:day && the_note#gl(1) ==# '# 題を変えた日記', '題を変えても同じ日の日記: ' . expand('%:t:r') . ' ' . the_note#gl(1))
+call writefile(map(readfile(g:the_note_dir . '/' . s:day . '.md'), {_, l -> l ==# '# 題を変えた日記' ? '# ' . strftime('%Y-%m-%d') : l}), g:the_note_dir . '/' . s:day . '.md')
+silent edit!
 call Ok(Body(s:group)[0:5] ==# ['---', 'type: group', '---', '# 日記', 'up:', '[index](index.md)'], '日記はグループで index の下: ' . string(Body(s:group)))
 call Ok(Body('index')[-2:] ==# ['group:', '[日記](' . s:group . '.md)'], 'index の group: ' . string(Body('index')))
 TheNoteIndex
@@ -39,7 +48,7 @@ call Ok(s:a !=# s:day, '\h で子へ移る')
 call Ok(the_note#gl(1) ==# '# 子A', '子の題')
 let s:dl = Body(s:day)
 call Ok(s:dl[index(s:dl, '本文の行') + 1] ==# '[子A](' . s:a . '.md)', '直下にリンク: ' . string(s:dl))
-call Ok(s:dl[3:4] ==# ['backlinks:', '[子A](' . s:a . '.md)'], '親のバックリンクに子: ' . string(s:dl))
+call Ok(s:dl[6:7] ==# ['backlinks:', '[子A](' . s:a . '.md)'], '親のバックリンクに子: ' . string(s:dl))
 
 " 3. 題を変えて保存 → 親の down の名前が追従
 call setline(1, '# 子A改')
@@ -52,7 +61,7 @@ execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call the_note#new_child(0, '子B')
 stopinsert
 let s:b = expand('%:t:r')
-call Ok(Body(s:day)[4:5] ==# ['[子B](' . s:b . '.md)', '[子A改](' . s:a . '.md)'], '\n の子は新しい順（バックリンク）: ' . string(Body(s:day)))
+call Ok(Body(s:day)[7:8] ==# ['[子B](' . s:b . '.md)', '[子A改](' . s:a . '.md)'], '\n の子は新しい順（バックリンク）: ' . string(Body(s:day)))
 call deletebufline('%', 2, 3)
 write
 call Ok(Body(s:day)[-1] ==# '[子A改](' . s:a . '.md)', 'up を外す: ' . string(Body(s:day)))
@@ -425,8 +434,8 @@ silent! %bwipeout!
 
 " 8s. 同じノートの中の印へリンクして、そこへ飛ぶ
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
-let s:ml2 = index(the_note#lines(), '### みかん(の)話') + 1
-call cursor(s:ml2 + 2, 1)
+let s:ml2 = index(Body(s:jid), '### みかん(の)話') + 1
+call cursor(index(the_note#lines(), '### みかん(の)話') + 3, 1)
 call the_note#browse_done({'purpose': 'link', 'buf': bufnr('%'), 'lnum': line('.')}, '', [['mark', s:jid, s:ml2]])
 let s:self = search('(' . s:jid . '.md#', 'n')
 call Ok(s:self > 0, '自分の印へのリンク: ' . string(the_note#lines()))

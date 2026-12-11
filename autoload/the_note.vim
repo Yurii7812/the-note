@@ -1852,9 +1852,42 @@ function! s:diary_under_index(group) abort
   call s:update('index')
 endfunction
 
+" 日記は YAML の diary: 日付 で探す（題を変えても見つかる）。前の日記（題が日付で diary: が無い）は、題で見つけて diary: を足す
+function! s:find_diary(day) abort
+  for l:id in s:grep('diary: ' . a:day, 1)
+    let l:lines = s:read(l:id)
+    if index(l:lines[: s:yaml_len(l:lines) - 1], 'diary: ' . a:day) >= 0
+      return l:id
+    endif
+  endfor
+  let l:id = s:find_by_title(a:day)
+  if l:id !=# '' && !s:is_group(l:id)
+    call s:diary_mark(l:id, a:day)
+    return l:id
+  endif
+  return ''
+endfunction
+
+" ノートの YAML に diary: 日付 を書く
+function! s:diary_mark(id, day) abort
+  let l:lines = s:read(a:id)
+  let l:y = s:yaml_len(l:lines)
+  if l:y > 0
+    let l:k = match(l:lines[: l:y - 1], '^diary:')
+    if l:k >= 0
+      let l:lines[l:k] = 'diary: ' . a:day
+    else
+      call insert(l:lines, 'diary: ' . a:day, l:y - 1)
+    endif
+  else
+    let l:lines = ['---', 'diary: ' . a:day, '---'] + l:lines
+  endif
+  call s:store(a:id, l:lines)
+endfunction
+
 function! the_note#diary() abort
   let l:today = strftime('%Y-%m-%d')
-  let l:id = s:find_by_title(l:today)
+  let l:id = s:find_diary(l:today)
   let l:group = s:find_by_title('日記')
   if l:group !=# ''
     call s:diary_under_index(l:group)
@@ -1867,6 +1900,7 @@ function! the_note#diary() abort
     endif
     call s:diary_under_index(l:group)
     let l:id = s:create(l:today, l:group)
+    call s:diary_mark(l:id, l:today)
   endif
   call s:open(l:id)
   " 本文との間に空行を1つ空けて入力する（生成領域の手前）
