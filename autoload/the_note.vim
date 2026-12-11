@@ -1111,7 +1111,7 @@ function! the_note#help() abort
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
         \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
-        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を変える（nt は今の題を残して、nT は空から）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を変える（nt は今の題を残して、nT は空から）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ → ノート ／ Ctrl+O ノート内ブロック ON ⇔ OFF ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
         \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
@@ -2439,6 +2439,26 @@ function! s:blocks_done(ctx, rows) abort
     return
   endif
   if bufnr('%') != a:ctx.buf | return | endif
+  if l:kind ==# 'note'
+    " ノートそのもの（ブロックに分けない）: gl はノートへのリンク、gc はグループに入れる（ノートの親にする）
+    if l:act ==# 'link'
+      if get(a:ctx, 'visual', 0)
+        let l:line = s:gl(s:sel.lnum)
+        call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start) . '[' . s:sel.text . '](' . l:id . '.md)' . strpart(l:line, s:sel.end))
+        silent write
+      else
+        call cursor(a:ctx.lnum, 1)
+        call s:insert_lines([s:link(l:id)])
+        silent! update
+        call s:again(l:act, l:st, l:more)
+      endif
+    elseif l:act ==# 'group'
+      let l:st.focus = {'id': l:id, 'line': 1}
+      call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
+            \ {'buf': a:ctx.buf, 'note_id': l:id, 'then_blocks': l:st})
+    endif
+    return
+  endif
   if l:kind ==# 'group'
     " gl: グループそのものへのリンク
     if l:act !=# 'link' | return | endif
@@ -2538,6 +2558,21 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
       let l:g = s:create(l:q, l:rows[0][1], 1)
     else
       let l:g = l:rows[0][1]
+    endif
+    if has_key(a:ctx, 'note_id')
+      " gc: ノートをまるごとグループに入れる（グループをノートの親にする）
+      if s:is_group(l:g) && l:g !=# 'index'
+        let l:nl = s:read(a:ctx.note_id)
+        if index(s:ups_in(l:nl), l:g) < 0
+          call s:store(a:ctx.note_id, s:add_ups(l:nl, [l:g]))
+          call s:update(l:g)
+        endif
+        echo '「' . s:title(a:ctx.note_id) . '」を ' . s:title(l:g) . ' に入れました'
+      endif
+      if has_key(a:ctx, 'then_blocks') && s:cont()
+        call timer_start(10, {-> the_note#blocks('group', a:ctx.then_blocks)})
+      endif
+      return
     endif
     if get(a:ctx, 'mark_k', 0) > 0 && s:is_group(l:g) && l:g !=# 'index'
       " gc: 選んだので、ここで名前を付ける

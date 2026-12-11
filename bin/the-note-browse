@@ -320,8 +320,51 @@ def group_rows(s, q, notes, pos, neg, query):
 
 BLOCKS = 'blocks'
 ACTS = {'go': '移動', 'link': 'リンク', 'group': '分類'}
-SCOPES = ['note', 'all', 'groups']
-SCOPE_NAMES = {'note': 'このノート', 'all': '全体', 'groups': 'グループ'}
+SCOPES = ['note', 'all', 'groups', 'notes']
+SCOPE_NAMES = {'note': 'このノート', 'all': '全体', 'groups': 'グループ', 'notes': 'ノート'}
+
+
+def is_journal(n):
+    """ジャーナリング（日記）: 隠れた YAML に diary: 日付 があるノート"""
+    return bool(n.yaml.get('diary'))
+
+
+def inner_pref():
+    """ノート内ブロックを検索の対象にするか（gs / gl / gc 共通。最初は OFF）"""
+    return bool(load_prefs().get('inner', False))
+
+
+def note_classified(notes, n):
+    """ノートがグループに入っているか（index の直下だけは入っていないとみなす）"""
+    return any(p in notes and p != 'index' and notes[p].is_group for p in n.parents)
+
+
+def note_item(n, pos):
+    """ノートそのものを1件で出す: 題と、本文の最初の2行（検索に当たったら当たった行と次の行）"""
+    start, end = body_range(n)
+    texts = [plain(l) for l in n.lines[start:end] if l.strip() and not tn.MARK.match(l) and l.strip() != '---'
+             and not tn.META.match(l)]
+    j = 0
+    if pos:
+        j = next((i for i, t in enumerate(texts) if any(w.lower() in t.lower() for w in pos)), 0)
+    show = texts[j:j + 2]
+    head = f'{GRN}{BLD}{hl(n.title, pos)}{OFF}  {DIM}{date_of(n.id)}{OFF}'
+    return '\n'.join([head] + [f'   {DIM}│{OFF} {hl(t[:100], pos)}' for t in show])
+
+
+def note_rows(notes, pos, neg, unc):
+    """ノート（ジャーナリングでも、グループでもないもの）を、ブロックに分けずに1件ずつ"""
+    out = []
+    for n in sorted(notes.values(), key=lambda n: n.id, reverse=True):
+        if n.is_group or is_journal(n):
+            continue
+        if unc and note_classified(notes, n):
+            continue
+        body = '\n'.join([n.title] + [l for l in n.lines[body_range(n)[0]:body_range(n)[1]]])
+        if (pos or neg) and not hit(body, pos, neg):
+            continue
+        out.append(('note', n.id, 1, note_item(n, pos)))
+    return out
 
 
 def body_range(n):
@@ -450,8 +493,13 @@ def block_rows(s, q, notes):
     if scope == 'note':
         n = notes.get(me)
         return block_rows_of(n, pos, neg, False, unc) if n else []
+    if scope == 'notes':
+        return note_rows(notes, pos, neg, s.get('unc'))
+    inner = inner_pref()
     if scope == 'all':
-        ns = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
+        # ノート内ブロックが OFF のときは、ジャーナリングのブロックだけ（ほかのノートは「ノート」の画面で）
+        ns = sorted((n for n in notes.values() if not n.is_group and (inner or is_journal(n))),
+                    key=lambda n: n.id, reverse=True)
         out = []
         for n in ns:
             out += block_rows_of(n, pos, neg, True, unc)
@@ -481,7 +529,10 @@ def block_rows(s, q, notes):
     for c in sorted(ch.get(cur, []), reverse=True):
         n = notes.get(c)
         if n and not n.is_group:
-            out += block_rows_of(n, pos, neg, True)
+            if inner or is_journal(n):
+                out += block_rows_of(n, pos, neg, True)
+            elif not (pos or neg) or hit('\n'.join([n.title] + n.lines), pos, neg):
+                out.append(('note', n.id, 1, note_item(n, pos)))
     return out
 
 
@@ -699,11 +750,13 @@ def do_header(s):
             where += '：' + ' › '.join(notes[g].title for g in st if g in notes) if st else '：index'
         unc = '  ｜ 未分類だけ' if s.get('unc') else ''
         enter = {'go': 'その場所へ', 'link': 'リンクを入れる', 'group': 'グループに入れる'}.get(s.get('act'), '')
-        keys = [f'Enter … {enter}', '→ … 中へ（分ける）', '← … 戻る', 'Ctrl+R … 名前', 'Tab … このノート → 全体 → グループ']
+        keys = [f'Enter … {enter}', '→ … 中へ（分ける）', '← … 戻る', 'Ctrl+R … 名前', 'Tab … このノート → 全体 → グループ → ノート',
+                'Ctrl+O … ノート内ブロック ON ⇔ OFF']
         if s.get('act') == 'group':
             keys.append('S-Tab … 未分類だけ ⇔ 全部')
         keys.append('Ctrl+T … 続けて ⇔ 1回で')
-        mode = ['｜ 続けて' if cont_pref() else '｜ 1回でやめる']
+        mode = ['｜ 続けて' if cont_pref() else '｜ 1回でやめる',
+                '｜ ノート内ブロック ' + ('ON' if inner_pref() else 'OFF')]
         title = fit([f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}'] + (['｜ 未分類だけ'] if unc else []) + mode)
         print(title + f'\n{DIM}' + fit(keys) + OFF)
         return
@@ -748,6 +801,9 @@ def do_act(s, a, arg):
             s['focus_on'] = s['scope'] == 'note'
         elif a == 'unc':
             s['unc'] = not s.get('unc')
+        elif a == 'inner':
+            # gs / gl / gc 共通: ノート内ブロックを検索の対象にする ⇔ しない（閉じても覚えておく）
+            save_prefs('inner', not inner_pref())
         elif a == 'cont':
             # gs / gl / gc 共通: 決めたら一覧に戻って続けるか、1 回でやめるか（閉じても覚えておく）
             save_prefs('cont', not cont_pref())
@@ -822,7 +878,7 @@ def do_block_key(s, st, name, kind, i, line):
         if kind == 'group' and s.get('act') == 'group' and not s.get('split'):
             s.setdefault('gstack', []).append(i)
             again = True
-        elif kind in ('block', 'group', 'split'):
+        elif kind in ('block', 'group', 'split', 'note'):
             print('accept')
             return
     elif name == 'right' and not s.get('split'):

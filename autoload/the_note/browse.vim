@@ -128,6 +128,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
         \ '--expect=ctrl-r']
   call add(l:opts, '--bind=ctrl-t:' . l:Act('cont'))
+  call add(l:opts, '--bind=ctrl-o:' . l:Act('inner'))
   if a:ctx.act ==# 'group' | call add(l:opts, '--bind=btab:' . l:Act('unc')) | endif
   let l:ready = tempname()
   call s:ready_bind(l:opts, l:ready)
