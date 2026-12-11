@@ -3053,6 +3053,9 @@ function! the_note#syntax() abort
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
   syntax match TheNoteURL /https\?:\/\/[^[:space:]<>()"']\+/ containedin=ALL contains=NONE
+  " 色づけの状態を、見ている位置から途中で数え始めずに、いつもファイルの頭から数える
+  " （途中から数えると、``` や ` の対応を取り違えて、そこから先の見出しの色が消えることがある。数えるのは 0.03 秒ほど）
+  syntax sync fromstart
   setlocal conceallevel=2 concealcursor=nvc
 endfunction
 
