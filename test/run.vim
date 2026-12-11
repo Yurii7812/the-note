@@ -553,12 +553,22 @@ call Ok(index(the_note#lines(), '### 名前C') >= 0 && join(readfile(g:the_note_
 TheNoteIndex
 call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': ''}, '', [['block', s:bid, index(Body(s:bid), '### 名前C') + 1]])
 call Ok(expand('%:t:r') ==# s:bid && the_note#gl('.') ==# '### 名前C', 'gs: ブロックへ移動: ' . the_note#gl('.'))
-" g- / Ctrl+L: 改行して --- を入れ、下の空行へ
-call writefile(['# 区切り', '', '一行目', '二行目'], g:the_note_dir . '/20000101000095.md')
+" Ctrl+L: 今のブロックのすぐ後ろに新しいブロック。g-: ノートの最後に ---
+call writefile(['# 区切り', '', '一行目', '二行目', '', '---', '', '次の話'], g:the_note_dir . '/20000101000095.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000095.md')
 call cursor(3, 1)
 call the_note#divider()
-call Ok(the_note#lines() == ['# 区切り', '', '一行目', '', '---', '', '二行目'] && line('.') == 6, 'g-: 改行して ---: ' . string(the_note#lines()) . line('.'))
+call Ok(the_note#lines() == ['# 区切り', '', '一行目', '二行目', '', '---', '', '', '', '---', '', '次の話'] && line('.') == 8, 'Ctrl+L: ブロックのすぐ後ろ: ' . string(the_note#lines()) . line('.'))
+stopinsert
+call cursor(1, 1)
+call the_note#divider_end()
+call Ok(the_note#lines()[-5:] == ['次の話', '', '---', '', ''] && line('.') == len(the_note#lines()), 'g-: ノートの最後に ---: ' . string(the_note#lines()) . line('.'))
+stopinsert
+call writefile(['# 区切り2', '', 'A', '', '---', '', 'B', 'B2'], g:the_note_dir . '/20000101000094.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000094.md')
+call cursor(7, 1)
+call the_note#divider()
+call Ok(the_note#lines() == ['# 区切り2', '', 'A', '', '---', '', 'B', 'B2', '', '---', '', ''] && line('.') == 12, 'Ctrl+L: 最後のブロックなら最後に: ' . string(the_note#lines()) . line('.'))
 stopinsert
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
 call writefile(['# 印の下', '', '### 印X', '', '本文X'], g:the_note_dir . '/20000101000096.md')
