@@ -7,10 +7,12 @@ import sys
 
 LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md(?:#([^)]*))?\)')
 HEAD = re.compile(r'^(context|from|group|up|backlinks):\s*$')
+HEAD_G = re.compile(r'^(context|from|up|backlinks):\s*$')      # グループの group: は子の一覧
+TAIL = re.compile(r'^(down|group|note):\s*$')
 MARK = re.compile(r'^###\s+(\S.*?)\s*$')
 
 
-META = re.compile(r'^(context|from|group|down|backlinks):\s*$')
+META = re.compile(r'^(context|from|up|group|down|backlinks):\s*$')
 
 
 def in_meta(lines, k):
@@ -55,14 +57,53 @@ def mark_meta(lines, i):
     return out
 
 
+def yaml_len(lines):
+    if lines and lines[0] == '---':
+        for i in range(1, min(len(lines), 30)):
+            if lines[i] == '---':
+                return i + 1
+    return 0
+
+
+def is_group_lines(lines):
+    n = yaml_len(lines)
+    if n and any(l.strip() == 'type: group' for l in lines[1:n - 1]):
+        return True
+    return any(l == '# index' for l in lines[n:n + 4])
+
+
+def head_range(lines):
+    """親の見出しのかたまり [最初の行, 最後の行]（無ければ None）。バックリンクもここに入る"""
+    pat = HEAD_G if is_group_lines(lines) else HEAD
+    i = yaml_len(lines)
+    while i < len(lines):
+        if pat.match(lines[i]):
+            j = i
+            while j + 1 < len(lines) and lines[j + 1].strip() and not re.match(r'^(down|note):\s*$', lines[j + 1]):
+                j += 1
+            return i, j
+        if lines[i].strip() and not lines[i].startswith('# '):
+            return None
+        i += 1
+    return None
+
+
 def _back_at(lines):
-    backs = [k for k, l in enumerate(lines) if l == 'backlinks:' and not in_meta(lines, k)]
+    """旧形（ファイルの最後）の backlinks:。見出しの中のものは数えない"""
+    r = head_range(lines)
+    backs = [k for k, l in enumerate(lines) if l == 'backlinks:' and not in_meta(lines, k)
+             and not (r and r[0] <= k <= r[1])]
     return backs[-1] if backs else len(lines)
 
 
 def _down_at(lines, b):
-    downs = [k for k, l in enumerate(lines[:b]) if l == 'down:' and not in_meta(lines, k)]
-    return downs[-1] if downs else None
+    """子の一覧（down: / group: / note:）の最初の行。見出しの中・印の中は数えない"""
+    r = head_range(lines)
+    start = r[1] + 1 if r else yaml_len(lines)
+    for k in range(start, b):
+        if TAIL.match(lines[k]) and not in_meta(lines, k):
+            return k
+    return None
 
 
 def tail_start(lines):
@@ -73,9 +114,10 @@ def tail_start(lines):
 
 
 def down_lines(lines):
+    """子の一覧（グループの group: と note: の中身。見出しは含めない）"""
     b = _back_at(lines)
     d = _down_at(lines, b)
-    return [] if d is None else lines[d + 1:b]
+    return [] if d is None else [l for l in lines[d:b] if not TAIL.match(l)]
 
 
 def back_lines(lines):
@@ -151,9 +193,9 @@ class Note:
             i += 1
         self.head = (0, 0)
         self.back_at = None
-        if i < len(self.lines) and HEAD.match(self.lines[i]):
+        if i < len(self.lines) and (HEAD_G if is_group_lines(self.lines) else HEAD).match(self.lines[i]):
             j = i
-            while j + 1 < len(self.lines) and self.lines[j + 1].strip() and self.lines[j + 1] != 'down:':
+            while j + 1 < len(self.lines) and self.lines[j + 1].strip() and not re.match(r'^(down|note):\s*$', self.lines[j + 1]):
                 j += 1
             # backlinks: から先はバックリンク（親ではない）
             ups = self.lines[i:j + 1]
@@ -265,7 +307,7 @@ def head_lines(notes, parents, anchors=None):
     if ctx:
         out += ['from:'] + [hl(p) for p in ctx]
     if grp:
-        out += ['group:'] + [hl(p) for p in grp]
+        out += ['up:'] + [hl(p) for p in grp]
     return out
 
 
@@ -322,3 +364,34 @@ def rebuild(v):
                     '--cmd', 'let g:the_note_dir=$THE_NOTE_VAULT', '-c', 'runtime plugin/the_note.vim',
                     '-c', 'TheNoteRebuild', '-c', 'qa!'], env=env, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120, check=True)
+
+
+def migrate_group_heads(v):
+    """1回だけ: 旧形のグループの親の見出し group: を up: に直す（新形では group: は子の一覧になるため）。
+    旧形の down:（子の一覧）はそのまま。the-note の保存で group: / note: に書き換わる"""
+    done = []
+    for f in sorted(os.listdir(v)):
+        if not re.fullmatch(r'(\d{14}|index)\.md', f):
+            continue
+        p = os.path.join(v, f)
+        with open(p, encoding='utf-8') as fh:
+            lines = fh.read().split('\n')
+        if not is_group_lines(lines) or any(re.match(r'^note:\s*$', l) for l in lines):
+            continue
+        i = yaml_len(lines)
+        while i < len(lines) and (lines[i].startswith('# ') or not lines[i].strip()):
+            i += 1
+        changed = False
+        while i < len(lines) and lines[i].strip():
+            if lines[i] == 'group:':
+                lines[i] = 'up:'
+                changed = True
+            i += 1
+        if changed:
+            write_lines(p, lines)
+            done.append(f)
+    return done
+
+
+if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'migrate':
+    print(len(migrate_group_heads(vault())), '個のグループを直しました')

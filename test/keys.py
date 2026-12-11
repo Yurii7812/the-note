@@ -67,7 +67,7 @@ keys('q', 1.0)                      # q で、gz の画面から前のノート�
 keys('gj', 1.0)                     # 今日のノートを入力状態で開く
 keys('末尾の追記', 2.5)             # 入力中の自動保存のあとで改行して続けても、行が消えない
 keys(CR + '二行目', 2.5)
-keys(ESC + 'Go', 2.5)               # ファイルの最後（down: の下）に新しい行を開いて書く
+keys(ESC + 'Go', 2.5)               # ファイルの最後（バックリンクの下ではなく本文の最後）に新しい行を開いて書く
 keys('三行目', 2.5)
 keys(ESC, 0.5)
 keys(':qa!' + CR, 1)
@@ -83,13 +83,12 @@ try:
     if link not in diary: fail.append(f'日記のリンク: {diary}')
     if '末尾の追記' not in diary: fail.append(f'gj で入力状態: {diary}')
     elif '二行目' not in diary or diary.index('二行目') != diary.index('末尾の追記') + 1: fail.append(f'改行して続けた行が前の行と混ざった: {diary}')
-    elif '三行目' not in diary or diary.index('三行目') > diary.index('down:') or any('三行目' in l and l != '三行目' for l in diary): fail.append(f'末尾に開いた行の文字が混ざった: {diary}')
-    elif 'down:' in diary and diary.index('末尾の追記') > diary.index('down:'): fail.append(f'追記が down: の下: {diary}')
+    elif '三行目' not in diary or diary.index('三行目') < diary.index('二行目') or any('三行目' in l and l != '三行目' for l in diary): fail.append(f'末尾に開いた行の文字が混ざった: {diary}')
     gid, group = n['分類X']
-    if group[0:3] != ['---', 'type: group', '---'] or group[4:6] != ['group:', '[index](index.md)']:
+    if group[0:3] != ['---', 'type: group', '---'] or group[4:6] != ['up:', '[index](index.md)']:
         fail.append(f'gz で作ったグループ: {group}')
     yid, ygroup = n['分類Y']
-    if ygroup[4:6] != ['group:', f'[分類X]({gid}.md)']: fail.append(f'Ctrl+O で 分類Y が 分類X の下へ移る: {ygroup}')
+    if ygroup[4:6] != ['up:', f'[分類X]({gid}.md)']: fail.append(f'Ctrl+O で 分類Y が 分類X の下へ移る: {ygroup}')
     index = open(notes + '/index.md', encoding='utf-8').read()
     if f'[分類X]({gid}.md)' not in index: fail.append('index の下にグループがない')
     for name, (_, lines) in n.items():

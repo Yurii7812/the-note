@@ -84,7 +84,7 @@ function! s:title(id) abort
 endfunction
 
 " down: の行（最後のもの）。無ければ -1
-let s:meta_pat = '^\(context\|from\|group\|down\|backlinks\):\s*$'
+let s:meta_pat = '^\(context\|from\|up\|group\|down\|backlinks\):\s*$'
 
 " 印（### 語）のすぐ下の、関係の見出しのかたまり（context/group/down/backlinks とリンクの行）。
 " i は印の行。かたまりの最後の行を返す（無ければ i）
@@ -134,12 +134,46 @@ endfunction
 " down: の行（backlinks: より前）。無ければ -1
 function! s:down_at(lines) abort
   let l:b = s:back_start(a:lines)
-  let l:i = (l:b < 0 ? len(a:lines) : l:b) - 1
-  while l:i >= 0
-    if a:lines[l:i] =~# '^down:\s*$' && !s:in_meta(a:lines, l:i) | return l:i | endif
-    let l:i -= 1
+  let l:end = (l:b < 0 ? len(a:lines) : l:b)
+  let l:r = s:up_range(a:lines)
+  let l:i = empty(l:r) ? s:yaml_len(a:lines) : l:r[1] + 1
+  while l:i < l:end
+    if a:lines[l:i] =~# '^\(down\|group\|note\):\s*$' && !s:in_meta(a:lines, l:i) | return l:i | endif
+    let l:i += 1
   endwhile
   return -1
+endfunction
+
+" タイトルの YAML に type: group があるか（index も）
+" 保存中のノートは YAML を画面に出していないので、グループかどうかを保存の側から教える（-1 は行から判断）
+let s:ctx_group = -1
+
+function! s:lines_group(lines) abort
+  if s:ctx_group >= 0 | return s:ctx_group | endif
+  let l:n = s:yaml_len(a:lines)
+  if l:n > 0 && index(map(copy(a:lines[1 : l:n - 2]), 'trim(v:val)'), 'type: group') >= 0 | return 1 | endif
+  return get(filter(copy(a:lines[l:n : l:n + 3]), 'v:val =~# "^# "'), 0, '') ==# '# index'
+endfunction
+
+" 子の一覧（グループの group: と note:）にする。グループは group:、それ以外（ノート・印）は note:
+function! s:down_out(tidy) abort
+  let l:g = []
+  let l:n = []
+  let l:cur = l:n
+  for l:l in a:tidy
+    let l:ids = s:links_in([l:l])
+    if !empty(l:ids) && !s:is_mark_link(l:l) && s:is_group(l:ids[0])
+      let l:cur = l:g
+    elseif l:l =~# '\S'
+      let l:cur = l:n
+    endif
+    " 空行は直前の行と同じ側に（かたまりの区切りを残す）
+    if l:l =~# '\S' || !empty(l:cur) | call add(l:cur, l:l) | endif
+  endfor
+  for l:x in [l:g, l:n]
+    while !empty(l:x) && l:x[-1] =~# '^\s*$' | call remove(l:x, -1) | endwhile
+  endfor
+  return (empty(l:g) ? [] : ['group:'] + l:g) + (empty(l:g) || empty(l:n) ? [] : ['']) + (empty(l:n) ? [] : ['note:'] + l:n)
 endfunction
 
 " 本文の終わり（プログラムが書く所の始まり）。無ければ -1
@@ -153,7 +187,9 @@ function! s:down_list(lines) abort
   let l:d = s:down_at(a:lines)
   if l:d < 0 | return [] | endif
   let l:b = s:back_start(a:lines)
-  return l:b < 0 ? a:lines[l:d + 1 :] : a:lines[l:d + 1 : l:b - 1]
+  let l:tail = l:b < 0 ? a:lines[l:d :] : a:lines[l:d : l:b - 1]
+  " 見出し（down: / group: / note:）は外す。グループ → ノートの順の2つのかたまりになる
+  return filter(l:tail, 'v:val !~# "^\\(down\\|group\\|note\\):\\s*$"')
 endfunction
 
 " ノートの見出しの中の backlinks: の行（無ければ -1）
@@ -282,12 +318,14 @@ let s:head_pat = '^\(context\|from\|group\|up\|backlinks\):\s*$'
 " 題（と YAML・空行）の後にだけ置ける。無ければ []
 function! s:up_range(lines) abort
   let l:i = s:yaml_len(a:lines)
+  " グループの group: は子の一覧（親の見出しではない）
+  let l:pat = s:lines_group(a:lines) ? '^\(context\|from\|up\|backlinks\):\s*$' : s:head_pat
   while l:i < len(a:lines)
     let l:line = a:lines[l:i]
-    if l:line =~# s:head_pat
+    if l:line =~# l:pat
       let l:j = l:i
       while l:j + 1 < len(a:lines) && a:lines[l:j + 1] !~# '^\s*$'
-            \ && a:lines[l:j + 1] !~# '^down:\s*$'
+            \ && a:lines[l:j + 1] !~# '^\(down\|note\):\s*$'
         let l:j += 1
       endwhile
       return [l:i, l:j]
@@ -308,7 +346,7 @@ function! s:head_lines(ups, ...) abort
   let l:grp = filter(copy(a:ups), 's:is_group(v:val)')
   let l:out = []
   if !empty(l:ctx) | let l:out += ['from:'] + map(l:ctx, 's:head_link(v:val)') | endif
-  if !empty(l:grp) | let l:out += ['group:'] + map(l:grp, 's:head_link(v:val)') | endif
+  if !empty(l:grp) | let l:out += ['up:'] + map(l:grp, 's:head_link(v:val)') | endif
   return l:out
 endfunction
 
@@ -432,12 +470,12 @@ function! s:mark_rel(id) abort
       let l:r = s:up_range(l:cl)
       let l:h = s:head_back(l:cl)
       let l:parts = [['down', empty(l:r) ? [] : l:cl[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1]],
-            \ [s:is_group(l:c) ? 'group' : 'from', s:down_list(l:cl)]]
+            \ [s:is_group(l:c) ? 'up' : 'from', s:down_list(l:cl)]]
     endif
     for [l:kind, l:lines] in l:parts
       for [l:t, l:k] in s:anchored(l:lines)
         if l:t !=# a:id | continue | endif
-        let l:e = get(l:rel, l:k, {'from': [], 'group': [], 'down': [], 'backlinks': []})
+        let l:e = get(l:rel, l:k, {'from': [], 'up': [], 'down': [], 'backlinks': []})
         if index(l:e[l:kind], l:c) < 0 | call add(l:e[l:kind], l:c) | endif
         let l:rel[l:k] = l:e
       endfor
@@ -445,7 +483,7 @@ function! s:mark_rel(id) abort
     " バックリンク: 本文のリンクがある場所の上の印に遡る（同じノートの中も）
     for [l:t, l:k, l:sec] in s:sec_links(l:cl)
       if l:t !=# a:id || l:k ==# '' | continue | endif
-      let l:e = get(l:rel, l:k, {'from': [], 'group': [], 'down': [], 'backlinks': []})
+      let l:e = get(l:rel, l:k, {'from': [], 'up': [], 'down': [], 'backlinks': []})
       let l:ent = l:c . (l:sec !=# '' ? '#' . l:sec : '')
       if index(l:e.backlinks, l:ent) < 0 | call add(l:e.backlinks, l:ent) | endif
       let l:rel[l:k] = l:e
@@ -468,7 +506,7 @@ function! s:mark_heads(lines) abort
       let l:on = 0
       for l:line in a:lines[l:i + 1 : l:e]
         if l:line =~# s:meta_pat
-          let l:on = l:line =~# '^\(context\|from\|group\):'
+          let l:on = l:line =~# '^\(context\|from\|up\|group\):'
         elseif l:on
           let l:ids += s:links_in([l:line])
         endif
@@ -508,8 +546,14 @@ function! s:put_mark_meta(lines, rel) abort
     let l:block = []
     " 印そのものがリンク（### [題](ID.md)）なら、そのノートを下の関係にも重ねて出さない
     let l:own = s:links_in([trim(l:line[3:])])
-    for l:kind in ['from', 'group', 'down', 'backlinks']
-      let l:ids = filter(copy(get(l:r, l:kind, [])), 's:exists(s:bid(v:val)) && index(l:own, s:bid(v:val)) < 0')
+    for l:kind in ['from', 'up', 'backlinks']
+      let l:src = get(l:r, l:kind, [])
+      if l:kind ==# 'backlinks'
+        " 印を親の見出しで指す子も、バックリンクに出す（down は無くなった）
+        let l:have = map(copy(l:src), 's:bid(v:val)')
+        let l:src = filter(copy(get(l:r, 'down', [])), 'index(l:have, v:val) < 0') + l:src
+      endif
+      let l:ids = filter(copy(l:src), 's:exists(s:bid(v:val)) && index(l:own, s:bid(v:val)) < 0')
       if !empty(l:ids)
         let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), l:kind ==# 'backlinks' ? 's:blink(v:val, "' . get(a:rel, '__self', '') . '")' : 's:link(v:val)')
       endif
@@ -638,8 +682,14 @@ function! s:render(lines, children, ...) abort
   if a:0 > 1 | let l:lines = s:put_mark_meta(l:lines, a:2) | endif
   let l:backs = a:0 && type(a:1) == v:t_list ? a:1 : s:backs_in(l:lines)
   " 親や子として出ているノートは、バックリンクに重ねて出さない
-  let l:rel = a:children + s:ups_in(l:lines)
+  let l:grp = s:lines_group(l:lines)
+  " グループの子は group:/note: に出るのでバックリンクに重ねない。ふつうのノートの子はバックリンクに出す
+  let l:rel = (l:grp ? a:children : []) + s:ups_in(l:lines)
   let l:backs = filter(copy(l:backs), 'index(l:rel, s:bid(v:val)) < 0')
+  if !l:grp
+    let l:have = map(copy(l:backs), 's:bid(v:val)')
+    let l:backs = filter(copy(a:children), 'index(l:have, v:val) < 0') + l:backs
+  endif
   if !empty(s:up_range(l:lines))
     let l:ups = []
     for l:u in s:ups_in(l:lines)
@@ -649,15 +699,16 @@ function! s:render(lines, children, ...) abort
   endif
   let l:lines = s:put_backs(l:lines, map(copy(l:backs), 's:blink(v:val)'))
   let l:d = s:down_start(l:lines)
-  if l:d < 0 && empty(a:children)
+  if l:d < 0 && (!l:grp || empty(a:children))
     return l:lines
   endif
   let l:base = l:d < 0 ? l:lines : l:lines[: l:d - 1]
   while !empty(l:base) && l:base[-1] =~# '^\s*$'
     call remove(l:base, -1)
   endwhile
-  let l:down = s:arrange_down(s:down_list(l:lines), a:children)
-  let l:out = empty(l:down) ? l:base : l:base + ['', 'down:'] + l:down
+  " ふつうのノートに子の一覧は無い（子はバックリンク）。グループだけが group: / note: を持つ
+  let l:down = l:grp ? s:arrange_down(s:down_list(l:lines), a:children) : []
+  let l:out = empty(l:down) ? l:base : l:base + [''] + s:down_out(l:down)
   return l:out
 endfunction
 
@@ -1168,7 +1219,12 @@ function! s:before_write() abort
   let l:heads = s:mark_heads(l:old)
   call s:sync_mark_heads(l:id, get(b:, 'the_note_mark_heads', l:heads), l:heads)
   let b:the_note_mark_heads = l:heads
-  let l:new = s:render(l:old, s:children(l:id), s:backlinks_of(l:id), s:mark_rel(l:id))
+  let s:ctx_group = s:is_group(l:id)
+  try
+    let l:new = s:render(l:old, s:children(l:id), s:backlinks_of(l:id), s:mark_rel(l:id))
+  finally
+    let s:ctx_group = -1
+  endtry
   if l:new !=# l:raw
     " 行の増減には Vim がカーソルと表示位置を合わせる。行番号を元に戻すと、文章とずれる
     let l:want = winsaveview().curswant
@@ -1892,7 +1948,7 @@ function! s:list_mark(group, id, text) abort
   let l:d = s:down_start(l:lines)
   let l:base = l:d < 0 ? l:lines : l:lines[: l:d - 1]
   while !empty(l:base) && l:base[-1] =~# '^\s*$' | call remove(l:base, -1) | endwhile
-  call s:store(a:group, l:base + ['', 'down:'] + l:tidy + [''])
+  call s:store(a:group, l:base + [''] + s:down_out(l:tidy) + [''])
   return 1
 endfunction
 

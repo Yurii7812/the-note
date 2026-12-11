@@ -33,7 +33,7 @@ def listing(v, special, q, scope='index', self=''):
 
 
 with tempfile.TemporaryDirectory() as v:
-    G = lambda t, parent: f'---\ntype: group\n---\n# {t}\ngroup:\n[{parent[1]}]({parent[0]}.md)\n\ndown:\n'  # noqa: E731
+    G = lambda t, parent: f'---\ntype: group\n---\n# {t}\nup:\n[{parent[1]}]({parent[0]}.md)\n\ndown:\n'  # noqa: E731
     w(v, 'index', '# index\n\ndown:\n')
     w(v, '20260101000001', G('歴史', ('index', 'index')))
     w(v, '20260101000002', G('古代', ('20260101000001', '歴史')))

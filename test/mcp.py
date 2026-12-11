@@ -24,8 +24,8 @@ def run():
             return (p / (i + '.md')).read_text(encoding='utf-8')
         write('index', '# index\n')
         write(day, '# 2000-01-01\n\n### 旧名\n\n本文\n')
-        write(middle, '---\ntype: group\n---\n# 中間\ngroup:\n[index](index.md)\n\n')
-        write(group, f'---\ntype: group\n---\n# 分類\ngroup:\n[中間]({middle}.md)\n\n')
+        write(middle, '---\ntype: group\n---\n# 中間\nup:\n[index](index.md)\n\n')
+        write(group, f'---\ntype: group\n---\n# 分類\nup:\n[中間]({middle}.md)\n\n')
         write(child, f'# 参照\n\n[旧名]({day}.md#旧名)\n')
         m.tn.rebuild(temp)
         m.t_set_mark_groups({'id': day, 'mark': '旧名', 'groups': [group]})
@@ -122,7 +122,7 @@ def run():
         assert len(dayfiles) == 1, dayfiles
         body = dayfiles[0].read_text(encoding='utf-8')
         assert 'ai:' not in body and 'メモ1\nメモ2' in body.replace('\n\n', '\n'), body
-        assert 'group:' in body and '日記' in body, body
+        assert 'up:' in body and '日記' in body, body
         def call(name, client):
             r = m.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': {}}}, client)
             return r['result'].get('isError', False)
