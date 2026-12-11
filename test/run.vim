@@ -285,9 +285,10 @@ call the_note#journal()
 stopinsert
 let s:jid = expand('%:t:r')
 call Ok(the_note#gl(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j は日付ノートそのものを開く')
-call append(match(the_note#lines(), '^$') + 1, ['りんごの理由*', 'あかいから', '', 'みかん(の)話*', 'すっぱい', ''])
+call append(match(the_note#lines(), '^$') + 1, ['### りんごの理由', 'あかいから', '', '### みかん(の)話', 'すっぱい', ''])
 silent update
-call Ok(index(the_note#lines(), '### りんごの理由') > 0 && index(the_note#lines(), '### みかん(の)話') > 0, '「語*」は保存で ### に: ' . string(the_note#lines()))
+call Ok(index(the_note#lines(), '### りんごの理由') > 0 && index(the_note#lines(), '### みかん(の)話') > 0, '名前は ### のまま: ' . string(the_note#lines()))
+call Ok(the_note#lines()[index(the_note#lines(), '### みかん(の)話') - 2 : index(the_note#lines(), '### みかん(の)話') - 1] ==# ['---', ''], '途中の名前の上に --- が入る: ' . string(the_note#lines()))
 let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
 TheNoteIndex
 call the_note#journal()
@@ -405,7 +406,7 @@ call Ok(s:bl[s:ri + 1 : s:ri + 5] ==# ['up:', '[G1](' . s:g1 . '.md)', 'backlink
 call Ok(index(s:bl, '[赤い理由](' . s:mc . '.md)') == s:ri + 5, '印の子はバックリンクに1回だけ: ' . string(s:bl))
 silent! %bwipeout!
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:jid . '.md')
-call append(line('$'), '下に書いた印*')
+call append(line('$'), ['', '### 下に書いた印'])
 silent update
 let s:bl = Body(s:jid)
 call Ok(index(s:bl, '### 下に書いた印') >= 0, 'backlinks の下に書いても消えない: ' . string(s:bl))
@@ -443,7 +444,7 @@ call Ok(Body(s:b)[-1] ==# '[子A改](' . s:a . '.md)', '作り直し: ' . string
 
 " 10. 自動保存でも YAML と保存フック（印の変換・バックリンク更新）を保つ
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
-call append(match(the_note#lines(), '^$') + 1, ['自動保存の印*', '[子A改](' . s:a . '.md)', ''])
+call append(match(the_note#lines(), '^$') + 1, ['### 自動保存の印', '', '[子A改](' . s:a . '.md)', ''])
 doautocmd <nomodeline> InsertLeave
 call Ok(!&modified && index(Body(s:g1), '### 自動保存の印') >= 0, 'Esc で印を変換して保存')
 call Ok(Body(s:g1)[0:2] ==# ['---', 'type: group', '---'], '自動保存でも YAML を保存')
@@ -462,46 +463,93 @@ call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_d
 let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
 call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
 call delete(s:st)
-call Ok(maparg('gc', 'n') =~# 'mark_to_group', 'gc で分類')
-call Ok(maparg('gl', 'n') =~# 'insert_link' && maparg('gx', 'n') =~# 'mark_n' && maparg('gm', 'n') =~# 'open#current' && maparg('ga', 'n') =~# 'mark_add' && maparg('gr', 'n') =~# 'review', 'リンク・印の g 系キー')
-" 11a. (n) と、本文の行に印を付ける（gl / gc / gr / go の一覧）
-call writefile(['# 印の試験', '', '一つ目の文', '二つ目の文', '', '三つ目の文'], g:the_note_dir . '/20000101000097.md')
-execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000097.md')
-call cursor(4, 1)
-call the_note#mark_n()
-call Ok(the_note#lines() == ['# 印の試験', '', '一つ目の文', '', '### (1)', '', '二つ目の文', '', '三つ目の文'], 'gx: 行の上に (n)、上と下に空行: ' . string(the_note#lines()))
-call Ok(the_note#gl('.') ==# '二つ目の文', 'gx のあとカーソルは同じ文に')
-call the_note#mark_n()
-call Ok(len(filter(the_note#lines(), 'v:val =~# "^###"')) == 1, 'すでに印がある行には重ねない')
-call cursor(9, 1)
-call the_note#mark_n()
-call Ok(index(the_note#lines(), '### (2)') >= 0, '次の (n) は (2)')
+call Ok(maparg('gc', 'n') =~# "blocks('group')" && maparg('gl', 'n') =~# "blocks('link')" && maparg('gs', 'n') =~# 'browse_open', 'gs / gl / gc は同じブロックの一覧')
+call Ok(maparg('ga', 'n') =~# 'name_block' && maparg('gm', 'n') =~# 'open#current' && empty(maparg('gx', 'n')) && empty(maparg('gr', 'n')) && empty(maparg('go', 'n')), 'ga は名前・gm はアプリ・gx/gr/go は無い')
+" 11a. ブロック（--- で区切る）。名前はブロックの先頭の ### だけ
+let s:bid = '20000101000097'
+call writefile(['# ブロックの試験', '', '一つ目の文', '一つ目の続き', '', '---', '', '### 名前B', '', '二つ目の文', '二つ目の続き', '三行目', '', '---', '', '三つ目の文'], g:the_note_dir . '/' . s:bid . '.md')
+function! BState(st, extra) abort
+  call writefile([json_encode(extend({'vault': g:the_note_dir, 'special': 'blocks', 'act': 'link', 'self': '20000101000097', 'cur': 11,
+        \ 'scope': 'note', 'gstack': [], 'unc': v:false, 'split': v:null, 'focus': v:null, 'focus_on': v:true}, a:extra))], a:st)
+endfunction
+function! BList(st, q) abort
+  return filter(split(system(s:py . ' list ' . shellescape(a:st) . ' ' . shellescape(a:q)), "\x01"), 'v:val !=# ""')
+endfunction
 let s:st = tempname()
-call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_dir) . ' 20000101000097 1 0 0 20000101000097 spotgroup 11')
-let s:sl = systemlist(s:py . ' list ' . shellescape(s:st) . ' ""')
-call Ok(len(s:sl) == 2 && s:sl[0] =~# '(1)' && s:sl[1] =~# '(2)', '印は本文の順: ' . string(s:sl))
-call Ok(system(s:py . ' focus ' . shellescape(s:st)) =~# 'pos(2)', 'カーソルに一番近い印を選ぶ')
-call system(s:py . ' act ' . shellescape(s:st) . ' spotmode')
-let s:sl = systemlist(s:py . ' list ' . shellescape(s:st) . ' ""')
-call Ok(len(s:sl) == 3 && s:sl[0] =~# '一つ目の文' && s:sl[0] =~# "^line\t", 'Tab で本文の行（印の行は除く）: ' . string(s:sl))
-call system(s:py . ' act ' . shellescape(s:st) . ' spotscope')
-call Ok(empty(systemlist(s:py . ' list ' . shellescape(s:st) . ' ""')) && system(s:py . ' list ' . shellescape(s:st) . ' 一つ目') =~# "^line\t20000101000097\t3\t", 'S-Tab で全部（全部の本文は文字を打って探す）')
+call BState(s:st, {})
+let s:bl = BList(s:st, '')
+call Ok(len(s:bl) == 3 && s:bl[0] =~# "^block\t" . s:bid . "\t3\t" && s:bl[1] =~# "^block\t" . s:bid . "\t8\t" && s:bl[2] =~# "^block\t" . s:bid . "\t16\t", 'ブロックは本文の順に3つ: ' . string(s:bl))
+call Ok(s:bl[1] =~# '名前B' && s:bl[1] =~# '二つ目の文' && s:bl[1] =~# '二つ目の続き' && s:bl[1] !~# '三行目', '名前と本文2行: ' . s:bl[1])
+call Ok(s:bl[0] =~# '一つ目の文' && s:bl[0] =~# '一つ目の続き', '名前のないブロックは本文2行: ' . s:bl[0])
+call Ok(system(s:py . ' focus ' . shellescape(s:st)) =~# 'pos(2)', 'カーソルのあるブロックを選ぶ')
+let s:bl = BList(s:st, '三行目')
+call Ok(len(s:bl) == 1 && s:bl[0] =~# '名前B' && s:bl[0] =~# '三行目' && s:bl[0] !~# '二つ目の文', '検索は当たった行と次の行: ' . string(s:bl))
+call system(s:py . ' act ' . shellescape(s:st) . ' scope')
+call Ok(len(BList(s:st, '')) > 3 && join(BList(s:st, ''), '') =~# 'ブロックの試験', 'Tab で全体（ノートの題も出す）')
+call system(s:py . ' act ' . shellescape(s:st) . ' scope')
+call Ok(BList(s:st, '')[0] =~# "^group\t", 'Tab でグループ')
+call BState(s:st, {'act': 'group'})
+call system(s:py . ' act ' . shellescape(s:st) . ' unc')
+call Ok(len(BList(s:st, '')) == 3, '未分類だけ（名前のないブロックと、どこにも載っていない名前）')
+call BState(s:st, {})
+call Ok(system(s:py . ' key ' . shellescape(s:st) . ' right block ' . s:bid . ' 8') =~# 'reload', '→ でブロックの中へ')
+let s:bl = BList(s:st, '')
+call Ok(len(s:bl) == 2 && s:bl[0] =~# "^split\t" . s:bid . "\t11\t" && s:bl[1] =~# "^split\t" . s:bid . "\t12\t", 'ブロックの中は行の一覧（最初の行の上では分けない）: ' . string(s:bl))
+call Ok(system(s:py . ' key ' . shellescape(s:st) . ' enter split ' . s:bid . ' 11') =~# 'accept', '行で Enter は決める')
+call system(s:py . ' key ' . shellescape(s:st) . ' left')
+call Ok(BList(s:st, '')[0] =~# "^block\t", '← で戻る')
 call delete(s:st)
-" gl: 本文の行を選ぶと、その行に (n) を付けて、カーソルの下にリンク
-call cursor(3, 1)
-call the_note#browse_done({'purpose': 'spotlink', 'buf': bufnr('%'), 'lnum': 3, 'self': '20000101000097'}, '', [['line', '20000101000097', 3]])
-call Ok(the_note#lines()[0:5] == ['# 印の試験', '', '### (3)', '', '一つ目の文', '[(3)](20000101000097.md#3)'], 'gl で行に (n)・リンク: ' . string(the_note#lines()))
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:bid . '.md')
+" gl: 名前のないブロックは名前を聞く。そのまま Enter なら冒頭が名前
+call cursor(16, 1)
+let g:the_note_ask = ['']
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 16, 'self': s:bid}, '', [['block', s:bid, 3]])
+call Ok(the_note#lines()[2:4] == ['### 一つ目の文', '', '一つ目の文'] && the_note#lines()[-1] ==# '[一つ目の文](' . s:bid . '.md#一つ目の文)', 'gl: 名前が無ければ冒頭を名前にしてリンク: ' . string(the_note#lines()))
+" 名前があればそのままリンク
+call cursor(1, 1)
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid}, '', [['block', s:bid, index(the_note#lines(), '### 名前B') + 1]])
+call Ok(index(the_note#lines(), '[名前B](' . s:bid . '.md#名前b)') > 0, 'gl: 名前のあるブロックへのリンク: ' . string(the_note#lines()))
+" 打った名前になる
+let g:the_note_ask = ['三つ目']
+call cursor(line('$'), 1)
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': line('$'), 'self': s:bid}, '', [['block', s:bid, index(the_note#lines(), '三つ目の文') + 1]])
+call Ok(index(the_note#lines(), '### 三つ目') >= 0 && index(the_note#lines(), '[三つ目](' . s:bid . '.md#三つ目)') >= 0, 'gl: 打った名前: ' . string(the_note#lines()))
+" Esc ならやめる
+let s:before = the_note#lines()
+let g:the_note_ask = [v:none]
+call writefile(['# 別', '', '別の文'], g:the_note_dir . '/20000101000095.md')
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid}, '', [['block', '20000101000095', 3]])
+call Ok(the_note#lines() == s:before && readfile(g:the_note_dir . '/20000101000095.md') == ['# 別', '', '別の文'], 'Esc なら何も変えない')
+" 分ける: 選んだ行の上に ---
+let s:k = index(the_note#lines(), '二つ目の続き') + 1
+call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {}}, '', [['split', s:bid, s:k]])
+let s:k = index(the_note#lines(), '二つ目の続き')
+call Ok(the_note#lines()[s:k - 4 : s:k] == ['二つ目の文', '', '---', '', '二つ目の続き'], '→ で分ける（上と下に空行）: ' . string(the_note#lines()))
+" ga: ブロックのどこからでも名前を付ける・変える
+call cursor(index(the_note#lines(), '三行目') + 1, 1)
+let g:the_note_ask = ['続きの話']
+call the_note#name_block()
+let s:k = index(the_note#lines(), '### 続きの話')
+call Ok(s:k > 0 && the_note#lines()[s:k - 2 : s:k + 2] == ['---', '', '### 続きの話', '', '二つ目の続き'], 'ga: ブロックの先頭に名前: ' . string(the_note#lines()))
+call cursor(index(the_note#lines(), '二つ目の文') + 1, 1)
+let g:the_note_ask = ['名前C']
+call the_note#name_block()
+call Ok(index(the_note#lines(), '### 名前C') >= 0 && index(the_note#lines(), '[名前C](' . s:bid . '.md#名前c)') > 0, 'ga: 名前を変えるとリンクも: ' . string(the_note#lines()))
+" gs: 選んだブロックへ移動
+TheNoteIndex
+call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': ''}, '', [['block', s:bid, index(Body(s:bid), '### 名前C') + 1]])
+call Ok(expand('%:t:r') ==# s:bid && the_note#gl('.') ==# '### 名前C', 'gs: ブロックへ移動: ' . the_note#gl('.'))
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
 call writefile(['# 印の下', '', '### 印X', '', '本文X'], g:the_note_dir . '/20000101000096.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000096.md')
 call cursor(4, 1)
-call the_note#browse_done({'purpose': 'spotlink', 'buf': bufnr('%'), 'lnum': 4, 'self': '20000101000096'}, '', [['mark', '20000101000096', 3]])
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 4, 'self': '20000101000096'}, '', [['block', '20000101000096', 3]])
 silent update
 call Ok(the_note#lines()[2:3] == ['### 印X', ''] && the_note#gl(5) =~# '^\[' && index(the_note#lines(), 'from:') < 0, 'gl は印の関係にしない: ' . string(the_note#lines()))
-execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000097.md')
-" 名前を付けると、リンクの表示も変わる
-call Ok(the_note#rename_mark('20000101000097', index(the_note#lines(), '### (3)') + 1, '一つ目'), '(n) に名前')
-call Ok(index(the_note#lines(), '### 一つ目') >= 0 && index(the_note#lines(), '[一つ目](20000101000097.md#一つ目)') >= 0, '名前を付けるとリンクの表示も: ' . string(the_note#lines()))
+" gl でグループを選ぶと、グループへのリンク
+call cursor(line('$'), 1)
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': line('$'), 'self': '20000101000096'}, '', [['group', s:g1, 1]])
+call Ok(index(the_note#lines(), '[G1](' . s:g1 . '.md)') >= 0, 'gl: グループへのリンク: ' . string(the_note#lines()))
 
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
 " 11b. 印そのものがリンクなら、同じノートを印の下の down: に重ねない
@@ -614,7 +662,7 @@ setlocal filetype=markdown
 call the_note#syntax()
 call Ok(empty(synstack(5, 2)) && empty(synstack(4, 1)), 'ファイルリンクの下の行に装飾が漏れない: ' . string(map(synstack(5, 2), 'synIDattr(v:val, "name")')))
 " 保存で上の行が増えても、カーソルは同じ文章の上のまま（表示が飛ばない）
-call writefile(['# 位置', '', '新しい印*', '次の行', '', '一番下の文章'], g:the_note_dir . '/20001231235920.md')
+call writefile(['# 位置', '', '### 新しい印', '', '次の行', '', '一番下の文章'], g:the_note_dir . '/20001231235920.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20001231235920.md')
 call cursor(search('一番下の文章', 'nw'), 4)
 let s:topline = line('w0')

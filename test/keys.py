@@ -49,13 +49,14 @@ keys('子の本文' + ESC, 1.8)        # Esc だけで即保存
 if not any('子の本文' in lines for _, lines in notes_by_title().values()):
     fail.append('Esc で即時保存されない')
 keys('nt新しい子' + CR)              # あとで題を付ける
-keys('gs', 1.2)                     # 探す画面
+keys('gs', 1.2)                     # 探す画面（このノートから。Tab で全体）
+keys('\t', 1.0)
 keys('2026', 0.8)
 keys(CR, 0.8)                       # 日付ノートを開く
-keys('gl', 1.5)                     # 印へのリンク: Tab で本文の行・S-Tab で全部 → 行を選ぶと (n) を付けてリンク
+keys('gl', 1.5)                     # ブロックへのリンク: Tab で全体 → 探して Enter → 名前を聞かれて、そのまま Enter（冒頭が名前）
 keys('\t', 1.0)
-keys('\x1b[Z', 1.0)
 keys('子の本文', 1.5)
+keys(CR, 1.5)
 keys(CR, 1.5)
 keys(':w' + CR)
 keys('gg\t' + CR)                   # Tab で最初のリンクへ → Enter で開く
@@ -81,8 +82,8 @@ try:
     did, diary = n[day]
     if child[1:3] != ['from:', f'[{day}]({did}.md)']: fail.append(f'子の親: {child}')
     if '子の本文' not in child: fail.append(f'子の本文: {child}')
-    if '### (1)' not in child or child.index('### (1)') > child.index('子の本文'): fail.append(f'選んだ行の上に (n): {child}')
-    link = f'[(1)]({cid}.md#1)'
+    if '### 子の本文' not in child or child.index('### 子の本文') > child.index('子の本文'): fail.append(f'選んだブロックの先頭に名前: {child}')
+    link = f'[子の本文]({cid}.md#子の本文)'
     if link not in diary: fail.append(f'日記のリンク: {diary}')
     if '末尾の追記' not in diary: fail.append(f'gj で入力状態: {diary}')
     elif '二行目' not in diary or diary.index('二行目') != diary.index('末尾の追記') + 1: fail.append(f'改行して続けた行が前の行と混ざった: {diary}')

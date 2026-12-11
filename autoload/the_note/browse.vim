@@ -25,9 +25,11 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   endif
   let l:st = tempname()
   let l:out = tempname()
+  if a:purpose ==# 'blocks'
+    return s:start_blocks(a:vault, a:ctx, l:st, l:out, l:pre)
+  endif
   let l:group = a:purpose ==# 'groupadd'
-  " gl / gc / gr: 印 ⇔ 本文の行（Tab）・このノート ⇔ 全部（S-Tab）
-  let l:spot = a:purpose =~# '^spot\|^review$'
+  let l:spot = 0
   let l:multi = a:purpose ==# 'link'
   " 下準備（init）は、画面（端末）の中で fzf の前に走らせる。Vim の system() で待つと、その間に打った文字が
   " 端末の都合で消える。画面を先に開けば、打った文字は端末が受け取って fzf が起動したときに読む
@@ -71,9 +73,50 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
   if l:multi | call extend(l:opts, ['--multi', '--bind=ctrl-space:toggle+down']) | endif
   if has_key(a:ctx, 'query') | call add(l:opts, '--query=' . a:ctx.query) | endif
   let l:cmd = l:init . ' && fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(l:out)
+  let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})
+  call s:run(l:cmd, l:ctx, l:pre)
+endfunction
+
+" gs / gl / gc: ブロックの画面。状態は Vim が書いて渡す（ctx.state: 前の画面の続き）
+function! s:start_blocks(vault, ctx, st, out, pre) abort
+  let l:s = extend({'vault': a:vault, 'special': 'blocks', 'scope': 'note', 'mode': 0, 'gstack': [],
+        \ 'unc': v:false, 'split': v:null, 'focus': v:null, 'focus_on': v:true, 'stack': []},
+        \ get(a:ctx, 'state', {}))
+  call extend(l:s, {'vault': a:vault, 'special': 'blocks', 'act': a:ctx.act, 'self': get(a:ctx, 'self', ''), 'cur': get(a:ctx, 'flnum', 0)})
+  if l:s.scope ==# 'note' && get(a:ctx, 'self', '') ==# '' | let l:s.scope = 'all' | endif
+  call writefile([json_encode(l:s)], a:st)
+  let l:py = s:py() . ' '
+  let l:q = shellescape(a:st)
+  let l:list = 'reload(' . l:py . 'list ' . l:q . ' {q})'
+  let l:head = 'transform-header(' . l:py . 'header ' . l:q . ')'
+  let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . l:q . ' ' . a . ')+' . l:list . '+' . l:head}
+  let l:Key = {k -> 'transform(' . l:py . 'key ' . l:q . ' ' . k . ' {1} {2} {3})'}
+  let l:opts = ['--ansi', '--disabled', '--read0', '--delimiter=\t', '--with-nth=4', '--print-query',
+        \ '--layout=reverse-list', '--scroll-off=999', '--gap',
+        \ '--prompt=' . {'go': '移動> ', 'link': 'リンク> ', 'group': '分類> '}[a:ctx.act],
+        \ '--color=hl:red:bold,hl+:red:bold,header:italic',
+        \ '--preview=' . l:py . 'preview ' . l:q . ' {1} {2} {3} {q}',
+        \ '--preview-window=right:45%:wrap:+{3}/2',
+        \ '--bind=start:' . l:list . '+' . l:head,
+        \ '--bind=change:' . l:list,
+        \ '--bind=enter:' . l:Key('enter'),
+        \ '--bind=right:' . l:Key('right'),
+        \ '--bind=left:' . l:Key('left'),
+        \ '--bind=tab:' . l:Act('scope'),
+        \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
+        \ '--expect=ctrl-r']
+  if a:ctx.act ==# 'group' | call add(l:opts, '--bind=btab:' . l:Act('unc')) | endif
+  let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(a:out)
+  let l:ctx = extend(copy(a:ctx), {'purpose': 'blocks', 'out': a:out, 'st': a:st})
+  call s:run(l:cmd, l:ctx, a:pre)
+endfunction
+
+function! s:run(cmd, ctx, pre) abort
+  let l:cmd = a:cmd
+  let l:ctx = a:ctx
+  let l:pre = a:pre
   let g:the_note_browse_cmd = l:cmd
   let l:pre .= s:typeahead()
-  let l:ctx = extend(copy(a:ctx), {'purpose': a:purpose, 'out': l:out, 'st': l:st})
   let l:buf = term_start(['sh', '-c', l:cmd], {'hidden': 1, 'term_finish': 'close',
         \ 'exit_cb': {j, status -> timer_start(1, {-> s:done(l:ctx, status)})}})
   call popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
@@ -95,17 +138,15 @@ endfunction
 
 function! s:done(ctx, status) abort
   let l:lines = filereadable(a:ctx.out) ? readfile(a:ctx.out) : []
-  if a:ctx.purpose =~# '^spot\|^review$' && filereadable(a:ctx.st)
-    " Tab・S-Tab で変えた表示（gr を開き直すとき、同じ表示で開く）
-    let l:st = json_decode(join(readfile(a:ctx.st), ''))
-    let a:ctx.review = get(l:st, 'review', '')
-    let a:ctx.all = get(l:st, 'spot_all', v:false) ? 1 : 0
+  if a:ctx.purpose ==# 'blocks' && filereadable(a:ctx.st)
+    " 画面の続き（名前を付けたり分けたりしたあと、同じ表示で開き直す）
+    let a:ctx.state = json_decode(join(readfile(a:ctx.st), ''))
   endif
   call delete(a:ctx.out)
   call delete(a:ctx.st)
   if a:status == 130 || empty(l:lines) | return | endif
   let l:key = ''
-  if a:ctx.purpose =~# '^spot\|^review$'
+  if a:ctx.purpose ==# 'blocks'
     " --expect: 2行目は押したキー（Enter なら空）
     let l:key = get(l:lines, 1, '')
     if len(l:lines) > 1 | call remove(l:lines, 1) | endif

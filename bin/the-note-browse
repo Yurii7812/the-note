@@ -311,8 +311,10 @@ def group_rows(s, q, notes, pos, neg, query):
     return out
 
 
-UNNAMED = re.compile(r'^\(\d+\)$')
-SPOTS = ('spotlink', 'spotgroup', 'spotopen', 'review')
+BLOCKS = 'blocks'
+ACTS = {'go': '移動', 'link': 'リンク', 'group': '分類'}
+SCOPES = ['note', 'all', 'groups']
+SCOPE_NAMES = {'note': 'このノート', 'all': '全体', 'groups': 'グループ'}
 
 
 def body_range(n):
@@ -322,85 +324,154 @@ def body_range(n):
     return start, end
 
 
-def body_line_rows(n):
-    """本文の行（印・印の下の関係・空行は除く）: [(行番号 1 から, 文)]"""
-    start, end = body_range(n)
-    out = []
-    k = start
-    while k < end:
-        l = n.lines[k]
-        if tn.MARK.match(l):
-            k = tn.meta_end(n.lines, k) + 1   # 印と、その下の関係の行は除く
-            continue
-        if l.strip() and not l.startswith('# '):
-            out.append((k + 1, l))
-        k += 1
-    return out
+def plain(l):
+    """表示用: リンクは文字だけ"""
+    return tn.LINK.sub(lambda m: m.group(1), l).strip()
 
 
-def spot_rows(s, q, notes):
-    """gl / gc / gr の一覧。Tab: 印 ⇔ 本文の行（gr は 名前なし ⇔ 未分類 ⇔ 全部）。S-Tab: このノート ⇔ 全部"""
-    pos, neg = terms(q)
-    query = bool(pos or neg)
-    me = s.get('self', '')
-    every = s.get('spot_all') or me not in notes or notes[me].is_group
-    if every:
-        ns = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
-        if me in notes and not notes[me].is_group:
-            ns.remove(notes[me])
-            ns.insert(0, notes[me])
-    else:
-        ns = [notes[me]]
-    out = []
-    review = s.get('special') == 'review'
-    if (review and s.get('review', 'lines') != 'lines') or (not review and s.get('spot_mode', 'mark') == 'mark'):
-        mgroups = relations(notes)[0] if review else {}
-        filt = s.get('review', 'unnamed') if review else 'all'
-        ranked = []
-        for n in ns:
-            for k, t, body in marks_of(n):
-                if filt == 'unnamed' and not UNNAMED.match(t):
-                    continue
-                if filt == 'ungrouped' and mgroups.get((n.id, tn.anchor_key(t))):
-                    continue
-                if query and not hit(t + '\n' + body, pos, neg):
-                    continue
-                where = f'  {DIM}{n.title}{OFF}' if every else ''
-                ranked.append((0 if query and hit(t, pos, neg) else 1, ('mark', n.id, k, f'・{hl(t, pos)}{where}')))
-        return [r for _, r in sorted(ranked, key=lambda x: x[0])] if query else [r for _, r in ranked]
-    if every and not query:
+def blocks_of(n):
+    """本文を --- で区切ったブロック: [{'k': 代表の行（1 から。名前の行か最初の文）, 'name', 'lines': [(行, 文)], 'lo', 'hi'}]
+    lo..hi はブロックの行（0 から・hi は含まない）。名前は先頭の「### 語」（その下の関係の行は本文に入れない）"""
+    if n.is_group:
         return []
-    for n in ns:
-        got = 0
-        for k, l in body_line_rows(n):
-            if query and not hit(l, pos, neg):
+    start, end = body_range(n)
+    segs, lo = [], start
+    code = False
+    for k in range(start, end):
+        if n.lines[k].lstrip().startswith('```'):
+            code = not code
+        if not code and n.lines[k].strip() == '---':
+            segs.append((lo, k))
+            lo = k + 1
+    segs.append((lo, end))
+    out = []
+    for lo, hi in segs:
+        k = lo
+        while k < hi and not n.lines[k].strip():
+            k += 1
+        name, nk = '', None
+        if k < hi:
+            m = tn.MARK.match(n.lines[k])
+            if m:
+                name, nk = tn.mark_label(m.group(1)), k
+                k = tn.meta_end(n.lines, k) + 1
+        lines = []
+        while k < hi:
+            l = n.lines[k]
+            m = tn.MARK.match(l)
+            if m and not tn.in_meta(n.lines, k):
+                k = tn.meta_end(n.lines, k) + 1
                 continue
-            where = f'{DIM}{n.title}{OFF}  ' if every else ''
-            out.append(('line', n.id, k, f'{where}│ {hl(l.strip()[:160], pos)}'))
-            got += 1
-            if every and got >= 5:
-                break
-        if len(out) >= 400:
-            break
+            if l.strip() and not l.startswith('# '):
+                lines.append((k + 1, l))
+            k += 1
+        if not name and not lines:
+            continue
+        out.append({'k': nk + 1 if nk is not None else lines[0][0], 'name': name, 'lines': lines, 'lo': lo, 'hi': hi})
     return out
 
 
-def spot_focus(s, rs):
-    """このノートで開いたとき: カーソルを持つ印（カーソルより上で一番近い印）/ カーソルの行に合わせる"""
-    cur = int(s.get('cur') or 0)
-    me = s.get('self', '')
-    best = None
-    for j, r in enumerate(rs):
-        if r[1] != me:
+def block_item(n, b, pos, where):
+    """一覧の1件（複数行）: 名前（無ければ最初の文）と本文2行。検索に当たったら、当たった行と次の行"""
+    texts = [plain(l) for _, l in b['lines']]
+    j = 0
+    if pos:
+        j = next((i for i, t in enumerate(texts) if any(w.lower() in t.lower() for w in pos)), 0)
+    show = texts[j:j + 2]
+    tail = f'  {DIM}{n.title}  {date_of(n.id)}{OFF}' if where else ''
+    if b['name']:
+        head = f'{YEL}{BLD}{hl(b["name"], pos)}{OFF}{tail}'
+        rest = show
+    else:
+        head = (hl(show[0][:100], pos) if show else '') + tail
+        rest = show[1:]
+    return '\n'.join([head] + [f'   {DIM}│{OFF} {hl(t[:100], pos)}' for t in rest])
+
+
+def block_hit(n, b, first, pos, neg):
+    text = '\n'.join([b['name']] + [l for _, l in b['lines']] + ([n.title] if first else []))
+    return hit(text, pos, neg)
+
+
+def block_rows_of(n, pos, neg, where, unc=None):
+    out = []
+    for j, b in enumerate(blocks_of(n)):
+        if (pos or neg) and not block_hit(n, b, j == 0, pos, neg):
             continue
-        k = int(r[2])
-        if r[0] == 'mark' and k <= cur:
-            best = j
-        elif r[0] == 'line' and k <= cur:
-            best = j
-    if best is None:
-        best = next((j for j, r in enumerate(rs) if r[1] == me), None)
-    return best
+        if unc is not None and b['name'] and unc.get((n.id, tn.anchor_key(b['name']))):
+            continue
+        out.append(('block', n.id, b['k'], block_item(n, b, pos, where)))
+    return out
+
+
+def block_rows(s, q, notes):
+    """gs / gl / gc の一覧。Tab: このノート → 全体 → グループ。→ でブロックの中（分ける所を選ぶ）"""
+    pos, neg = terms(q)
+    me = s.get('self', '')
+    if s.get('split'):
+        sp = s['split']
+        n = notes.get(sp['id'])
+        b = next((b for b in blocks_of(n) if b['k'] == sp['k']), None) if n else None
+        if not b:
+            return []
+        # 最初の行の上では分けられない（2行目から）
+        return [('split', n.id, k, f'   {hl(plain(l)[:160], pos)}') for k, l in b['lines'][1:]
+                if not pos or hit(l, pos, neg)]
+    unc = relations(notes)[0] if s.get('unc') else None
+    scope = s.get('scope', 'note')
+    if scope == 'note':
+        n = notes.get(me)
+        return block_rows_of(n, pos, neg, False, unc) if n else []
+    if scope == 'all':
+        ns = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
+        out = []
+        for n in ns:
+            out += block_rows_of(n, pos, neg, True, unc)
+            if len(out) >= 3000:
+                break
+        return out
+    # グループ: 小グループと、載っている印（ブロック）・属するノートのブロック
+    stack = s.get('gstack') or []
+    cur = stack[-1] if stack else 'index'
+    ch = children_map(notes)
+    out = []
+    if not stack and (pos or neg):
+        for g in sorted(notes.values(), key=lambda n: n.id, reverse=True):
+            if g.is_group and g.id != 'index' and hit(g.title, pos, neg):
+                out.append(('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{" › ".join(paths_of(notes, g.id)[:1])}{OFF}'))
+        return out
+    for c in sorted(ch.get(cur, []), reverse=True):
+        g = notes.get(c)
+        if g and g.is_group and (not (pos or neg) or hit(g.title, pos, neg)):
+            cnt = len(ch.get(c, [])) + len(group_marks(notes, c))
+            out.append(('group', c, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{cnt}{OFF}'))
+    if cur == 'index':
+        return out
+    for n, k, t in group_marks(notes, cur):
+        b = next((b for b in blocks_of(n) if b['name'] and tn.anchor_key(b['name']) == tn.anchor_key(t)), None)
+        if b and (not (pos or neg) or block_hit(n, b, False, pos, neg)):
+            out.append(('block', n.id, b['k'], block_item(n, b, pos, True)))
+    for c in sorted(ch.get(cur, []), reverse=True):
+        n = notes.get(c)
+        if n and not n.is_group:
+            out += block_rows_of(n, pos, neg, True)
+    return out
+
+
+def block_focus(s, rs, notes):
+    """最初に選んでおく行: 言われた所（focus）か、カーソルのあるブロック"""
+    f = s.get('focus') or ({'id': s.get('self', ''), 'line': int(s.get('cur') or 0)} if s.get('scope', 'note') == 'note' else None)
+    if not f or f['id'] not in notes:
+        return None
+    if s.get('split'):
+        return next((j for j, r in enumerate(rs) if r[1] == f['id'] and int(r[2]) >= f['line']), None)
+    want = None
+    for b in blocks_of(notes[f['id']]):
+        if b['lo'] <= f['line'] - 1:
+            want = b['k']
+    if want is None:
+        return next((j for j, r in enumerate(rs) if r[1] == f['id']), None)
+    return next((j for j, r in enumerate(rs) if r[1] == f['id'] and int(r[2]) == want), None)
 
 
 def rows(s, q, notes=None):
@@ -409,8 +480,8 @@ def rows(s, q, notes=None):
     pos, neg = terms(q)
     query = bool(pos or neg)
     special = s.get('special')
-    if special in SPOTS:
-        return spot_rows(s, q, notes)
+    if special == BLOCKS:
+        return block_rows(s, q, notes)
     if special in GROUP_SPECIALS:
         return group_rows(s, q, notes, pos, neg, query)
     if special == 'ownmarks':
@@ -533,8 +604,9 @@ def line_rows(n, pos, query, limit=3):
 
 
 def do_list(s, q):
+    end = '\0' if s.get('special') == BLOCKS else '\n'
     for row in rows(s, q):
-        print('\t'.join(map(str, row)))
+        sys.stdout.write('\t'.join(map(str, row)) + end)
 
 
 def up_of(notes, i):
@@ -557,25 +629,28 @@ def path_of(notes, s):
 
 
 def do_header(s):
-    if s.get('special') in SPOTS:
+    if s.get('special') == BLOCKS:
         notes = tn.load(s['vault'])
-        me = s.get('self', '')
-        every = s.get('spot_all') or me not in notes or notes[me].is_group
-        where = '全部のノート' if every else (notes[me].title if me in notes else me)
-        if s['special'] == 'review':
-            r = s.get('review', 'lines')
-            view = {'lines': '本文の行', 'unnamed': '名前のない (n)', 'ungrouped': 'グループに入っていない印', 'all': '全部の印'}[r]
-            keys = 'Enter … (n) を付ける   Ctrl+R … 名前を打って印を付ける' if r == 'lines' else 'Enter … 名前を付ける・変える   Ctrl+G … グループへ'
-            hint = '  ← 文字を打って検索' if every and r == 'lines' else ''
-            print(f'{BLD}整理{OFF}  ｜ {BLD}{view}{OFF}  ｜ {where}{hint}\n'
-                  f'{DIM}{keys}   Tab … 本文 → 名前なし → 未分類 → 全部の印   S-Tab … このノート ⇔ 全部{OFF}')
+        act = ACTS.get(s.get('act'), '移動')
+        if s.get('split'):
+            sp = s['split']
+            n = notes.get(sp['id'])
+            b = next((b for b in blocks_of(n) if b['k'] == sp['k']), None) if n else None
+            name = (b['name'] or plain(b['lines'][0][1])[:30]) if b and (b['name'] or b['lines']) else ''
+            print(f'{BLD}ブロックを分ける{OFF}  ｜ {name}\n{DIM}Enter … 選んだ行の上に --- を入れる   ← … 戻る{OFF}')
             return
-        line = ('（Enter … 名前を打って、その行に印を付ける）' if s['special'] == 'spotgroup'
-                else '（Enter … その行へ）' if s['special'] == 'spotopen'
-                else '（Enter … その行に (n) を付ける   Ctrl+R … 名前を打って印を付ける）')
-        view = '印' if s.get('spot_mode', 'mark') == 'mark' else '本文の行' + line
-        hint = '  ← 文字を打って検索' if every and s.get('spot_mode') == 'line' else ''
-        print(f'{BLD}{view}{OFF}  ｜ {where}{hint}\n{DIM}Tab … 印 ⇔ 本文   S-Tab … このノート ⇔ 全部{OFF}')
+        scope = s.get('scope', 'note')
+        where = SCOPE_NAMES[scope]
+        if scope == 'note' and s.get('self') in notes:
+            where += f'（{notes[s["self"]].title}）'
+        if scope == 'groups':
+            st = s.get('gstack') or []
+            where += '：' + ' › '.join(notes[g].title for g in st if g in notes) if st else '：index'
+        unc = '  ｜ 未分類だけ' if s.get('unc') else ''
+        enter = {'go': 'その場所へ', 'link': 'リンクを入れる', 'group': 'グループに入れる'}.get(s.get('act'), '')
+        btab = '   S-Tab … 未分類だけ ⇔ 全部' if s.get('act') == 'group' else ''
+        print(f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}{unc}\n'
+              f'{DIM}Enter … {enter}   → … 中へ（ブロックを分ける）  ← … 戻る   Ctrl+R … 名前   Tab … このノート → 全体 → グループ{btab}{OFF}')
         return
     if s.get('special') in GROUP_SPECIALS:
         notes = tn.load(s['vault'])
@@ -610,17 +685,14 @@ def do_header(s):
 def do_act(s, a, arg):
     notes = tn.load(s['vault'])
     s['focus'] = None
-    if a == 'spotmode':
-        if s.get('special') == 'review':
-            order = ['lines', 'unnamed', 'ungrouped', 'all']
-            s['review'] = order[(order.index(s.get('review', 'lines')) + 1) % len(order)]
-        else:
-            s['spot_mode'] = 'line' if s.get('spot_mode', 'mark') == 'mark' else 'mark'
-        s['spot_focus'] = True
-        return
-    if a == 'spotscope':
-        s['spot_all'] = not s.get('spot_all')
-        s['spot_focus'] = True
+    if s.get('special') == BLOCKS:
+        if a == 'scope' and not s.get('split'):
+            s['scope'] = SCOPES[(SCOPES.index(s.get('scope', 'note')) + 1) % len(SCOPES)]
+            s['gstack'] = []
+            s['focus'] = None
+            s['focus_on'] = s['scope'] == 'note'
+        elif a == 'unc':
+            s['unc'] = not s.get('unc')
         return
     if a == 'mode':
         s['mode'] = 2 if s['mode'] == 0 else 0
@@ -685,8 +757,41 @@ def reload_actions(st):
     return f"clear-query+reload({py} list {shlex.quote(st)} '')+transform-header({py} header {shlex.quote(st)})"
 
 
+def do_block_key(s, st, name, kind, i, line):
+    """ブロックの画面の Enter / → / ←"""
+    again = False
+    if name == 'enter':
+        if kind == 'group' and s.get('act') == 'group' and not s.get('split'):
+            s.setdefault('gstack', []).append(i)
+            again = True
+        elif kind in ('block', 'group', 'split'):
+            print('accept')
+            return
+    elif name == 'right' and not s.get('split'):
+        if kind == 'block':
+            s['split'] = {'id': i, 'k': int(line)}
+            again = True
+        elif kind == 'group':
+            s.setdefault('gstack', []).append(i)
+            again = True
+    elif name == 'left':
+        if s.get('split'):
+            s['focus'] = {'id': s['split']['id'], 'line': s['split']['k']}
+            s['split'] = None
+            s['focus_on'] = True
+            again = True
+        elif s.get('scope') == 'groups' and s.get('gstack'):
+            s['gstack'].pop()
+            again = True
+    if again:
+        save_state(st, s)
+        print(reload_actions(st))
+
+
 def do_key(s, st, name, kind='', i='', q=''):
     """Enter / Esc。fzf の transform が、この出力（動作）をそのまま実行する"""
+    if s.get('special') == BLOCKS:
+        return do_block_key(s, st, name, kind, i, q)
     notes = tn.load(s['vault'])
     sel = [x for x in s.get('sel', []) if x in notes]
     if name == 'esc':
@@ -717,10 +822,11 @@ def do_key(s, st, name, kind='', i='', q=''):
 
 def do_focus(s, st):
     """上へ出たあと、出てきた行にカーソルを置く（fzf の pos）"""
-    if s.get('special') in SPOTS:
-        if s.get('spot_focus'):
-            s['spot_focus'] = False
-            j = spot_focus(s, rows(s, ''))
+    if s.get('special') == BLOCKS:
+        if s.get('focus_on'):
+            s['focus_on'] = False
+            notes = tn.load(s['vault'])
+            j = block_focus(s, rows(s, '', notes), notes)
             if j is not None:
                 print(f'pos({j + 1})')
             save_state(st, s)
@@ -763,7 +869,7 @@ def do_preview(s, kind, i, line, q):
     pos, _ = terms(q)
     lines = open(p, encoding='utf-8').read().split('\n')
     n = tn.Note(p)
-    k = int(line) if kind in ('mark', 'line') else 0
+    k = int(line) if kind in ('mark', 'line', 'block', 'split') else 0
     for j, l in enumerate(lines[n.ylen:], n.ylen + 1):
         body = hl(l, pos)
         if j == k:
@@ -1108,8 +1214,7 @@ def main():
                         'deep': (a[5] == '1') if a[5] != '-' else pr.get('deep', False), 'fixed': fixed,
                         'multi': len(a) > 6 and a[6] == '1', 'stack': [], 'focus': None,
                         'self': a[7] if len(a) > 7 else '', 'special': a[8] if len(a) > 8 else '', 'sel': [], 'op': '', 'result': None, 'rel': (not fixed) and pr.get('rel', False),
-                        'cur': a[9] if len(a) > 9 else '0', 'spot_mode': 'mark', 'spot_all': len(a) > 11 and a[11] == '1', 'spot_focus': True,
-                        'review': a[10] if len(a) > 10 and a[10] else 'lines'})
+                        'cur': a[9] if len(a) > 9 else '0'})
         return
     s = load_state(st)
     if cmd == 'list':

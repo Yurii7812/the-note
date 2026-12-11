@@ -752,7 +752,9 @@ function! s:put_backs(lines, entries) abort
   return extend(l:lines, l:blk, l:at)
 endfunction
 
-" 印: 「語*」の行は「### 語」に。印の上と下は空行で区切る。印へのリンクの # は記号なし・小文字・空白 - の形に
+" 印（ブロックの名前）: 名前はブロック（--- で区切った所）の先頭だけに付く。
+" 途中の「### 名前」は、その上に --- を入れて、新しいブロックの名前にする（ノートの最初のブロックは --- なし）。
+" 名前と --- の上と下は空行で区切る。印へのリンクの # は記号なし・小文字・空白 - の形に
 function! s:convert_marks(lines) abort
   let l:d = s:down_start(a:lines)
   let l:end = l:d < 0 ? len(a:lines) : l:d
@@ -760,20 +762,31 @@ function! s:convert_marks(lines) abort
   let l:t = match(a:lines, '^# ')
   let l:out = []
   let l:code = 0
+  let l:seen = 0      " 今のブロックに、名前のほかの中身があったか
   for l:i in range(len(a:lines))
     let l:line = a:lines[l:i]
     if l:line =~# '^\s*```' | let l:code = !l:code | endif
     let l:body = l:i < l:end && l:i >= s:yaml_len(a:lines) && l:i != l:t && !l:code
           \ && (empty(l:r) || l:i < l:r[0] || l:i > l:r[1])
-    if l:body && l:line =~# '\S\*\s*$' && l:line !~# '\*\*\s*$' && l:line !~# '^\s*\([-+*>|#]\|\d\+\.\)'
-      let l:line = '### ' . trim(substitute(l:line, '\*\s*$', '', ''))
-    endif
     if l:line =~# s:link_pat
       let l:line = substitute(l:line, s:link_pat, '\=submatch(3) !=# "" && s:anchor(submatch(3)) !=# submatch(3) ? "[" . submatch(1) . "](" . submatch(2) . ".md#" . s:anchor(submatch(3)) . ")" : submatch(0)', 'g')
     endif
     let l:mark = l:body && l:line =~# '^###\s\+\S'
+    if l:body && l:line ==# '---'
+      if !empty(l:out) && l:out[-1] !~# '^\s*$' | call add(l:out, '') | endif
+      let l:seen = 0
+    elseif l:mark && l:seen
+      while !empty(l:out) && l:out[-1] =~# '^\s*$' | call remove(l:out, -1) | endwhile
+      call extend(l:out, ['', '---'])
+      let l:seen = 0
+    endif
     if l:mark && !empty(l:out) && l:out[-1] !~# '^\s*$' && l:out[-1] !~# '^\(context\|from\|group\|up\):$' && l:out[-1] !~# '^# '
       call add(l:out, '')
+    endif
+    if l:body && l:line =~# '\S' && l:line !=# '---' | let l:seen = 1 | endif
+    if l:body && l:line ==# '---' && l:i + 1 < len(a:lines) && a:lines[l:i + 1] !~# '^\s*$'
+      call extend(l:out, [l:line, ''])
+      continue
     endif
     call add(l:out, l:line)
     if l:mark && l:i + 1 < len(a:lines) && a:lines[l:i + 1] !~# '^\s*$' && a:lines[l:i + 1] !~# s:meta_pat
@@ -1031,24 +1044,20 @@ function! the_note#setup() abort
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
   nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
-  nnoremap <buffer><silent> mg        :call the_note#mark_to_group()<CR>
   " ノート操作は g で統一（Leader キーは使わない）。
   nnoremap <buffer><silent> gn :call the_note#new_note()<CR>
   xnoremap <buffer><silent> gn :<C-u>call the_note#new_from_selection()<CR>
-  nnoremap <buffer><silent> gl :call the_note#insert_link()<CR>
+  nnoremap <buffer><silent> gl :call the_note#blocks('link')<CR>
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
-  nnoremap <buffer><silent> gx :call the_note#mark_n()<CR>
-  nnoremap <buffer><silent> ga :call the_note#mark_add()<CR>
-  nnoremap <buffer><silent> gr :call the_note#review()<CR>
-  nnoremap <buffer><silent> gc :call the_note#mark_to_group()<CR>
+  nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
+  nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> g. :call the_note#go_forward()<CR>
   nnoremap <buffer><silent> gt :call the_note#panel_toggle()<CR>
   nnoremap <buffer><silent> gp :call the_note#paste_clipboard('p')<CR>
   nnoremap <buffer><silent> gP :call the_note#paste_clipboard('P')<CR>
-  nnoremap <buffer><silent> go :call the_note#browse_marks()<CR>
   nnoremap <buffer><silent> gm :call the_note#open#current()<CR>
   " スワップは作らず、こまめに自動で保存する。外（AI など）で書き換えられたら黙って読み直す
   setlocal noswapfile autoread
@@ -1091,9 +1100,9 @@ function! the_note#help() abort
     return
   endif
   let l:sections = [
-        \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', '全体の検索（題・印・本文）'], ['go', 'このノートの印へ飛ぶ（Tab で本文の行）'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['印・分類', [['行末に *', '印を付ける（保存時に ### へ）'], ['gx', 'カーソルの行に (n)（名前のまだない印）を付ける'], ['ga', '名前を打って印を付け、そのままグループへ'], ['gc', '印をグループに入れる（Tab で本文の行を探して印を付けて入れる）'], ['gr', '整理: 本文の行に (n)・印を付ける／(n) に名前／グループへ（Tab で切替）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
-        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', '印へのリンクを入れる（Tab で本文の行を探して (n) を付けてリンク。選択中は、その文字をリンクに）'], ['Tab / S-Tab（一覧で）', '印 ⇔ 本文の行 ／ このノート ⇔ 全部']]],
+        \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で冒頭が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
         \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
@@ -1493,7 +1502,8 @@ endfunction
 " [題](ID.md#印) の「(ID.md#印)」は、隠しても折り返しの幅を取る（何も無い行が出る）。
 " そこでバッファには「題」だけを置き、行き先は文字に付けた印（テキストプロパティ）に覚える。
 " 読むとき（s:lines / s:gl）と保存のときだけ元の形に戻す。ファイルはいつも [題](ID.md) のまま。
-let s:fold_pat = '\(!\=\[\)\([^\]]\+\)\(\](\%(\%(\d\{14}\|index\)\.md\%(#[^)]*\)\=\|attachments\/[^)]*\))\)'
+" 画像 ![…](…) は畳まず、そのまま見せる
+let s:fold_pat = '\%(!\)\@<!\(\[\)\([^\]]\+\)\(\](\%(\%(\d\{14}\|index\)\.md\%(#[^)]*\)\=\|attachments\/[^)]*\))\)'
 let s:lid = 0
 
 function! s:prop_type() abort
@@ -2053,40 +2063,24 @@ endfunction
 
 " gs  探して開く
 function! the_note#browse_open() abort
-  call s:autosave()
-  call the_note#browse#start('open', s:dir(), '*', 2, 0, {'self': s:here()})
+  call the_note#blocks('go')
 endfunction
 
-" ---------------------------------------------------------------- 印と (n)（go / gl / gc / ga / gx / gr）
-" 一覧は本文の順。カーソルに一番近い印（カーソルより上で一番近い印）を選んだ状態で、真ん中に出す。
-" Tab: 印 ⇔ 本文の行（gr は 本文の行 → 名前のない (n) → 未分類の印 → 全部の印）。S-Tab: このノート ⇔ 全部。
-" 本文の行を選ぶと、その行の上に印を付ける（上と下に空行）。(n) は名前がまだない印（### (1)）。
+" ---------------------------------------------------------------- ブロック（gs / gl / gc / ga）
+" 本文は --- で区切ったブロックの集まり。名前（### 語）はブロックの先頭にだけ付く（名前のないブロックもある）。
+" gs / gl / gc は同じ一覧（ブロックごと・名前と本文2行）。Enter で 移動 / リンク / 分類。
+" → でブロックの中に入り、選んだ行の上に --- を入れて分ける（← で戻る）。Ctrl+R で名前を付ける・変える。
+" Tab で このノート → 全体 → グループ。gc は S-Tab で未分類だけ。
 
 " バッファで隠している YAML の行数（ファイルの行 = バッファの行 + これ）
 function! s:yoff() abort
   return s:yaml_len(getline(1, 30)) > 0 ? 0 : len(get(b:, 'the_note_yaml', []))
 endfunction
 
-function! s:spot_ctx(...) abort
-  let l:c = {'buf': bufnr('%'), 'lnum': line('.'), 'flnum': line('.') + s:yoff(), 'self': s:here()}
-  return a:0 ? extend(l:c, a:1) : l:c
-endfunction
-
-function! s:is_unnamed(t) abort
-  return a:t =~# '^(\d\+)$'
-endfunction
-
-" このノートで次の (n)
-function! s:next_n(lines) abort
-  let l:n = 0
-  for l:t in s:mark_texts(a:lines)
-    if s:is_unnamed(l:t) | let l:n = max([l:n, str2nr(l:t[1:])]) | endif
-  endfor
-  return '(' . (l:n + 1) . ')'
-endfunction
-
 " 名前を聞く。Esc なら v:none
 function! s:ask_name(prompt, ...) abort
+  " 試験: g:the_note_ask に答えを並べておく（v:none は Esc）
+  if !empty(get(g:, 'the_note_ask', [])) | return remove(g:the_note_ask, 0) | endif
   call inputsave()
   let l:t = inputdialog(a:prompt, a:0 ? a:1 : '', "\x01")
   call inputrestore()
@@ -2095,21 +2089,47 @@ function! s:ask_name(prompt, ...) abort
   return trim(substitute(l:t, '[][]', '', 'g'))
 endfunction
 
-" k（0 から）の行のすぐ上の印（空行と印の下の関係を飛ばしてたどる）。無ければ -1
-function! s:mark_above(lines, k) abort
-  let l:j = a:k - 1
-  while l:j >= 0 && a:lines[l:j] =~# '^\s*$' | let l:j -= 1 | endwhile
-  let l:h = l:j
-  while l:h >= 0 && s:mark_text(a:lines[l:h]) ==# '' && (a:lines[l:h] =~# s:meta_pat || a:lines[l:h] =~# '^\s*\[')
-    let l:h -= 1
-  endwhile
-  if l:h >= 0 && s:mark_text(a:lines[l:h]) !=# '' && !s:in_meta(a:lines, l:h) && s:meta_end(a:lines, l:h) >= l:j
-    return l:h
-  endif
-  return -1
+" 本文の始まり（題と、題の下の関係の行のあと。0 から）
+function! s:body_start(lines) abort
+  let l:r = s:up_range(a:lines)
+  if !empty(l:r) | return l:r[1] + 1 | endif
+  let l:t = match(a:lines, '^# ')
+  return l:t >= 0 ? l:t + 1 : s:yaml_len(a:lines)
 endfunction
 
-" id のノートの flnum 行目（ファイルの行）の上に印を付ける。name が空なら (n)。付けた（またはもうあった）印の文字を返す
+" k（0 から）を含むブロック: [先頭, 名前の行（無ければ -1）, 最初の文の行（無ければ -1）]（どれも 0 から）
+function! s:block_at(lines, k) abort
+  let l:start = s:body_start(a:lines)
+  let l:top = l:start
+  for l:j in range(min([a:k, len(a:lines) - 1]), l:start, -1)
+    if a:lines[l:j] ==# '---'
+      let l:top = l:j + 1
+      break
+    endif
+  endfor
+  let l:d = s:down_start(a:lines)
+  let l:end = l:d < 0 ? len(a:lines) : l:d
+  let l:j = l:top
+  while l:j < l:end && a:lines[l:j] =~# '^\s*$' | let l:j += 1 | endwhile
+  let l:h = -1
+  if l:j < l:end && s:mark_text(a:lines[l:j]) !=# ''
+    let l:h = l:j
+    let l:j = s:meta_end(a:lines, l:j) + 1
+  endif
+  while l:j < l:end && a:lines[l:j] !=# '---' && (a:lines[l:j] =~# '^\s*$' || a:lines[l:j] =~# '^# ')
+    let l:j += 1
+  endwhile
+  return [l:top, l:h, l:j < l:end && a:lines[l:j] !=# '---' ? l:j : -1]
+endfunction
+
+" 名前を打たなかったときの名前: ブロックの最初の文の頭（20字まで）
+function! s:default_name(line) abort
+  let l:t = substitute(a:line, s:link_pat, '\1', 'g')
+  let l:t = trim(substitute(l:t, '[][#*`|]', '', 'g'))
+  return trim(strcharpart(l:t, 0, 20))
+endfunction
+
+" id のノートの flnum 行目（ファイルの行）の上に、ブロックの名前「### name」を付ける。付けた（またはもうあった）名前を返す
 function! s:put_mark(id, flnum, name) abort
   let s:shift = {'at': 0, 'n': 0}
   if a:id ==# expand('%:t:r')
@@ -2119,17 +2139,17 @@ function! s:put_mark(id, flnum, name) abort
     let l:lines = s:read(a:id)
     let l:k = a:flnum - 1
   endif
-  if l:k < 0 || l:k >= len(l:lines) | return '' | endif
+  if l:k < 0 || l:k >= len(l:lines) || a:name ==# '' | return '' | endif
   if s:mark_text(l:lines[l:k]) !=# '' && !s:in_meta(l:lines, l:k)
     return s:mark_text(l:lines[l:k])
   endif
-  let l:h = s:mark_above(l:lines, l:k)
-  if l:h >= 0 | return s:mark_text(l:lines[l:h]) | endif
-  let l:name = a:name ==# '' ? s:next_n(l:lines) : a:name
-  if index(map(s:mark_texts(l:lines), 's:anchor_key(v:val)'), s:anchor_key(l:name)) >= 0
-    echohl WarningMsg | echo 'このノートに同じ名前の印があります: ' . l:name | echohl None
-    return ''
-  endif
+  let l:name = a:name
+  let l:have = map(s:mark_texts(l:lines), 's:anchor_key(v:val)')
+  let l:n = 2
+  while index(l:have, s:anchor_key(l:name)) >= 0
+    let l:name = a:name . ' ' . l:n
+    let l:n += 1
+  endwhile
   let l:new = (l:k > 0 && l:lines[l:k - 1] !~# '^\s*$' ? [''] : []) + ['### ' . l:name, '']
   if a:id ==# expand('%:t:r')
     let l:cur = line('.')
@@ -2170,141 +2190,136 @@ function! the_note#rename_mark(id, flnum, to) abort
   return s:rename_mark(a:id, a:flnum, a:to)
 endfunction
 
-" (n) なら名前を聞いて付ける。印の文字を返す（やめたら ''）
-function! s:name_if_unnamed(id, flnum, t) abort
-  if !s:is_unnamed(a:t) | return a:t | endif
-  let l:name = s:ask_name(a:t . ' に名前を付ける: ')
-  if l:name is v:none || l:name ==# '' | return '' | endif
-  if !s:rename_mark(a:id, a:flnum, l:name)
-    echohl WarningMsg | echo '名前を付けられませんでした（同じ名前の印があるかもしれません）' | echohl None
-    return ''
+" ブロック（代表の行 k: 名前の行か最初の文。ファイルの行）の名前。無ければ聞いて付ける（空なら冒頭の文）。
+" ask が 1 なら、名前があっても聞いて変える。やめたら ''
+function! s:block_name(id, k, ask) abort
+  let l:lines = s:read(a:id)
+  let l:line = get(l:lines, a:k - 1, '')
+  let l:t = s:mark_text(l:line)
+  if l:t !=# ''
+    if !a:ask | return l:t | endif
+    let l:to = s:ask_name('名前: ', l:t)
+    if l:to is v:none || l:to ==# '' || l:to ==# l:t | return l:t | endif
+    if !s:rename_mark(a:id, a:k, l:to)
+      echohl WarningMsg | echo '名前を変えられませんでした（同じ名前のブロックがあるかもしれません）' | echohl None
+      return l:t
+    endif
+    return l:to
   endif
-  return l:name
+  let l:to = s:ask_name('名前（そのまま Enter で「' . s:default_name(l:line) . '」）: ')
+  if l:to is v:none | return '' | endif
+  if l:to ==# '' | let l:to = s:default_name(l:line) | endif
+  if l:to ==# '' | return '' | endif
+  return s:put_mark(a:id, a:k, l:to)
+endfunction
+
+" ブロックを分ける: k 行目（ファイルの行）の上に --- を入れる。分けたあとのブロックの最初の行を返す（できなければ 0）
+function! s:split_block(id, k) abort
+  let l:lines = s:read(a:id)
+  let l:i = a:k - 1
+  if l:i <= 0 || l:i >= len(l:lines) || s:block_at(l:lines, l:i)[2] == l:i | return 0 | endif
+  let l:j = l:i
+  while l:j > 0 && l:lines[l:j - 1] =~# '^\s*$' | let l:j -= 1 | endwhile
+  if l:j > 0 && l:lines[l:j - 1] ==# '---' | return 0 | endif
+  let l:new = l:lines[: l:j - 1] + ['', '---', ''] + l:lines[l:i :]
+  if a:id ==# expand('%:t:r')
+    call s:set_buffer(bufnr('%'), l:new)
+    silent write
+  else
+    call s:store(a:id, l:new)
+  endif
+  return l:j + 4
 endfunction
 
 function! s:mark_link(id, t) abort
   return '[' . substitute(a:t, '[][]', '', 'g') . '](' . a:id . '.md#' . s:anchor(a:t) . ')'
 endfunction
 
-" go  このノートの印（Tab で本文の行）へ飛ぶ
-function! the_note#browse_marks() abort
+" gs / gl / gc: ブロックの一覧を開く。state は前の画面の続き、more は画面をまたいで覚えること
+function! the_note#blocks(act, ...) abort
   call s:autosave()
-  call the_note#browse#start('spotopen', s:dir(), s:here(), 1, 0, s:spot_ctx())
+  let l:ctx = {'act': a:act, 'buf': bufnr('%'), 'lnum': line('.'), 'flnum': line('.') + s:yoff(),
+        \ 'self': s:is_note(expand('%:p')) ? expand('%:t:r') : ''}
+  if a:0 && !empty(a:1) | let l:ctx.state = a:1 | endif
+  if a:0 > 1 | call extend(l:ctx, a:2) | endif
+  call the_note#browse#start('blocks', s:dir(), '', 0, 0, l:ctx)
 endfunction
 
-" gl  印（Tab で本文の行）を選んで、カーソルの下にリンクを入れる
-function! the_note#insert_link() abort
-  call s:autosave()
-  call the_note#browse#start('spotlink', s:dir(), s:here(), 1, 0, s:spot_ctx())
-endfunction
-
-" gc  印（Tab で本文の行）を選んで、グループに入れる
-function! the_note#mark_to_group() abort
-  call s:autosave()
-  call the_note#browse#start('spotgroup', s:dir(), s:here(), 1, 0, s:spot_ctx())
-endfunction
-
-" gr  整理（本文の行に (n)・印を付ける／(n) に名前を付ける／グループに入れる）
-function! the_note#review(...) abort
-  call s:autosave()
-  call the_note#browse#start('review', s:dir(), s:here(), 1, 0, s:spot_ctx(a:0 ? a:1 : {}))
-endfunction
-
-" gx  カーソルの行に (n) を付ける
-function! the_note#mark_n() abort
-  if !s:is_note(expand('%:p')) | return | endif
-  let l:t = s:put_mark(expand('%:t:r'), line('.') + s:yoff(), '')
-  if l:t !=# '' | echo '印: ' . l:t | endif
-endfunction
-
-" ga  名前を打って、カーソルの行に印を付け、そのままグループへ
-function! the_note#mark_add() abort
+" ga  カーソルのあるブロックに名前を付ける・変える（ブロックのどこからでも）
+function! the_note#name_block() abort
   if !s:is_note(expand('%:p')) | return | endif
   let l:id = expand('%:t:r')
-  let l:k = line('.') - 1
   let l:lines = s:lines()
-  let l:h = s:mark_text(l:lines[l:k]) !=# '' ? l:k : s:mark_above(l:lines, l:k)
-  if l:h >= 0
-    let l:t = s:name_if_unnamed(l:id, l:h + 1 + s:yoff(), s:mark_text(l:lines[l:h]))
-  else
-    let l:name = s:ask_name('印の名前: ')
-    if l:name is v:none || l:name ==# '' | return | endif
-    let l:t = s:put_mark(l:id, line('.') + s:yoff(), l:name)
+  let [l:top, l:h, l:first] = s:block_at(l:lines, line('.') - 1)
+  let l:k = l:h >= 0 ? l:h : l:first
+  if l:k < 0
+    echohl WarningMsg | echo 'このブロックには、まだ文がありません' | echohl None
+    return
   endif
-  if l:t ==# '' | return | endif
-  call the_note#browse#start('groupadd', s:dir(), '*', 0, 0, {'buf': bufnr('%'), 'mark_id': l:id, 'mark_text': l:t})
+  let l:t = s:block_name(l:id, l:k + 1 + s:yoff(), 1)
+  if l:t !=# '' | echo 'ブロックの名前: ' . l:t | endif
 endfunction
 
-" gl / gc / gr / go で選んだあと
-function! s:spot_done(ctx, rows) abort
+" 一覧で選んだあと
+function! s:blocks_done(ctx, rows) abort
   let s:shift = {'at': 0, 'n': 0}
   if empty(a:rows) | return | endif
-  let [l:kind, l:id, l:fl] = [a:rows[0][0], a:rows[0][1], str2nr(a:rows[0][2])]
-  let l:key = get(a:ctx, 'key', '')
-  let l:p = a:ctx.purpose
-  if l:p ==# 'spotopen'
+  let [l:kind, l:id, l:k] = [a:rows[0][0], a:rows[0][1], str2nr(a:rows[0][2])]
+  let l:act = a:ctx.act
+  let l:st = extend(get(a:ctx, 'state', {}), {'focus_on': v:true})
+  let l:more = {'visual': get(a:ctx, 'visual', 0)}
+  if get(a:ctx, 'key', '') ==# 'ctrl-r'
+    if l:kind ==# 'block' && bufnr('%') == a:ctx.buf
+      call s:block_name(l:id, l:k, 1)
+      let l:st.focus = {'id': l:id, 'line': l:k}
+    endif
+    call timer_start(10, {-> the_note#blocks(l:act, l:st, l:more)})
+    return
+  endif
+  if l:kind ==# 'split'
+    if bufnr('%') != a:ctx.buf | return | endif
+    let l:at = s:split_block(l:id, l:k)
+    let l:st.split = v:null
+    let l:st.focus = {'id': l:id, 'line': l:at > 0 ? l:at : l:k}
+    call timer_start(10, {-> the_note#blocks(l:act, l:st, l:more)})
+    return
+  endif
+  if l:act ==# 'go'
     call s:open(l:id)
-    call cursor(max([1, min([l:fl - s:yoff(), line('$')])]), 1)
-    normal! zz
+    if l:kind ==# 'block'
+      call cursor(max([1, min([l:k - s:yoff(), line('$')])]), 1)
+      normal! zz
+    endif
     return
   endif
   if bufnr('%') != a:ctx.buf | return | endif
-  if l:p ==# 'review'
-    let l:again = {'review': get(a:ctx, 'review', ''), 'all': get(a:ctx, 'all', 0)}
-    if l:kind ==# 'line'
-      if l:key ==# 'ctrl-r'
-        let l:name = s:ask_name('印の名前: ')
-        if l:name is v:none || l:name ==# '' | return | endif
-      else
-        let l:name = ''
-      endif
-      call s:put_mark(l:id, l:fl, l:name)
-    elseif l:kind ==# 'mark'
-      let l:t = s:mark_text(get(s:read(l:id), l:fl - 1, ''))
-      if l:t ==# '' | return | endif
-      if l:key ==# 'ctrl-g'
-        let l:t = s:name_if_unnamed(l:id, l:fl, l:t)
-        if l:t ==# '' | return | endif
-        call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
-              \ {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t, 'then_review': l:again})
-        return
-      endif
-      let l:name = s:ask_name(l:t . ' の名前: ', s:is_unnamed(l:t) ? '' : l:t)
-      if l:name is v:none || l:name ==# '' || l:name ==# l:t | return | endif
-      if !s:rename_mark(l:id, l:fl, l:name)
-        echohl WarningMsg | echo '名前を変えられませんでした（同じ名前の印があるかもしれません）' | echohl None
-        return
-      endif
+  if l:kind ==# 'group'
+    " gl: グループそのものへのリンク
+    if l:act !=# 'link' | return | endif
+    if get(a:ctx, 'visual', 0)
+      let l:line = s:gl(s:sel.lnum)
+      call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start) . '[' . s:sel.text . '](' . l:id . '.md)' . strpart(l:line, s:sel.end))
+      silent write
+    else
+      call cursor(a:ctx.lnum, 1)
+      call s:insert_lines([s:link(l:id)])
+      silent! update
     endif
-    call timer_start(10, {-> the_note#review(l:again)})
     return
   endif
-  " 本文の行なら、まず印を付ける（gl は (n)・Ctrl+R で名前。gc は名前を聞く）
-  if l:kind ==# 'line'
-    let l:name = ''
-    if l:p ==# 'spotgroup' || l:key ==# 'ctrl-r'
-      let l:name = s:ask_name('印の名前: ')
-      if l:name is v:none || l:name ==# '' | return | endif
-    endif
-    if l:p ==# 'spotlink' | call cursor(a:ctx.lnum, 1) | endif
-    let l:t = s:put_mark(l:id, l:fl, l:name)
-  else
-    let l:t = s:mark_text(get(s:read(l:id), l:fl - 1, ''))
-  endif
+  call cursor(a:ctx.lnum, 1)
+  let l:t = s:block_name(l:id, l:k, 0)
   if l:t ==# '' | return | endif
-  if l:p ==# 'spotgroup'
-    if l:kind ==# 'mark'
-      let l:t = s:name_if_unnamed(l:id, l:fl, l:t)
-      if l:t ==# '' | return | endif
-    endif
-    call the_note#browse#start('groupadd', s:dir(), '*', 0, 0, {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t})
-  elseif l:p ==# 'spotvisual'
+  if l:act ==# 'group'
+    let l:st.focus = {'id': l:id, 'line': l:k}
+    call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
+          \ {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t, 'then_blocks': l:st})
+  elseif get(a:ctx, 'visual', 0)
     let l:ln = s:sel.lnum + (s:shift.n > 0 && s:shift.at <= s:sel.lnum ? s:shift.n : 0)
     let l:line = s:gl(l:ln)
     call setline(l:ln, strpart(l:line, 0, s:sel.start) . '[' . s:sel.text . '](' . l:id . '.md#' . s:anchor(l:t) . ')' . strpart(l:line, s:sel.end))
     silent write
   else
-    if l:kind !=# 'line' | call cursor(a:ctx.lnum, 1) | endif
     call s:insert_lines([s:mark_link(l:id, l:t)])
     silent! update
   endif
@@ -2338,8 +2353,8 @@ endfunction
 function! the_note#browse_done(ctx, query, rows, ...) abort
   let l:rows = a:rows
   let l:q = trim(a:query)
-  if a:ctx.purpose =~# '^spot\|^review$'
-    call s:spot_done(a:ctx, l:rows)
+  if a:ctx.purpose ==# 'blocks'
+    call s:blocks_done(a:ctx, l:rows)
     return
   endif
   if a:ctx.purpose ==# 'markpick'
@@ -2365,8 +2380,9 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
       echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に載せました'
     endif
-    if has_key(a:ctx, 'then_review')
-      call timer_start(10, {-> the_note#review(a:ctx.then_review)})
+    if has_key(a:ctx, 'then_blocks')
+      " gc: 一覧に戻って続けて分類する
+      call timer_start(10, {-> the_note#blocks('group', a:ctx.then_blocks)})
     endif
     return
   endif
@@ -2602,9 +2618,8 @@ endfunction
 function! the_note#link_selection(...) abort
   if !s:capture_sel() | return | endif
   if !a:0
-    " gl（選択中）: 印（Tab で本文の行）を選んで、選んだ文字をそこへのリンクにする
-    silent! update
-    call the_note#browse#start('spotvisual', s:dir(), s:here(), 1, 0, s:spot_ctx())
+    " gl（選択中）: ブロックを選んで、選んだ文字をそこへのリンクにする
+    call the_note#blocks('link', {}, {'visual': 1})
     return
   endif
   if a:0 && a:1
@@ -2871,13 +2886,14 @@ augroup END
 
 highlight default TheNoteLink ctermfg=75 guifg=#5fafff
 highlight default link TheNoteFile TheNoteLink
+highlight default link TheNoteImage TheNoteLink
 highlight default TheNoteURL ctermfg=75 cterm=NONE guifg=#5fafff gui=NONE
 highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax() abort
   if !s:is_note(expand('%:p')) | return | endif
-  for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail', 'TheNoteURL', 'TheNoteFile', 'TheNoteFileTail']
+  for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail', 'TheNoteURL', 'TheNoteFile', 'TheNoteFileTail', 'TheNoteImage']
     if hlexists(l:g) | silent! execute 'syntax clear' l:g | endif
   endfor
   execute 'syntax match TheNoteLink /\[[^\]]*\](' . s:id_pat . '\.md\%(#[^)]*\)\=)/'
@@ -2885,7 +2901,8 @@ function! the_note#syntax() abort
   syntax match TheNoteLinkOpen /\[/ contained conceal
   execute 'syntax match TheNoteLinkTail /\](' . s:id_pat . '\.md\%(#[^)]*\)\=)/ contained conceal'
   " 取り込んだファイルのリンク [名前.html](attachments/…): 名前の _ や * を Markdown の強調と見なさない
-  syntax match TheNoteFile /!\=\[[^\]]*\](attachments\/[^)]*)/ contains=TheNoteLinkOpen,TheNoteFileTail containedin=ALL
+  syntax match TheNoteFile /!\@<!\[[^\]]*\](attachments\/[^)]*)/ contains=TheNoteLinkOpen,TheNoteFileTail containedin=ALL
+  syntax match TheNoteImage /!\[[^\]]*\](attachments\/[^)]*)/ containedin=ALL
   syntax match TheNoteFileTail /\](attachments\/[^)]*)/ contained conceal
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
@@ -2983,7 +3000,9 @@ function! the_note#file_links(text) abort
       if v:shell_error | return [] | endif
     endif
     let l:path = substitute('attachments/' . l:name, '[ ()#%]', '\=printf("%%%02X", char2nr(submatch(0)))', 'g')
-    call add(l:links, '[' . substitute(l:name, '[][]', '', 'g') . '](' . l:path . ')')
+    " 画像は ![](…)（Markdown の画像）。それ以外はふつうのリンク
+    let l:bang = l:path =~? '\.\(png\|jpe\=g\|gif\|webp\|bmp\|svg\|heic\|avif\)$' ? '!' : ''
+    call add(l:links, l:bang . '[' . substitute(l:name, '[][]', '', 'g') . '](' . l:path . ')')
   endfor
   return l:links
 endfunction
