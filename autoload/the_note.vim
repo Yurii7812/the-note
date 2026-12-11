@@ -1376,26 +1376,42 @@ function! s:create(title, parent, ...) abort
   return l:id
 endfunction
 
-" 開く。今のノートを「戻る」の履歴に積む（how='back'/'forward' は履歴を辿るとき）
+" 開く。移動元のノートと画面位置を履歴に積む。a:2 は同じノート内の移動も記録する指定
 function! s:open(id, ...) abort
   let l:how = a:0 ? a:1 : ''
   if &modified && expand('%:p') !=# ''
     silent update
   endif
   let l:cur = s:is_note(expand('%:p')) ? expand('%:t:r') : ''
-  execute 'edit' fnameescape(s:path(a:id))
-  if l:cur ==# '' || l:cur ==# a:id | return | endif
+  let l:entry = {'id': l:cur, 'view': winsaveview()}
+  if l:cur !=# a:id
+    execute 'edit' fnameescape(s:path(a:id))
+  elseif l:how ==# '' && !(a:0 > 1 && a:2)
+    return
+  endif
+  if l:cur ==# '' | return | endif
   let w:the_note_back = get(w:, 'the_note_back', [])
   let w:the_note_fwd = get(w:, 'the_note_fwd', [])
   if l:how ==# 'back'
-    call add(w:the_note_fwd, l:cur)
+    call add(w:the_note_fwd, l:entry)
   else
-    call add(w:the_note_back, l:cur)
+    call add(w:the_note_back, l:entry)
     if l:how ==# '' | let w:the_note_fwd = [] | endif
   endif
 endfunction
 
-" ⌫ 戻る / \. 戻るを戻す
+" 旧形式（IDのみ）の履歴も読めるようにする
+function! s:history_id(entry) abort
+  return type(a:entry) == v:t_dict ? a:entry.id : a:entry
+endfunction
+
+function! s:restore_history(entry) abort
+  if type(a:entry) == v:t_dict
+    call winrestview(a:entry.view)
+  endif
+endfunction
+
+" ⌫ 戻る / g. 進む
 function! the_note#go_back() abort
   call s:walk('the_note_back', 'back')
 endfunction
@@ -1406,14 +1422,17 @@ endfunction
 
 function! s:walk(var, how) abort
   let l:list = get(w:, a:var, [])
-  while !empty(l:list) && !filereadable(s:path(l:list[-1]))
+  while !empty(l:list) && !filereadable(s:path(s:history_id(l:list[-1])))
     call remove(l:list, -1)
   endwhile
   if empty(l:list)
     echo a:how ==# 'back' ? 'これより前はありません' : 'これより先はありません'
     return
   endif
-  call s:open(remove(l:list, -1), a:how)
+  let l:entry = l:list[-1]
+  call s:open(s:history_id(l:entry), a:how)
+  call remove(l:list, -1)
+  call s:restore_history(l:entry)
 endfunction
 
 " _ 直前のノートと往復
@@ -1423,7 +1442,9 @@ function! the_note#go_previous() abort
     echo '直前のノートはありません'
     return
   endif
-  call s:open(l:list[-1])
+  let l:entry = l:list[-1]
+  call s:open(s:history_id(l:entry), '', 1)
+  call s:restore_history(l:entry)
 endfunction
 
 " Tab / Shift+Tab 次の / 前のリンクへ
@@ -1975,7 +1996,7 @@ function! the_note#follow() abort
   if l:first ==# ''
     execute "normal! \<CR>"
   elseif filereadable(s:path(l:first))
-    call s:open(l:first)
+    call s:open(l:first, '', 1)
     if l:anchor !=# ''
       call s:goto_mark(l:anchor)
     elseif l:name !=# '' && l:name !=# s:title(l:first)
@@ -2409,7 +2430,7 @@ function! s:blocks_done(ctx, rows) abort
     return
   endif
   if l:act ==# 'go'
-    call s:open(l:id)
+    call s:open(l:id, '', l:kind ==# 'block')
     if l:kind ==# 'block'
       call cursor(max([1, min([l:k - s:yoff(), line('$')])]), 1)
       normal! zz
@@ -2535,7 +2556,7 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
   if a:ctx.purpose ==# 'open'
     if empty(l:rows) | return | endif
     let [l:kind, l:id, l:lnum] = l:rows[0]
-    call s:open(l:id)
+    call s:open(l:id, '', l:kind ==# 'mark' || l:kind ==# 'line')
     if l:kind ==# 'mark'
       call s:goto_mark(s:mark_text(get(s:read(l:id), str2nr(l:lnum) - 1, '')))
     elseif l:kind ==# 'line'
