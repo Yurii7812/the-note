@@ -447,7 +447,7 @@ call append(match(getline(1, '$'), '^$') + 1, ['自動保存の印*', '[子A改]
 doautocmd <nomodeline> InsertLeave
 call Ok(!&modified && index(Body(s:g1), '### 自動保存の印') >= 0, 'Esc で印を変換して保存')
 call Ok(Body(s:g1)[0:2] ==# ['---', 'type: group', '---'], '自動保存でも YAML を保存')
-call Ok(index(Body(s:a), '[G1 › 自動保存の印](' . s:g1 . '.md#自動保存の印)') >= 0, '自動保存でもバックリンクを更新（上の印まで遡る）: ' . string(Body(s:a)))
+call Ok(index(Body(s:a), '[自動保存の印](' . s:g1 . '.md)') >= 0, '自動保存でもバックリンクを更新（上の印まで遡る）: ' . string(Body(s:a)))
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:a . '.md')
 call append(match(getline(1, '$'), '^$') + 1, ['移動時の自動保存', ''])
 TheNoteIndex
@@ -560,7 +560,11 @@ let s:sl2 = readfile(g:the_note_dir . '/' . s:sid2 . '.md')
 call Ok(index(s:sl2, 'backlinks:') > 0, '古い形（記号あり）のリンクも印を指す: ' . string(s:sl2))
 let s:sl = readfile(g:the_note_dir . '/' . s:sid . '.md')
 let s:bi = index(s:sl, 'backlinks:')
-call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[印の話](' . s:sid . '.md#印の話)', 'ノート内リンクでも印にバックリンク（上の印に遡る）: ' . string(s:sl))
+call Ok(s:bi > 0 && s:sl[s:bi + 1] ==# '[印の話](' . s:sid . '.md)', 'ノート内リンクでも印にバックリンク（上の印に遡る）: ' . string(s:sl))
+execute 'edit! ' . fnameescape(g:the_note_dir . '/' . s:sid . '.md')
+call cursor(index(getline(1, '$'), '[印の話](' . s:sid . '.md)') + 1, 2)
+call the_note#follow()
+call Ok(getline('.') ==# '### 印の話', 'バックリンク [印](ID.md) の Enter で、その印へ: ' . getline('.'))
 TheNoteRebuild
 call Ok(readfile(g:the_note_dir . '/' . s:sid . '.md') ==# s:sl, '何度やっても同じ（自己バックリンクで増えない）')
 " 印の名前を手で変えたら、自分のノートと他のノートのリンクも新しい名前になる

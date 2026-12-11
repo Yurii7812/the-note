@@ -228,7 +228,9 @@ function! s:bid(e) abort
   return matchstr(a:e, '^[^#]*')
 endfunction
 
-" バックリンクの1行: [題 › 印](ID.md#印)（印が見つからなければ [題](ID.md)）
+" バックリンクの1行: [印](ID.md)（印が見つからなければ [題](ID.md)）。
+" 行き先に #印 を書かないのは、隠した文字も Vim の折り返しでは幅を取り、何もない段ができるから。
+" Enter で開くと、表示の印の所へ飛ぶ（the_note#follow）
 function! s:blink(e, ...) abort
   let l:id = s:bid(a:e)
   let l:key = strpart(a:e, len(l:id) + 1)
@@ -237,8 +239,7 @@ function! s:blink(e, ...) abort
     let l:t = s:mark_text(l:line)
     if l:t !=# '' && s:anchor_key(l:t) ==# l:key
       let l:name = substitute(l:t, '[][]', '', 'g')
-      " 同じノートの中なら、印の名前だけ。ほかのノートなら「題 › 印」
-      return '[' . (a:0 && a:1 ==# l:id ? '' : s:title(l:id) . ' › ') . l:name . '](' . l:id . '.md#' . l:key . ')'
+      return '[' . l:name . '](' . l:id . '.md)'
     endif
   endfor
   return s:link(l:id)
@@ -1643,14 +1644,15 @@ function! the_note#follow() abort
   let l:col = col('.') - 1
   let l:first = ''
   let l:anchor = ''
+  let l:name = ''
   let l:start = 0
   while 1
     let l:m = matchstrpos(l:line, s:link_pat, l:start)
     if l:m[1] < 0 | break | endif
     let l:ml = matchlist(l:m[0], s:link_pat)
-    if l:first ==# '' | let [l:first, l:anchor] = [l:ml[2], l:ml[3]] | endif
+    if l:first ==# '' | let [l:first, l:anchor, l:name] = [l:ml[2], l:ml[3], l:ml[1]] | endif
     if l:col >= l:m[1] && l:col < l:m[2]
-      let [l:first, l:anchor] = [l:ml[2], l:ml[3]]
+      let [l:first, l:anchor, l:name] = [l:ml[2], l:ml[3], l:ml[1]]
       break
     endif
     let l:start = l:m[2]
@@ -1659,7 +1661,12 @@ function! the_note#follow() abort
     execute "normal! \<CR>"
   elseif filereadable(s:path(l:first))
     call s:open(l:first)
-    if l:anchor !=# '' | call s:goto_mark(l:anchor) | endif
+    if l:anchor !=# ''
+      call s:goto_mark(l:anchor)
+    elseif l:name !=# '' && l:name !=# s:title(l:first)
+      " バックリンクの [印](ID.md): その印へ
+      call s:goto_mark(l:name)
+    endif
   else
     echohl WarningMsg | echo 'ノートがありません: ' . l:first | echohl None
   endif
