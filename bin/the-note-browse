@@ -329,6 +329,92 @@ def is_journal(n):
     return bool(n.yaml.get('diary'))
 
 
+def group_check(n):
+    """チェック付きグループ（隠れた YAML に check: on）"""
+    return n.is_group and n.yaml.get('check', '') in ('on', '1', 'true')
+
+
+def checked_of(n):
+    """チェック済みの印: グループの YAML checked: に JSON で持つ。ブロックそのものにはチェックを書かない。
+    キーは 'ノートID#ブロックのキー'（ノートそのものなら 'ノートID'）"""
+    try:
+        v = json.loads(n.yaml.get('checked', '[]'))
+        return set(v) if isinstance(v, list) else set()
+    except ValueError:
+        return set()
+
+
+def check_key(notes, i, line, kind):
+    if kind == 'note':
+        return i
+    n = notes.get(i)
+    b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
+    return f'{i}#{block_key(b)}' if b else ''
+
+
+def save_check(n, on=None, checked=None):
+    up = {}
+    if on is not None:
+        up['check'] = 'on' if on else 'off'
+    if checked is not None:
+        up['checked'] = json.dumps(sorted(checked), ensure_ascii=False)
+    n.set_yaml(up)
+
+
+def do_check(st, kind, i, line, pos):
+    """Ctrl+X。グループの行ならチェック機能の ON/OFF（チェックの履歴があれば y の確認）。
+    チェック付きグループの中なら、選んでいる行のチェックの入り切り。fzf の transform が出力の動作を実行する"""
+    s = load_state(st)
+    if s.get('special') != BLOCKS:
+        return
+    notes = tn.load(s['vault'])
+    stack = s.get('gstack') or []
+    cur = notes.get(stack[-1]) if stack and s.get('scope') == 'groups' else None
+    again = reload_actions(st, keep=False) + (f'+pos({pos})' if pos else '')
+    if kind == 'group' and i in notes and i != 'index':
+        g = notes[i]
+        if group_check(g) and checked_of(g):
+            import shlex
+            py = 'python3 -I ' + shlex.quote(os.path.realpath(__file__))
+            print(f'execute({py} confirm-off {shlex.quote(st)} {i})+{again}')
+            return
+        save_check(g, not group_check(g))
+        print(again)
+    elif cur and group_check(cur) and kind in ('block', 'note'):
+        key = check_key(notes, i, line, kind)
+        if not key:
+            return
+        done = checked_of(cur)
+        done.symmetric_difference_update({key})
+        save_check(cur, checked=done)
+        print(again)
+
+
+def do_confirm_off(st, gid):
+    """チェックを一度でも操作したグループのチェック機能を切る前の確認。y だけが実行。Enter・n・Esc はやめる"""
+    s = load_state(st)
+    notes = tn.load(s['vault'])
+    g = notes.get(gid)
+    if not g:
+        return
+    print(f'\n\x1b[33;1m「{g.title}」にはチェックの履歴があります。\x1b[0m')
+    print('チェック機能を切りますか？（チェックの状態は残り、また入れると戻ります）  y で実行 / それ以外でやめる: ', end='', flush=True)
+    import termios, tty
+    try:
+        fd = os.open('/dev/tty', os.O_RDONLY)
+    except OSError:
+        return
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        ch = os.read(fd, 8)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        os.close(fd)
+    if ch == b'y':
+        save_check(g, False)
+
+
 def inner_pref():
     """ノート内ブロックを検索の対象にするか（gs / gl / gc 共通。最初は OFF）"""
     return bool(load_prefs().get('inner', False))
@@ -520,19 +606,31 @@ def block_rows(s, q, notes):
         g = notes.get(c)
         if g and g.is_group and (not (pos or neg) or hit(g.title, pos, neg)):
             cnt = len(ch.get(c, [])) + len(group_marks(notes, c))
-            out.append(('group', c, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{cnt}{OFF}'))
+            box = f'{GRN}☑{OFF} ' if group_check(g) else ''
+            out.append(('group', c, 1, f'{box}{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{cnt}{OFF}'))
     if cur == 'index':
         return out
+    cg = notes.get(cur)
+    boxes = group_check(cg) if cg else False
+    done = checked_of(cg) if boxes else set()
+
+    def boxed(kind, n, b, item):
+        if not boxes:
+            return item
+        key = n.id if kind == 'note' else f'{n.id}#{block_key(b)}'
+        return (f'{GRN}☑{OFF} ' if key in done else f'{DIM}☐{OFF} ') + item
+
     for n, b in group_blocks(notes, cur):
         if not (pos or neg) or block_hit(n, b, False, pos, neg):
-            out.append(('block', n.id, b['k'], block_item(n, b, pos, True)))
+            out.append(('block', n.id, b['k'], boxed('block', n, b, block_item(n, b, pos, True))))
     for c in sorted(ch.get(cur, []), reverse=True):
         n = notes.get(c)
         if n and not n.is_group:
             if inner or is_journal(n):
-                out += block_rows_of(n, pos, neg, True)
+                out += [(k, i, ln, boxed('block', n, next((b for b in blocks_of(n) if b['k'] == ln), None), it)
+                         if boxes else it) for k, i, ln, it in block_rows_of(n, pos, neg, True)]
             elif not (pos or neg) or hit('\n'.join([n.title] + n.lines), pos, neg):
-                out.append(('note', n.id, 1, note_item(n, pos)))
+                out.append(('note', n.id, 1, boxed('note', n, None, note_item(n, pos))))
     return out
 
 
@@ -751,7 +849,7 @@ def do_header(s):
         unc = '  ｜ 未分類だけ' if s.get('unc') else ''
         enter = {'go': 'その場所へ', 'link': 'リンクを入れる', 'group': 'グループに入れる'}.get(s.get('act'), '')
         keys = [f'Enter … {enter}', '→ … 中へ（分ける）', '← … 戻る', 'Ctrl+R … 名前', 'Tab … このノート → 全体 → グループ → ノート',
-                'Ctrl+O … ノート内ブロック ON ⇔ OFF']
+                'Ctrl+O … ノート内ブロック ON ⇔ OFF', 'Ctrl+X … チェック（グループの上: 機能の ON ⇔ OFF）']
         if s.get('act') == 'group':
             keys.append('S-Tab … 未分類だけ ⇔ 全部')
         keys.append('Ctrl+T … 続けて ⇔ 1回で')
@@ -865,9 +963,11 @@ def do_op(s, a):
         s['result'] = {'op': a[1], 'ids': sel, 'q': a[3] if len(a) > 3 else '', 'scope': s['scope']}
 
 
-def reload_actions(st):
+def reload_actions(st, keep=True):
     import shlex
     py = 'python3 -I ' + shlex.quote(os.path.realpath(__file__))
+    if not keep:   # 検索の文字は消さずに、一覧と上の行だけ作り直す
+        return f"reload({py} list {shlex.quote(st)} {{q}})+transform-header({py} header {shlex.quote(st)})"
     return f"clear-query+reload({py} list {shlex.quote(st)} '')+transform-header({py} header {shlex.quote(st)})"
 
 
@@ -1320,6 +1420,10 @@ def main():
     a = sys.argv[1:]
     if a and a[0] == 'org':
         return do_org(a[1:])
+    if a and a[0] == 'check':
+        return do_check(a[1], a[2], a[3], a[4], a[5] if len(a) > 5 else '')
+    if a and a[0] == 'confirm-off':
+        return do_confirm_off(a[1], a[2])
     cmd, st = a[0], a[1]
     if cmd == 'init':
         pr = load_prefs()

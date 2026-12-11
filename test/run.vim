@@ -573,6 +573,35 @@ call the_note#browse_done({'purpose': 'groupadd', 'buf': bufnr('%'), 'note_id': 
 call Ok(index(Body('20000202000002'), '[G1](' . s:g1 . '.md)') >= 0 && index(Body(s:g1), '[添付の資料](20000202000002.md)') >= 0, 'gc: ノートをグループに入れる（ノートの親にする）: ' . string(Body('20000202000002')))
 silent! %bwipeout!
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:bid . '.md')
+" チェック付きグループ（Ctrl+X）: グループの上で機能の ON/OFF、中ではチェックの入り切り。本文には書かない
+let s:cs = tempname()
+call BState(s:cs, {'scope': 'groups', 'gstack': [], 'act': 'group', 'self': ''})
+call Ok(system(s:py . ' check ' . shellescape(s:cs) . ' group ' . s:g1 . ' 1 2') =~# 'reload', 'Ctrl+X: グループの上でチェック機能 ON')
+call Ok(join(Body(s:g1)[0:5], "\n") =~# 'check: on', 'グループの YAML に check: on: ' . string(Body(s:g1)[0:5]))
+TheNoteRebuild
+call Ok(join(Body(s:g1)[0:5], "\n") =~# 'check: on', '整えても check: on は残る')
+call BState(s:cs, {'scope': 'groups', 'gstack': [s:g1], 'act': 'group', 'self': ''})
+let s:cl = BList(s:cs, '')
+let s:bi = match(s:cl, '^block')
+call Ok(s:bi >= 0 && s:cl[s:bi] =~# '☐', 'チェック付きグループの中は ☐ が付く: ' . string(s:cl)[0:200])
+let s:f = split(s:cl[s:bi], "\t")
+call Ok(system(s:py . ' check ' . shellescape(s:cs) . ' block ' . s:f[1] . ' ' . s:f[2] . ' 2') =~# 'pos(2)', 'Ctrl+X: 中ではチェックの入り切り（位置は変えない）')
+call Ok(BList(s:cs, '')[s:bi] =~# '☑' && join(Body(s:g1)[0:5], "\n") =~# 'checked:', 'チェックすると ☑: ' . string(Body(s:g1)[0:5]))
+call Ok(index(Body(s:f[1]), '☑') < 0 && join(Body(s:f[1]), '') !~# '☑', '本文にはチェックを書かない')
+call BState(s:cs, {'scope': 'groups', 'gstack': [], 'act': 'group', 'self': ''})
+call Ok(system(s:py . ' check ' . shellescape(s:cs) . ' group ' . s:g1 . ' 1 2') =~# 'execute(.*confirm-off', 'チェックの履歴があれば、切る前に確認（y）')
+call system(s:py . ' act ' . shellescape(s:cs) . ' cont')
+call system(s:py . ' act ' . shellescape(s:cs) . ' cont')
+call delete(s:cs)
+" 同じノートの中のリンクで移動しても、Backspace で元の位置に戻る
+call writefile(['# 戻る試験', '', '### 目的地', '', '本文1', '本文2', '', '[目的地へ](20000101000093.md#目的地)'], g:the_note_dir . '/20000101000093.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000093.md')
+call cursor(8, 3)
+call the_note#follow()
+call Ok(the_note#gl('.') ==# '### 目的地', '同じノートのリンクで移動')
+call the_note#go_back()
+call Ok(line('.') == 8, 'Backspace で元の行に戻る: ' . line('.'))
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:bid . '.md')
 " 分ける: 選んだ行の上に ---
 let s:k = index(the_note#lines(), '二つ目の続き') + 1
 call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {}}, '', [['split', s:bid, s:k]])
