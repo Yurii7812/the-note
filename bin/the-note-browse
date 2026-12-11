@@ -311,12 +311,106 @@ def group_rows(s, q, notes, pos, neg, query):
     return out
 
 
+UNNAMED = re.compile(r'^\(\d+\)$')
+SPOTS = ('spotlink', 'spotgroup', 'spotopen', 'review')
+
+
+def body_range(n):
+    end = tn.tail_start(n.lines)
+    start = n.head[1] if n.head != (0, 0) else next(
+        (k + 1 for k in range(n.ylen, end) if n.lines[k].startswith('# ')), n.ylen)
+    return start, end
+
+
+def body_line_rows(n):
+    """本文の行（印・印の下の関係・空行は除く）: [(行番号 1 から, 文)]"""
+    start, end = body_range(n)
+    out = []
+    k = start
+    while k < end:
+        l = n.lines[k]
+        if tn.MARK.match(l):
+            k = tn.meta_end(n.lines, k) + 1   # 印と、その下の関係の行は除く
+            continue
+        if l.strip() and not l.startswith('# '):
+            out.append((k + 1, l))
+        k += 1
+    return out
+
+
+def spot_rows(s, q, notes):
+    """gl / gc / gr の一覧。Tab: 印 ⇔ 本文の行（gr は 名前なし ⇔ 未分類 ⇔ 全部）。S-Tab: このノート ⇔ 全部"""
+    pos, neg = terms(q)
+    query = bool(pos or neg)
+    me = s.get('self', '')
+    every = s.get('spot_all') or me not in notes or notes[me].is_group
+    if every:
+        ns = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
+        if me in notes and not notes[me].is_group:
+            ns.remove(notes[me])
+            ns.insert(0, notes[me])
+    else:
+        ns = [notes[me]]
+    out = []
+    review = s.get('special') == 'review'
+    if (review and s.get('review', 'lines') != 'lines') or (not review and s.get('spot_mode', 'mark') == 'mark'):
+        mgroups = relations(notes)[0] if review else {}
+        filt = s.get('review', 'unnamed') if review else 'all'
+        ranked = []
+        for n in ns:
+            for k, t, body in marks_of(n):
+                if filt == 'unnamed' and not UNNAMED.match(t):
+                    continue
+                if filt == 'ungrouped' and mgroups.get((n.id, tn.anchor_key(t))):
+                    continue
+                if query and not hit(t + '\n' + body, pos, neg):
+                    continue
+                where = f'  {DIM}{n.title}{OFF}' if every else ''
+                ranked.append((0 if query and hit(t, pos, neg) else 1, ('mark', n.id, k, f'・{hl(t, pos)}{where}')))
+        return [r for _, r in sorted(ranked, key=lambda x: x[0])] if query else [r for _, r in ranked]
+    if every and not query:
+        return []
+    for n in ns:
+        got = 0
+        for k, l in body_line_rows(n):
+            if query and not hit(l, pos, neg):
+                continue
+            where = f'{DIM}{n.title}{OFF}  ' if every else ''
+            out.append(('line', n.id, k, f'{where}│ {hl(l.strip()[:160], pos)}'))
+            got += 1
+            if every and got >= 5:
+                break
+        if len(out) >= 400:
+            break
+    return out
+
+
+def spot_focus(s, rs):
+    """このノートで開いたとき: カーソルを持つ印（カーソルより上で一番近い印）/ カーソルの行に合わせる"""
+    cur = int(s.get('cur') or 0)
+    me = s.get('self', '')
+    best = None
+    for j, r in enumerate(rs):
+        if r[1] != me:
+            continue
+        k = int(r[2])
+        if r[0] == 'mark' and k <= cur:
+            best = j
+        elif r[0] == 'line' and k <= cur:
+            best = j
+    if best is None:
+        best = next((j for j, r in enumerate(rs) if r[1] == me), None)
+    return best
+
+
 def rows(s, q, notes=None):
     """一覧の行 [(種類, ID, 行, 表示)]。ノートの題が上、その下にそのノートの印"""
     notes = notes or tn.load(s['vault'])
     pos, neg = terms(q)
     query = bool(pos or neg)
     special = s.get('special')
+    if special in SPOTS:
+        return spot_rows(s, q, notes)
     if special in GROUP_SPECIALS:
         return group_rows(s, q, notes, pos, neg, query)
     if special == 'ownmarks':
@@ -463,6 +557,26 @@ def path_of(notes, s):
 
 
 def do_header(s):
+    if s.get('special') in SPOTS:
+        notes = tn.load(s['vault'])
+        me = s.get('self', '')
+        every = s.get('spot_all') or me not in notes or notes[me].is_group
+        where = '全部のノート' if every else (notes[me].title if me in notes else me)
+        if s['special'] == 'review':
+            r = s.get('review', 'lines')
+            view = {'lines': '本文の行', 'unnamed': '名前のない (n)', 'ungrouped': 'グループに入っていない印', 'all': '全部の印'}[r]
+            keys = 'Enter … (n) を付ける   Ctrl+R … 名前を打って印を付ける' if r == 'lines' else 'Enter … 名前を付ける・変える   Ctrl+G … グループへ'
+            hint = '  ← 文字を打って検索' if every and r == 'lines' else ''
+            print(f'{BLD}整理{OFF}  ｜ {BLD}{view}{OFF}  ｜ {where}{hint}\n'
+                  f'{DIM}{keys}   Tab … 本文 → 名前なし → 未分類 → 全部の印   S-Tab … このノート ⇔ 全部{OFF}')
+            return
+        line = ('（Enter … 名前を打って、その行に印を付ける）' if s['special'] == 'spotgroup'
+                else '（Enter … その行へ）' if s['special'] == 'spotopen'
+                else '（Enter … その行に (n) を付ける   Ctrl+R … 名前を打って印を付ける）')
+        view = '印' if s.get('spot_mode', 'mark') == 'mark' else '本文の行' + line
+        hint = '  ← 文字を打って検索' if every and s.get('spot_mode') == 'line' else ''
+        print(f'{BLD}{view}{OFF}  ｜ {where}{hint}\n{DIM}Tab … 印 ⇔ 本文   S-Tab … このノート ⇔ 全部{OFF}')
+        return
     if s.get('special') in GROUP_SPECIALS:
         notes = tn.load(s['vault'])
         sc = s['scope'] if s['scope'] in notes and notes[s['scope']].is_group else 'index'
@@ -496,6 +610,18 @@ def do_header(s):
 def do_act(s, a, arg):
     notes = tn.load(s['vault'])
     s['focus'] = None
+    if a == 'spotmode':
+        if s.get('special') == 'review':
+            order = ['lines', 'unnamed', 'ungrouped', 'all']
+            s['review'] = order[(order.index(s.get('review', 'lines')) + 1) % len(order)]
+        else:
+            s['spot_mode'] = 'line' if s.get('spot_mode', 'mark') == 'mark' else 'mark'
+        s['spot_focus'] = True
+        return
+    if a == 'spotscope':
+        s['spot_all'] = not s.get('spot_all')
+        s['spot_focus'] = True
+        return
     if a == 'mode':
         s['mode'] = 2 if s['mode'] == 0 else 0
         s['rel'] = False
@@ -591,6 +717,14 @@ def do_key(s, st, name, kind='', i='', q=''):
 
 def do_focus(s, st):
     """上へ出たあと、出てきた行にカーソルを置く（fzf の pos）"""
+    if s.get('special') in SPOTS:
+        if s.get('spot_focus'):
+            s['spot_focus'] = False
+            j = spot_focus(s, rows(s, ''))
+            if j is not None:
+                print(f'pos({j + 1})')
+            save_state(st, s)
+        return
     f = s.get('focus')
     if not f:
         return
@@ -973,7 +1107,9 @@ def main():
         save_state(st, {'vault': a[2], 'scope': a[3], 'mode': int(a[4]) if fixed else pr.get('mode', 2),
                         'deep': (a[5] == '1') if a[5] != '-' else pr.get('deep', False), 'fixed': fixed,
                         'multi': len(a) > 6 and a[6] == '1', 'stack': [], 'focus': None,
-                        'self': a[7] if len(a) > 7 else '', 'special': a[8] if len(a) > 8 else '', 'sel': [], 'op': '', 'result': None, 'rel': (not fixed) and pr.get('rel', False)})
+                        'self': a[7] if len(a) > 7 else '', 'special': a[8] if len(a) > 8 else '', 'sel': [], 'op': '', 'result': None, 'rel': (not fixed) and pr.get('rel', False),
+                        'cur': a[9] if len(a) > 9 else '0', 'spot_mode': 'mark', 'spot_all': len(a) > 11 and a[11] == '1', 'spot_focus': True,
+                        'review': a[10] if len(a) > 10 and a[10] else 'lines'})
         return
     s = load_state(st)
     if cmd == 'list':
