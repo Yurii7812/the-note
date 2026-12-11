@@ -1043,7 +1043,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
-  nnoremap <buffer><silent> zw        :call the_note#write_at_end()<CR>
+  nnoremap <buffer><silent> gw        :call the_note#write_at_end()<CR>
   " ノート操作は g で統一（Leader キーは使わない）。
   nnoremap <buffer><silent> gn :call the_note#new_note()<CR>
   xnoremap <buffer><silent> gn :<C-u>call the_note#new_from_selection()<CR>
@@ -1051,8 +1051,9 @@ function! the_note#setup() abort
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
   nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
-  " g-: ノートの最後に --- を入れて書き始める。入力中 Ctrl+L: 今のブロックのすぐ後ろに新しいブロック
+  " g- / Ctrl+J: ノートの最後に --- を入れて書き始める。入力中 Ctrl+L: 押した行の下で分ける
   nnoremap <buffer><silent> g- :call the_note#divider_end()<CR>
+  nnoremap <buffer><silent> <C-j> :call the_note#divider_end()<CR>
   inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
   nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
@@ -1104,9 +1105,9 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g-', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L (挿入)', '今のブロックのすぐ後ろに新しいブロックを差し込んで書き始める'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L (挿入)', '押した行の下で分ける（空行・---・空行を入れて、その下で書く）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
-        \ ['編集・表示', [['zw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存してリンク）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -2288,21 +2289,16 @@ function! the_note#blocks(act, ...) abort
 endfunction
 
 " ga  カーソルのあるブロックに名前を付ける・変える（ブロックのどこからでも）
-" 入力中 Ctrl+L: 今のブロックのすぐ後ろに新しいブロックを差し込み、そこで書き始める
-" （下にある --- のさらに下に --- を作り、その間へ。下に --- が無ければノートの最後に足す）
+" 入力中 Ctrl+L: 押した行の下で分ける（空行・---・空行を入れ、--- の下の空行で書き始める）
 function! the_note#divider() abort
-  let l:lines = s:lines()
-  let l:d = s:down_start(l:lines)
-  let l:end = l:d < 0 ? len(l:lines) : l:d
-  let l:m = line('.')
-  while l:m <= l:end && getline(l:m) !=# '---'
-    let l:m += 1
-  endwhile
-  if l:m > l:end
-    return the_note#divider_end()
+  let l:n = line('.')
+  let l:new = (getline(l:n) =~# '^\s*$' ? [] : ['']) + ['---']
+  " すぐ下がもう空行なら、その空行を使う
+  if l:n == line('$') || getline(l:n + 1) !~# '^\s*$'
+    call add(l:new, '')
   endif
-  call append(l:m, ['', '', '', '---'])
-  call cursor(l:m + 2, 1)
+  call append(l:n, l:new)
+  call cursor(l:n + len(l:new) + (l:new[-1] ==# '---' ? 1 : 0), 1)
   if mode() !~# '^[iR]' | startinsert | endif
 endfunction
 
@@ -2993,7 +2989,7 @@ function! the_note#syntax() abort
   execute 'syntax match TheNoteLinkTail /\](' . s:id_pat . '\.md\%(#[^)]*\)\=)/ contained conceal'
   " 取り込んだファイルのリンク [名前.html](attachments/…): 名前の _ や * を Markdown の強調と見なさない
   syntax match TheNoteFile /!\@<!\[[^\]]*\](attachments\/[^)]*)/ contains=TheNoteLinkOpen,TheNoteFileTail containedin=ALL
-  syntax match TheNoteImage /!\[[^\]]*\](attachments\/[^)]*)/ containedin=ALL
+  syntax match TheNoteImage /!\[[^\]]*\](attachments\/[^)]*)\|<img\s[^>]*>/ containedin=ALL
   syntax match TheNoteFileTail /\](attachments\/[^)]*)/ contained conceal
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
@@ -3011,7 +3007,7 @@ augroup END
 
 " ---------------------------------------------------------------- gs 本文の全文検索
 
-" ---------------------------------------------------------------- zw 本文の一番下から書く
+" ---------------------------------------------------------------- gw 本文の一番下から書く
 
 function! the_note#write_at_end() abort
   let l:lines = s:lines()
@@ -3058,7 +3054,53 @@ function! s:paste_image() abort
     call delete(l:dir . '/' . l:name)
     return ''
   endif
-  return '![画像](attachments/' . l:name . ')'
+  return s:img_tag('attachments/' . l:name)
+endfunction
+
+" 画像は HTML の <img> で、幅を 50% にして書く
+function! s:img_tag(path) abort
+  return '<img src="' . a:path . '" width="50%">'
+endfunction
+
+let s:img_ext = '\.\%(png\|jpe\=g\|gif\|webp\|bmp\|svg\|heic\|avif\)'
+
+" クリップボードに画像そのものが無いとき: ブラウザの「画像をコピー」が HTML の <img> や画像の URL だけを
+" 渡すことがある。その画像をネットから落として attachments/ に保存し、<img> を返す（無ければ ''）
+function! s:paste_image_url() abort
+  if !executable('curl') || !executable('wl-paste') | return '' | endif
+  let l:types = systemlist('wl-paste --list-types 2>/dev/null')
+  let l:url = ''
+  if index(l:types, 'text/html') >= 0
+    let l:url = matchstr(system('wl-paste --type text/html 2>/dev/null'), '<img\_[^>]\{-}\<src="\zshttps\=://[^"]\+')
+  endif
+  if l:url ==# ''
+    let l:t = trim(system('wl-paste --no-newline 2>/dev/null'))
+    if l:t =~# '^https\=://\S\+$' && l:t =~? s:img_ext . '\%([?#].*\)\=$'
+      let l:url = l:t
+    endif
+  endif
+  if l:url ==# '' | return '' | endif
+  let l:url = substitute(l:url, '&amp;', '\&', 'g')
+  let l:dir = s:dir() . '/attachments'
+  call mkdir(l:dir, 'p')
+  let l:base = fnamemodify(substitute(l:url, '[?#].*', '', ''), ':t')
+  let l:ext = tolower(matchstr(l:base, '\c' . s:img_ext . '$'))
+  let l:name = strftime('%Y%m%d%H%M%S') . l:ext
+  let l:tmp = l:dir . '/.' . l:name . '.part'
+  echo '画像を取ってきています…'
+  call system('curl -fsSL --max-time 30 -o ' . shellescape(l:tmp) . ' ' . shellescape(l:url))
+  let l:mime = executable('file') ? trim(system('file -b --mime-type ' . shellescape(l:tmp))) : 'image/'
+  if getfsize(l:tmp) <= 0 || l:mime !~# '^image/'
+    call delete(l:tmp)
+    echohl WarningMsg | echo '画像を取ってこられませんでした: ' . l:url | echohl None
+    return ''
+  endif
+  if l:ext ==# ''
+    let l:e = substitute(matchstr(l:mime, 'image/\zs[a-z0-9]\+'), '^jpeg$', 'jpg', '')
+    let l:name .= '.' . (l:e ==# '' ? 'png' : l:e)
+  endif
+  call rename(l:tmp, l:dir . '/' . l:name)
+  return s:img_tag('attachments/' . l:name)
 endfunction
 
 " コピー（またはドラッグ）したファイルのパス・file:// を、vault の attachments/ に取り込んでリンクの行にする。
@@ -3091,18 +3133,23 @@ function! the_note#file_links(text) abort
       if v:shell_error | return [] | endif
     endif
     let l:path = substitute('attachments/' . l:name, '[ ()#%]', '\=printf("%%%02X", char2nr(submatch(0)))', 'g')
-    " 画像は ![](…)（Markdown の画像）。それ以外はふつうのリンク
-    let l:bang = l:path =~? '\.\(png\|jpe\=g\|gif\|webp\|bmp\|svg\|heic\|avif\)$' ? '!' : ''
-    call add(l:links, l:bang . '[' . substitute(l:name, '[][]', '', 'g') . '](' . l:path . ')')
+    " 画像は <img>（幅 50%）。それ以外はふつうのリンク
+    if l:path =~? s:img_ext . '$'
+      call add(l:links, s:img_tag(l:path))
+    else
+      call add(l:links, '[' . substitute(l:name, '[][]', '', 'g') . '](' . l:path . ')')
+    endif
   endfor
   return l:links
 endfunction
 
 function! the_note#paste_clipboard(how) abort
   let l:img = s:paste_image()
+  if l:img ==# '' | let l:img = s:paste_image_url() | endif
   if l:img !=# ''
+    " 画像は 1 行として入れる（文の途中に入らない）
     let l:save = [getreg('z'), getregtype('z')]
-    call setreg('z', l:img, 'v')
+    call setreg('z', l:img . "\n", 'V')
     execute 'normal! "z' . a:how
     call setreg('z', l:save[0], l:save[1])
     echo '画像を保存しました: ' . l:img

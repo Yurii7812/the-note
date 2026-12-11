@@ -127,7 +127,7 @@ TheNoteDiary
 call Ok(Body(s:group)[4:5] ==# ['up:', '[index](index.md)'], '古い日記を index の下に: ' . string(Body(s:group)))
 call Ok(index(Body('index'), '[日記](' . s:group . '.md)') > 0, 'index の down に日記: ' . string(Body('index')))
 
-" 8f. 番号・未所属・全文検索・zw・mx・Enter・zl・スワップなし
+" 8f. 番号・未所属・全文検索・gw・mx・Enter・zl・スワップなし
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call Ok(!&swapfile, 'スワップを作らない')
 execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
@@ -139,7 +139,7 @@ call Ok(len(s:rg) == 1, '全文検索の rg: ' . string(s:rg))
 call the_note#write_at_end()
 stopinsert
 let s:dl = the_note#lines()
-call Ok(line('.') == len(s:dl) && s:dl[-2] ==# '' && s:dl[-3] !=# '', 'zw: ' . line('.') . ' ' . string(s:dl))
+call Ok(line('.') == len(s:dl) && s:dl[-2] ==# '' && s:dl[-3] !=# '', 'gw: ' . line('.') . ' ' . string(s:dl))
 call setline('.', '')
 write
 
@@ -553,22 +553,26 @@ call Ok(index(the_note#lines(), '### 名前C') >= 0 && join(readfile(g:the_note_
 TheNoteIndex
 call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': ''}, '', [['block', s:bid, index(Body(s:bid), '### 名前C') + 1]])
 call Ok(expand('%:t:r') ==# s:bid && the_note#gl('.') ==# '### 名前C', 'gs: ブロックへ移動: ' . the_note#gl('.'))
-" Ctrl+L: 今のブロックのすぐ後ろに新しいブロック。g-: ノートの最後に ---
-call writefile(['# 区切り', '', '一行目', '二行目', '', '---', '', '次の話'], g:the_note_dir . '/20000101000095.md')
+" Ctrl+L: 押した行の下で分ける。g-: ノートの最後に ---
+call writefile(['# 区切り', '', '文A', '文B', '', '---', '', '次の話'], g:the_note_dir . '/20000101000095.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000095.md')
 call cursor(3, 1)
 call the_note#divider()
-call Ok(the_note#lines() == ['# 区切り', '', '一行目', '二行目', '', '---', '', '', '', '---', '', '次の話'] && line('.') == 8, 'Ctrl+L: ブロックのすぐ後ろ: ' . string(the_note#lines()) . line('.'))
+call Ok(the_note#lines() == ['# 区切り', '', '文A', '', '---', '', '文B', '', '---', '', '次の話'] && line('.') == 6, 'Ctrl+L: 押した行の下で分ける: ' . string(the_note#lines()) . line('.'))
+stopinsert
+call cursor(7, 1)
+call the_note#divider()
+call Ok(the_note#lines()[6:10] == ['文B', '', '---', '', '---'] || the_note#lines()[6:9] == ['文B', '', '---', ''], 'Ctrl+L: 下が空行なら重ねない: ' . string(the_note#lines()))
+stopinsert
+call writefile(['# 区切り2', '', '文A', '文B'], g:the_note_dir . '/20000101000094.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000094.md')
+call cursor(4, 1)
+call the_note#divider()
+call Ok(the_note#lines() == ['# 区切り2', '', '文A', '文B', '', '---', ''] && line('.') == 7, 'Ctrl+L: 最後の行で: ' . string(the_note#lines()) . line('.'))
 stopinsert
 call cursor(1, 1)
 call the_note#divider_end()
-call Ok(the_note#lines()[-5:] == ['次の話', '', '---', '', ''] && line('.') == len(the_note#lines()), 'g-: ノートの最後に ---: ' . string(the_note#lines()) . line('.'))
-stopinsert
-call writefile(['# 区切り2', '', 'A', '', '---', '', 'B', 'B2'], g:the_note_dir . '/20000101000094.md')
-execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000094.md')
-call cursor(7, 1)
-call the_note#divider()
-call Ok(the_note#lines() == ['# 区切り2', '', 'A', '', '---', '', 'B', 'B2', '', '---', '', ''] && line('.') == 12, 'Ctrl+L: 最後のブロックなら最後に: ' . string(the_note#lines()) . line('.'))
+call Ok(the_note#lines()[-5:] == ['文B', '', '---', '', ''] && line('.') == len(the_note#lines()), 'g-: ノートの最後に ---（最後が --- なら重ねない）: ' . string(the_note#lines()) . line('.'))
 stopinsert
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
 call writefile(['# 印の下', '', '### 印X', '', '本文X'], g:the_note_dir . '/20000101000096.md')
@@ -681,6 +685,8 @@ call Ok(s:fl ==# ['[教科書 稼ぎ方.html](attachments/教科書%20稼ぎ方.
 call Ok(filereadable(g:the_note_dir . '/attachments/教科書 稼ぎ方.html'), 'ファイルが vault に入る')
 call Ok(the_note#file_links('file://' . substitute(s:src, ' ', '%20', 'g')) ==# s:fl, 'file:// でも同じ')
 call Ok(the_note#file_links('/no/such/file.txt') ==# [], '無いファイルは変えない')
+call writefile(['x'], g:the_note_dir . '/../写真 1.png')
+call Ok(the_note#file_links(g:the_note_dir . '/../写真 1.png') ==# ['<img src="attachments/写真%201.png" width="50%">'], '画像は <img>（幅 50%）: ' . string(the_note#file_links(g:the_note_dir . '/../写真 1.png')))
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:sid . '.md')
 call append(line('$'), [s:src])
 write
