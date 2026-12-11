@@ -48,7 +48,7 @@ keys('gn', 1.5)                     # 子ノートを作り、カーソル行の
 keys('子の本文' + ESC, 1.8)        # Esc だけで即保存
 if not any('子の本文' in lines for _, lines in notes_by_title().values()):
     fail.append('Esc で即時保存されない')
-keys('nt新しい子' + CR)              # あとで題を付ける
+keys('gr新しい子' + CR)              # あとで題を付ける
 keys('gs', 1.2)                     # 探す画面（このノートから。Tab で全体）
 keys('\t', 1.0)
 keys('2026', 0.8)

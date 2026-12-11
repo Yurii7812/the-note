@@ -562,6 +562,13 @@ def block_rows_of(n, pos, neg, where, unc=None):
 
 
 def block_rows(s, q, notes):
+    if s.get('naming'):
+        n, b = naming_target(s)
+        return [('block', n.id, b['k'], block_item(n, b, [], True))] if b else []
+    return block_rows_main(s, q, notes)
+
+
+def block_rows_main(s, q, notes):
     """gs / gl / gc の一覧。Tab: このノート → 全体 → グループ。→ でブロックの中（分ける所を選ぶ）"""
     pos, neg = terms(q)
     me = s.get('self', '')
@@ -829,6 +836,20 @@ def fit(parts, share=0.55):
 
 
 def do_header(s):
+    if s.get('special') == BLOCKS and s.get('naming'):
+        nm = s['naming']
+        if nm['old']:
+            text = f'{BLD}名前を変える{OFF}  ｜ 今の名前: {nm["old"]}\n{DIM}' + fit(['Enter … 決める（リンクの # も直る）', 'Esc / ← … やめる']) + OFF
+        else:
+            text = f'{BLD}名前を付ける{OFF}\n{DIM}' + fit([f'Enter … 決める（何も打たずに Enter で「{nm["default"]}」）', 'Esc / ← … やめる']) + OFF
+        # いつもの説明と同じ行数にする（少ないと、fzf が上の方に前の説明を残して見える）
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            do_header(dict(s, naming=None))
+        pad = buf.getvalue().rstrip('\n').count('\n') - text.count('\n')
+        print('\n' * max(0, pad) + text)
+        return
     if s.get('special') == BLOCKS:
         notes = tn.load(s['vault'])
         act = ACTS.get(s.get('act'), '移動')
@@ -971,9 +992,81 @@ def reload_actions(st, keep=True):
     return f"clear-query+reload({py} list {shlex.quote(st)} '')+transform-header({py} header {shlex.quote(st)})"
 
 
+def default_name(line):
+    """名前の初期値: 最初の文（Vim の s:default_name と同じ）"""
+    t = tn.LINK.sub(lambda m: m.group(1), line)
+    t = re.sub(r'[][#*`|]', '', t).strip()
+    t = re.sub(r'^(?:[-+>]|\d+\.)\s+', '', t)
+    m = re.match(r'^.*?[。．！？!?]', t)
+    return (re.sub(r'[。．]$', '', m.group(0)) if m else t).strip()
+
+
+def fzf_arg(t):
+    """fzf の動作の引数を囲む記号（名前の中に無いもの）"""
+    for a, b in ('()', '[]', '{}', '<>', '~~', '!!', '@@', '##', '%%', '^^', '&&', '**', ';;', '//', '||'):
+        if a not in t and b not in t:
+            return a + t + b
+    return '()'
+
+
+def naming_target(s):
+    nm = s.get('naming')
+    if not nm:
+        return None, None
+    n = tn.load(s['vault']).get(nm['id'])
+    b = next((b for b in blocks_of(n) if b['k'] == nm['k']), None) if n else None
+    return n, b
+
+
+def start_naming(s, st, i, line, via):
+    """一覧の中で名前を付ける・変える（一覧は閉じない。入力欄が「名前>」になる）"""
+    n = tn.load(s['vault']).get(i)
+    b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
+    if not b:
+        return
+    first = b['lines'][0][1] if b['lines'] else ''
+    s['naming'] = {'id': i, 'k': int(line), 'via': via, 'old': b['name'], 'default': default_name(first)}
+    s['name'] = ''
+    save_state(st, s)
+    print('change-prompt(名前> )+' + reload_actions(st) + ('+change-query' + fzf_arg(b['name']) if b['name'] else ''))
+
+
+def stop_naming(s, st):
+    s['naming'] = None
+    s['name'] = ''
+    save_state(st, s)
+    print('change-prompt' + fzf_arg({'go': '移動> ', 'link': 'リンク> ', 'group': '分類> '}.get(s.get('act'), '> ')) + '+' + reload_actions(st))
+
+
 def do_block_key(s, st, name, kind, i, line):
-    """ブロックの画面の Enter / → / ←"""
+    """ブロックの画面の Enter / → / ← / Esc / Ctrl+R"""
     again = False
+    nm = s.get('naming')
+    if nm:
+        if name == 'enter':
+            q = re.sub(r'[][]', '', os.environ.get('FZF_QUERY', '')).strip()
+            to = q or ('' if nm['old'] else nm['default'])
+            if not to or to == nm['old']:
+                return stop_naming(s, st)
+            s['name'] = to
+            save_state(st, s)
+            print('accept')
+        elif name in ('esc', 'left'):
+            stop_naming(s, st)
+        return
+    if name == 'esc':
+        print('abort')
+        return
+    if name == 'ctrl-r':
+        if kind == 'block' and not s.get('split'):
+            start_naming(s, st, i, line, 'rename')
+        return
+    if name == 'enter' and kind == 'block' and s.get('act') in ('link', 'group') and not s.get('split'):
+        n = tn.load(s['vault']).get(i)
+        b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
+        if b and not b['name']:
+            start_naming(s, st, i, line, 'enter')
+            return
     if name == 'enter':
         if kind == 'group' and s.get('act') == 'group' and not s.get('split'):
             s.setdefault('gstack', []).append(i)

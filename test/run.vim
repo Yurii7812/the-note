@@ -48,7 +48,7 @@ call Ok(s:a !=# s:day, '\h で子へ移る')
 call Ok(the_note#gl(1) ==# '# 子A', '子の題')
 let s:dl = Body(s:day)
 call Ok(s:dl[index(s:dl, '本文の行') + 1] ==# '[子A](' . s:a . '.md)', '直下にリンク: ' . string(s:dl))
-call Ok(s:dl[6:7] ==# ['backlinks:', '[子A](' . s:a . '.md)'], '親のバックリンクに子: ' . string(s:dl))
+call Ok(index(s:dl, 'backlinks:') < 0, 'from: の子は親のバックリンクに出さない: ' . string(s:dl))
 
 " 3. 題を変えて保存 → 親の down の名前が追従
 call setline(1, '# 子A改')
@@ -61,7 +61,7 @@ execute 'edit' fnameescape(g:the_note_dir . '/' . s:day . '.md')
 call the_note#new_child(0, '子B')
 stopinsert
 let s:b = expand('%:t:r')
-call Ok(Body(s:day)[7:8] ==# ['[子B](' . s:b . '.md)', '[子A改](' . s:a . '.md)'], '\n の子は新しい順（バックリンク）: ' . string(Body(s:day)))
+call Ok(index(Body(s:day), '[子B](' . s:b . '.md)') < 0 && index(Body(s:day), 'backlinks:') < 0, '\n の子も親のバックリンクには出さない: ' . string(Body(s:day)))
 call deletebufline('%', 2, 3)
 write
 call Ok(Body(s:day)[-1] ==# '[子A改](' . s:a . '.md)', 'up を外す: ' . string(Body(s:day)))
@@ -71,7 +71,7 @@ execute 'edit' fnameescape(g:the_note_dir . '/' . s:a . '.md')
 call setline(3, '[x](' . s:b . '.md)')
 write
 call Ok(the_note#gl(3) ==# '[子B](' . s:b . '.md)', 'up の名前の追従: ' . the_note#gl(3))
-call Ok(Body(s:b)[-2:] ==# ['backlinks:', '[子A改](' . s:a . '.md)'], 'B のバックリンクに子: ' . string(Body(s:b)))
+call Ok(index(Body(s:b), 'backlinks:') < 0, 'B のバックリンクにも from: の子は出さない: ' . string(Body(s:b)))
 call Ok(index(Body(s:day), 'down:') < 0, '子がいなくなれば down: も消える: ' . string(Body(s:day)))
 
 " 6. バックリンク: 日記の本文に A へのリンクがある（up/down ではない）
@@ -126,7 +126,7 @@ call the_note#set_title('あとで付けた題')
 call Ok(the_note#gl(1) ==# '# あとで付けた題', 'set_title')
 let s:dl = Body(s:day)
 call Ok(s:dl[index(s:dl, '本文の行') + 1] ==# '[あとで付けた題](' . s:c . '.md)', '本文のリンクの名前: ' . string(s:dl))
-call Ok(s:dl[index(s:dl, 'backlinks:') + 1] ==# '[あとで付けた題](' . s:c . '.md)', 'バックリンクの名前と順: ' . string(s:dl))
+call Ok(index(s:dl, 'backlinks:') < 0, 'バックリンクに子は出ない: ' . string(s:dl))
 
 " 8e. index より前に作った「日記」は \d で index の下に入る
 call writefile(['---', 'type: group', '---', '# 日記', '', 'note:', '[' . strftime('%Y-%m-%d') . '](' . s:day . '.md)'], g:the_note_dir . '/' . s:group . '.md')
@@ -449,7 +449,7 @@ call writefile(['# 子B', '', 'down:', '[ゴミ](00000000000000.md)'], g:the_not
 bufdo set nomodified
 %bwipeout!
 TheNoteRebuild
-call Ok(Body(s:b)[-1] ==# '[子A改](' . s:a . '.md)', '作り直し: ' . string(Body(s:b)))
+call Ok(Body(s:b) ==# ['# 子B'], '作り直し（壊れた down は消え、from: の子は出さない）: ' . string(Body(s:b)))
 
 " 10. 自動保存でも YAML と保存フック（印の変換・バックリンク更新）を保つ
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
@@ -473,7 +473,7 @@ let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
 call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
 call delete(s:st)
 call Ok(maparg('gc', 'n') =~# "blocks('group')" && maparg('gl', 'n') =~# "blocks('link')" && maparg('gs', 'n') =~# 'browse_open', 'gs / gl / gc は同じブロックの一覧')
-call Ok(maparg('ga', 'n') =~# 'name_block' && maparg('gm', 'n') =~# 'open#current' && empty(maparg('gx', 'n')) && empty(maparg('gr', 'n')) && empty(maparg('go', 'n')), 'ga は名前・gm はアプリ・gx/gr/go は無い')
+call Ok(maparg('ga', 'n') =~# 'name_block' && maparg('gm', 'n') =~# 'open#current' && empty(maparg('gx', 'n')) && maparg('gr', 'n') =~# 'retitle' && empty(maparg('nt', 'n')) && empty(maparg('go', 'n')), 'ga は名前・gm はアプリ・gr は題・gx/go/nt は無い')
 " 11a. ブロック（--- で区切る）。名前はブロックの先頭の ### だけ
 let s:bid = '20000101000097'
 call writefile(['# ブロックの試験', '', '一つ目の文', '一つ目の続き', '', '---', '', '### 名前B', '', '二つ目の文', '二つ目の続き', '三行目', '', '---', '', '三つ目の文'], g:the_note_dir . '/' . s:bid . '.md')
@@ -523,13 +523,22 @@ call cursor(1, 1)
 call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid}, '', [['block', s:bid, index(the_note#lines(), '### 名前B') + 1]])
 call Ok(index(the_note#lines(), '[名前B](' . s:bid . '.md#名前b)') > 0, 'gl: 名前のあるブロックへのリンク: ' . string(the_note#lines()))
 " Ctrl+R: 名前を付ける（打った名前）。Esc ならやめる
-let g:the_note_ask = ['三つ目']
-call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'key': 'ctrl-r', 'state': {}}, '', [['block', s:bid, index(the_note#lines(), '三つ目の文') + 1]])
-call Ok(index(the_note#lines(), '### 三つ目') >= 0, 'Ctrl+R: 打った名前: ' . string(the_note#lines()))
+" Ctrl+R: 名前は一覧の中で打つ（state の naming と name で届く）
 let s:before = the_note#lines()
-let g:the_note_ask = [v:none]
-call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'key': 'ctrl-r', 'state': {}}, '', [['block', s:bid, 3]])
-call Ok(the_note#lines() == s:before, 'Ctrl+R で Esc なら何も変えない')
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {'naming': {'via': 'rename', 'old': '', 'id': s:bid}, 'name': '三つ目'}}, '', [['block', s:bid, index(the_note#lines(), '三つ目の文') + 1]])
+call Ok(index(the_note#lines(), '### 三つ目') >= 0 && len(the_note#lines()) == len(s:before) + 2, 'Ctrl+R: 打った名前（リンクは入れない）: ' . string(the_note#lines()))
+call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {'naming': {'via': 'rename', 'old': '三つ目', 'id': s:bid}, 'name': '三つ目改'}}, '', [['block', s:bid, index(the_note#lines(), '### 三つ目') + 1]])
+call Ok(index(the_note#lines(), '### 三つ目改') >= 0 && index(the_note#lines(), '### 三つ目') < 0, 'Ctrl+R: 名前を変える: ' . string(the_note#lines()))
+" 一覧の中の名前付け（Python 側）: Ctrl+R で入力欄が「名前>」に。一覧はそのブロックだけ。Enter で打った名前、Esc でやめる
+let s:ns2 = tempname()
+call BState(s:ns2, {'scope': 'note', 'self': s:bid})
+let s:r = system(s:py . ' key ' . shellescape(s:ns2) . ' ctrl-r block ' . s:bid . ' 3')
+call Ok(s:r =~# 'change-prompt(名前> )' && len(BList(s:ns2, 'なんでも')) == 1, 'Ctrl+R: 一覧の中で名前を打つ: ' . s:r)
+call Ok(system(s:py . ' header ' . shellescape(s:ns2)) =~# '名前を', '上の行も名前を付ける説明')
+call Ok(system(s:py . ' key ' . shellescape(s:ns2) . ' esc block ' . s:bid . ' 3') =~# 'change-prompt' && len(BList(s:ns2, '')) > 1, 'Esc で名前付けだけやめる')
+call system(s:py . ' key ' . shellescape(s:ns2) . ' ctrl-r block ' . s:bid . ' 3')
+call Ok(system('FZF_QUERY=新しい名 ' . s:py . ' key ' . shellescape(s:ns2) . ' enter block ' . s:bid . ' 3') =~# 'accept' && json_decode(join(readfile(s:ns2), '')).name ==# '新しい名', 'Enter で打った名前に決める')
+call delete(s:ns2)
 " gc で入れたあとも、グループの一覧に名前のないブロックが出る
 call the_note#add_mark_to_group(s:g1, s:bid, '一つ目の文')
 let s:st = tempname()

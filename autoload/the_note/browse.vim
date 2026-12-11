@@ -126,7 +126,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--bind=left:' . l:Key('left'),
         \ '--bind=tab:' . l:Act('scope'),
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
-        \ '--expect=ctrl-r']
+        \ '--bind=esc:' . l:Key('esc'), '--bind=ctrl-r:' . l:Key('ctrl-r')]
   call add(l:opts, '--bind=ctrl-t:' . l:Act('cont'))
   call add(l:opts, '--bind=ctrl-o:' . l:Act('inner'))
   call add(l:opts, '--bind=ctrl-x:transform(' . l:py . 'check ' . l:q . ' {1} {2} {3} $FZF_POS)')
@@ -183,10 +183,8 @@ function! s:done(ctx, status, tries) abort
   if a:status == 130 || empty(l:lines) | return | endif
   let l:key = ''
   if a:ctx.purpose ==# 'blocks'
-    " --expect: 2行目は押したキー（Enter なら空）
-    let l:key = get(l:lines, 1, '')
-    if len(l:lines) > 1 | call remove(l:lines, 1) | endif
-    let a:ctx.key = l:key
+    " 名前は一覧の中で付ける（ctx.state.naming と name）。押したキーの行は無い
+    let a:ctx.key = ''
   endif
   let l:rows = map(l:lines[1:], 'split(v:val, "\t")[0:2]')
   call the_note#browse_done(a:ctx, l:lines[0], filter(l:rows, 'len(v:val) == 3'))

@@ -684,13 +684,10 @@ function! s:render(lines, children, ...) abort
   let l:backs = a:0 && type(a:1) == v:t_list ? a:1 : s:backs_in(l:lines)
   " 親や子として出ているノートは、バックリンクに重ねて出さない
   let l:grp = s:lines_group(l:lines)
-  " グループの子は group:/note: に出るのでバックリンクに重ねない。ふつうのノートの子はバックリンクに出す
+  " グループの子は group:/note: に出るのでバックリンクに重ねない
   let l:rel = (l:grp ? a:children : []) + s:ups_in(l:lines)
   let l:backs = filter(copy(l:backs), 'index(l:rel, s:bid(v:val)) < 0')
-  if !l:grp
-    let l:have = map(copy(l:backs), 's:bid(v:val)')
-    let l:backs = filter(copy(a:children), 'index(l:have, v:val) < 0') + l:backs
-  endif
+  " ふつうのノートの子（from: で元を指すノート）はバックリンクに出さない（from: は子の側の見出し。2026-12-11）
   if !empty(s:up_range(l:lines))
     let l:ups = []
     for l:u in s:ups_in(l:lines)
@@ -1032,8 +1029,7 @@ function! the_note#setup() abort
   let b:the_note_mark_heads = s:mark_heads(s:lines())
   let b:the_note_marks = s:mark_texts(s:lines())
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
-  nnoremap <buffer><silent> nt        :call the_note#retitle(1)<CR>
-  nnoremap <buffer><silent> nT        :call the_note#retitle(0)<CR>
+  nnoremap <buffer><silent> gr        :call the_note#retitle(1)<CR>
   nnoremap <buffer><silent> <Tab>     :call the_note#jump_link(1)<CR>
   nnoremap <buffer><silent> <S-Tab>   :call the_note#jump_link(0)<CR>
   nnoremap <buffer><silent> <BS>      :call the_note#go_back()<CR>
@@ -1111,7 +1107,7 @@ function! the_note#help() abort
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
         \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
-        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を変える（nt は今の題を残して、nT は空から）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ → ノート ／ Ctrl+O ノート内ブロック ON ⇔ OFF ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ → ノート ／ Ctrl+O ノート内ブロック ON ⇔ OFF ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
         \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
@@ -1304,7 +1300,7 @@ function! s:retitle_links(id, old, new) abort
   endfor
 endfunction
 
-" nt: 空から題を入れる / nT: 今の題を残して直す
+" gr: 今の題を残して直す（retitle(0) は空から）
 function! the_note#retitle(keep) abort
   let l:id = expand('%:t:r')
   let l:cur = s:title_in(getline(1, 20), l:id)
@@ -2359,7 +2355,7 @@ function! the_note#divider() abort
   endif
   call append(l:n, l:new)
   call cursor(l:n + len(l:new) + (l:new[-1] ==# '---' ? 1 : 0), 1)
-  if mode() !~# '^[iR]' | startinsert | endif
+  " ノーマルモードならノーマルのまま、入力中なら入力のまま
 endfunction
 
 " g-: ノートの最後（本文の終わり。down: の前）に --- を入れて、その下で書き始める
@@ -2413,9 +2409,20 @@ function! s:blocks_done(ctx, rows) abort
   let l:act = a:ctx.act
   let l:st = extend(get(a:ctx, 'state', {}), {'focus_on': v:true})
   let l:more = {'visual': get(a:ctx, 'visual', 0)}
-  if get(a:ctx, 'key', '') ==# 'ctrl-r'
-    if l:kind ==# 'block' && bufnr('%') == a:ctx.buf
-      call s:block_name(l:id, l:k, 1)
+  " 名前は一覧の中で打ったもの（Ctrl+R、または名前の無いブロックで Enter）
+  let l:nm = get(l:st, 'naming', v:null)
+  let l:name = get(l:st, 'name', '')
+  let l:st.naming = v:null
+  let l:st.name = ''
+  if type(l:nm) == v:t_dict && get(l:nm, 'via', '') ==# 'rename'
+    if l:kind ==# 'block' && bufnr('%') == a:ctx.buf && l:name !=# ''
+      if l:nm.old !=# ''
+        if !s:rename_mark(l:id, l:k, l:name)
+          echohl WarningMsg | echo '名前を変えられませんでした（同じ名前のブロックがあるかもしれません）' | echohl None
+        endif
+      else
+        call s:put_mark(l:id, l:k, l:name)
+      endif
       let l:st.focus = {'id': l:id, 'line': l:k}
     endif
     call timer_start(10, {-> the_note#blocks(l:act, l:st, l:more)})
@@ -2480,14 +2487,15 @@ function! s:blocks_done(ctx, rows) abort
     let l:line = get(s:read(l:id), l:k - 1, '')
     let l:t = s:mark_text(l:line)
     let l:new = l:t ==# ''
-    if l:new | let l:t = s:ask_new_name(l:line) | endif
+    if l:new | let l:t = l:name !=# '' ? l:name : s:ask_new_name(l:line) | endif
     if l:t ==# '' | return | endif
     let l:st.focus = {'id': l:id, 'line': l:k}
     call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
           \ {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t, 'mark_k': l:new ? l:k : 0, 'then_blocks': l:st})
     return
   endif
-  let l:t = s:block_name(l:id, l:k, 0)
+  let l:t = l:name !=# '' && s:mark_text(get(s:read(l:id), l:k - 1, '')) ==# ''
+        \ ? s:put_mark(l:id, l:k, l:name) : s:block_name(l:id, l:k, 0)
   if l:t ==# '' | return | endif
   if get(a:ctx, 'visual', 0)
     let l:ln = s:sel.lnum + (s:shift.n > 0 && s:shift.at <= s:sel.lnum ? s:shift.n : 0)
