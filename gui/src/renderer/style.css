@@ -1,0 +1,34 @@
+[hidden] { display: none !important; }
+/* ダークが既定。body に light を付けるとライト（設定はあとで） */
+:root { --bg: #1e1f1c; --fg: #e6e8e4; --dim: #8f978f; --line: #434a44; --accent: #92b9a8; --link: #7fb2d9; --bar: #262825; }
+body.light {
+  & { --bg: #fbfaf7; --fg: #2d2c28; --dim: #8b8579; --line: #ddd7cc; --accent: #50786e; --link: #2f6fa3; --bar: #f1eee7; }
+}
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: "Noto Sans CJK JP", "Noto Sans JP", sans-serif; }
+body { display: flex; flex-direction: column; }
+#tools { display: flex; gap: 2px; padding: 4px 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#tools button { background: none; border: 0; color: var(--fg); font-size: 16px; padding: 4px 9px; border-radius: 5px; cursor: pointer; }
+#tools button:hover { background: var(--line); }
+#tools button[data-tool="split"] { margin-left: 18px; }
+#editor { flex: 1; overflow: hidden; }
+#editor .cm-editor { height: 100%; }
+#editor .cm-editor.cm-focused { outline: none; }
+#editor .cm-scroller { font-family: inherit; font-size: 16px; line-height: 1.75; }
+#editor .cm-content { max-width: 46em; margin: 0 auto; padding: 24px 28px 40vh; caret-color: var(--accent); }
+.cm-cursor { border-left-color: var(--accent) !important; }
+.cm-title { font-size: 1.6em; font-weight: 600; line-height: 1.5; }
+.cm-mark { font-weight: 600; font-size: 1.1em; color: var(--accent); }
+.cm-hr { color: var(--dim); }
+.cm-rule { display: inline-block; width: 100%; border-top: 1px solid var(--line); vertical-align: middle; }
+.cm-rel { color: var(--dim); font-size: .85em; line-height: 1.5; }
+.cm-rel-icon { color: var(--dim); }
+.cm-link { color: var(--link); cursor: pointer; }
+.cm-link:hover { text-decoration: underline; }
+.cm-link-raw { color: var(--dim); }
+.cm-img { display: block; margin: 4px 0; border-radius: 4px; }
+#ask { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--bar); border-top: 1px solid var(--line); }
+#ask label { color: var(--dim); font-size: 13px; white-space: nowrap; }
+#ask input { flex: 1; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; font: inherit; }
+#gmenu { position: fixed; right: 16px; bottom: 34px; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 13px; line-height: 1.8; }
+#gmenu kbd { display: inline-block; min-width: 1.4em; text-align: center; border: 1px solid var(--line); border-radius: 3px; margin-right: 6px; }
+#statusbar { padding: 2px 12px; font-size: 12px; color: var(--dim); background: var(--bar); border-top: 1px solid var(--line); }

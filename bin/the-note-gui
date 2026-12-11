@@ -1,0 +1,8 @@
+#!/bin/sh
+# the-note の GUI（Electron）を開く。ノートのフォルダは Vim 版と同じ。初回は部品を入れて組み立てる
+set -e
+dir=$(dirname "$(readlink -f "$0")")/../gui
+cd "$dir"
+[ -d node_modules ] || nice npm install --no-audit --no-fund
+nice node build.mjs
+exec npx electron . "$@"
