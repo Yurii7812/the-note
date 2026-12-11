@@ -35,7 +35,8 @@ case "${1:-}" in
     if [ -n "${THE_NOTE_SAVED:-}" ]; then
       if [ -n "$THE_NOTE_XDG_DATA_DIRS" ]; then XDG_DATA_DIRS=$THE_NOTE_XDG_DATA_DIRS; export XDG_DATA_DIRS; else unset XDG_DATA_DIRS; fi
       if [ -n "$THE_NOTE_XDG_STATE_HOME" ]; then XDG_STATE_HOME=$THE_NOTE_XDG_STATE_HOME; export XDG_STATE_HOME; else unset XDG_STATE_HOME; fi
-      unset THE_NOTE_SAVED THE_NOTE_XDG_DATA_DIRS THE_NOTE_XDG_STATE_HOME
+      if [ -n "${THE_NOTE_XDG_DATA_HOME:-}" ]; then XDG_DATA_HOME=$THE_NOTE_XDG_DATA_HOME; export XDG_DATA_HOME; else unset XDG_DATA_HOME; fi
+      unset THE_NOTE_SAVED THE_NOTE_XDG_DATA_DIRS THE_NOTE_XDG_STATE_HOME THE_NOTE_XDG_DATA_HOME
     fi
     [ $# -eq 0 ] && set -- -c TheNoteDiary
     exec vim -u "$DIR/vimrc" "$@" ;;
@@ -87,6 +88,16 @@ PROF
   XDG_DATA_DIRS="$DATA/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
   XDG_STATE_HOME="$DATA/state"
   rm -f "$XDG_STATE_HOME/konsolestaterc"
+  # ふだんの Konsole が Ctrl+V を「貼り付け」にしていると、Vim に届かない（画像だけのクリップボードは何も起きない）。
+  # the-note の窓だけ、貼り付けを Ctrl+Shift+V にした設定を使い、Ctrl+V は Vim（the-note の貼り付け）に渡す
+  ui="${XDG_DATA_HOME:-$HOME/.local/share}/kxmlgui5/konsole/sessionui.rc"
+  if [ -f "$ui" ] && grep -q 'name="edit_paste"[^>]*shortcut="[^"]*Ctrl+V[;"]' "$ui"; then
+    mkdir -p "$DATA/home/kxmlgui5/konsole"
+    sed 's/\(name="edit_paste"[^>]*shortcut="\)[^"]*"/\1Ctrl+Shift+V"/' "$ui" > "$DATA/home/kxmlgui5/konsole/sessionui.rc"
+    THE_NOTE_XDG_DATA_HOME=${XDG_DATA_HOME:-}
+    XDG_DATA_HOME="$DATA/home"
+    export THE_NOTE_XDG_DATA_HOME XDG_DATA_HOME
+  fi
   THE_NOTE_WINDOW=1
   export XDG_DATA_DIRS XDG_STATE_HOME THE_NOTE_WINDOW
   [ "$(get maximized 1)" = 1 ] && maximize

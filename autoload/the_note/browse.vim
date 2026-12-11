@@ -127,7 +127,9 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--bind=tab:' . l:Act('scope'),
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
         \ '--expect=ctrl-r']
-  if a:ctx.act ==# 'group' | call add(l:opts, '--bind=btab:' . l:Act('unc')) | endif
+  if a:ctx.act ==# 'group'
+    call extend(l:opts, ['--bind=btab:' . l:Act('unc'), '--bind=ctrl-t:' . l:Act('cont')])
+  endif
   let l:ready = tempname()
   call s:ready_bind(l:opts, l:ready)
   let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(a:out)

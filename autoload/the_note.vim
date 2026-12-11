@@ -1063,6 +1063,9 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gt :call the_note#panel_toggle()<CR>
   nnoremap <buffer><silent> gp :call the_note#paste_clipboard('p')<CR>
   nnoremap <buffer><silent> gP :call the_note#paste_clipboard('P')<CR>
+  " Ctrl+V: クリップボードを貼る（画像・ファイルも）。the-note の窓では Konsole が Ctrl+V を Vim に渡す
+  nnoremap <buffer><silent> <C-v> :call the_note#paste_clipboard('p')<CR>
+  inoremap <buffer><silent> <C-v> <Cmd>call the_note#paste_clipboard('i')<CR>
   nnoremap <buffer><silent> gm :call the_note#open#current()<CR>
   " スワップは作らず、こまめに自動で保存する。外（AI など）で書き換えられたら黙って読み直す
   setlocal noswapfile autoread
@@ -1106,9 +1109,9 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L (挿入)', '押した行の下で分ける（空行・---・空行を入れて、その下で書く）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L (挿入)', '押した行の下で分ける（空行・---・空行を入れて、その下で書く）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ。Ctrl+T で続けて ⇔ 1回で）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['nt / nT', '題を付ける・変更する'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ']]],
-        \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -2336,6 +2339,16 @@ function! the_note#name_block() abort
 endfunction
 
 " 一覧で選んだあと
+" gc で入れたあと一覧に戻って続けるか（一覧の Ctrl+T で切り替え。browse.json に覚えている）
+function! s:gc_cont() abort
+  let l:f = empty($THE_NOTE_BROWSE_PREFS) ? expand('~/.local/state/the-note/browse.json') : $THE_NOTE_BROWSE_PREFS
+  try
+    return get(json_decode(join(readfile(l:f), '')), 'gc_cont', v:true) ? 1 : 0
+  catch
+    return 1
+  endtry
+endfunction
+
 function! s:blocks_done(ctx, rows) abort
   let s:shift = {'at': 0, 'n': 0}
   if empty(a:rows) | return | endif
@@ -2468,8 +2481,8 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
       echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に載せました'
     endif
-    if has_key(a:ctx, 'then_blocks')
-      " gc: 一覧に戻って続けて分類する
+    if has_key(a:ctx, 'then_blocks') && s:gc_cont()
+      " gc: 一覧に戻って続けて分類する（一覧の Ctrl+T で「1回でやめる」にできる）
       call timer_start(10, {-> the_note#blocks('group', a:ctx.then_blocks)})
     endif
     return
@@ -3144,15 +3157,14 @@ function! the_note#file_links(text) abort
   return l:links
 endfunction
 
+" クリップボードを貼る。a:how は p / P（ふつうの状態）か i（入力中: カーソルの所へ）。
+" 画像なら attachments/ に保存して <img>、コピーしたファイルなら取り込んでリンク、文字ならそのまま
 function! the_note#paste_clipboard(how) abort
   let l:img = s:paste_image()
   if l:img ==# '' | let l:img = s:paste_image_url() | endif
   if l:img !=# ''
     " 画像は 1 行として入れる（文の途中に入らない）
-    let l:save = [getreg('z'), getregtype('z')]
-    call setreg('z', l:img . "\n", 'V')
-    execute 'normal! "z' . a:how
-    call setreg('z', l:save[0], l:save[1])
+    call s:put_clip(l:img, 1, a:how)
     echo '画像を保存しました: ' . l:img
     return
   endif
@@ -3161,26 +3173,43 @@ function! the_note#paste_clipboard(how) abort
   let l:txt = executable('wl-paste') ? system('wl-paste --no-newline 2>/dev/null') : (executable('xclip') ? system('xclip -selection clipboard -o 2>/dev/null') : getreg('+'))
   let l:files = the_note#file_links(l:uris !=# '' ? l:uris : l:txt)
   if !empty(l:files)
-    let l:save = [getreg('z'), getregtype('z')]
-    call setreg('z', join(l:files, "\n") . "\n", 'V')
-    execute 'normal! "z' . a:how
-    call setreg('z', l:save[0], l:save[1])
-    echo 'ファイルを取り込みました: ' . join(map(copy(l:files), 'matchstr(v:val, "^\\[\\zs[^]]*")'), ', ')
+    call s:put_clip(join(l:files, "\n"), 1, a:how)
+    echo 'ファイルを取り込みました: ' . len(l:files) . ' 件'
     return
   endif
-  if executable('wl-paste')
-    let l:text = system('wl-paste --no-newline 2>/dev/null')
-  elseif executable('xclip')
-    let l:text = system('xclip -selection clipboard -o 2>/dev/null')
-  else
-    let l:text = getreg('+')
-  endif
-  if l:text ==# ''
+  if l:txt ==# ''
     echo 'クリップボードが空です'
     return
   endif
+  call s:put_clip(l:txt, a:how !=# 'i' && l:txt =~# '\n', a:how)
+endfunction
+
+function! s:put_clip(text, linewise, how) abort
+  if a:how ==# 'i'
+    if a:linewise
+      " 入力中の行の下に行として入れる（今の行が空なら、そこへ）。その下の空の行で続きを書く
+      let l:lines = split(a:text, "\n", 1) + ['']
+      let l:n = line('.')
+      if getline(l:n) =~# '^\s*$'
+        call setline(l:n, l:lines[0])
+        call append(l:n, l:lines[1:])
+        let l:last = l:n + len(l:lines) - 1
+      else
+        call append(l:n, l:lines)
+        let l:last = l:n + len(l:lines)
+      endif
+      call cursor(l:last, 1)
+    else
+      " 打ったのと同じように入れる（同じ行の畳んだリンクを壊さない）
+      let l:save = [getreg('z'), getregtype('z')]
+      call setreg('z', a:text, 'v')
+      call feedkeys("\<C-r>\<C-o>z", 'in')
+      call timer_start(0, {-> setreg('z', l:save[0], l:save[1])})
+    endif
+    return
+  endif
   let l:save = [getreg('z'), getregtype('z')]
-  call setreg('z', l:text, l:text =~# '\n' ? 'V' : 'v')
+  call setreg('z', a:text . (a:linewise ? "\n" : ''), a:linewise ? 'V' : 'v')
   execute 'normal! "z' . a:how
   call setreg('z', l:save[0], l:save[1])
 endfunction

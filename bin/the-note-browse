@@ -694,9 +694,12 @@ def do_header(s):
         unc = '  ｜ 未分類だけ' if s.get('unc') else ''
         enter = {'go': 'その場所へ', 'link': 'リンクを入れる', 'group': 'グループに入れる'}.get(s.get('act'), '')
         keys = [f'Enter … {enter}', '→ … 中へ（分ける）', '← … 戻る', 'Ctrl+R … 名前', 'Tab … このノート → 全体 → グループ']
+        mode = []
         if s.get('act') == 'group':
             keys.append('S-Tab … 未分類だけ ⇔ 全部')
-        title = fit([f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}'] + (['｜ 未分類だけ'] if unc else []))
+            keys.append('Ctrl+T … 続けて ⇔ 1回で')
+            mode = ['｜ 続けて分類' if load_prefs().get('gc_cont', True) else '｜ 1回でやめる']
+        title = fit([f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}'] + (['｜ 未分類だけ'] if unc else []) + mode)
         print(title + f'\n{DIM}' + fit(keys) + OFF)
         return
     if s.get('special') in GROUP_SPECIALS:
@@ -740,6 +743,9 @@ def do_act(s, a, arg):
             s['focus_on'] = s['scope'] == 'note'
         elif a == 'unc':
             s['unc'] = not s.get('unc')
+        elif a == 'cont':
+            # gc: 入れたら一覧に戻って続けるか、1 回でやめるか（閉じても覚えておく）
+            save_prefs('gc_cont', not load_prefs().get('gc_cont', True))
         return
     if a == 'mode':
         s['mode'] = 2 if s['mode'] == 0 else 0

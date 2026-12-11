@@ -574,6 +574,14 @@ call cursor(1, 1)
 call the_note#divider_end()
 call Ok(the_note#lines()[-5:] == ['文B', '', '---', '', ''] && line('.') == len(the_note#lines()), 'g-: ノートの最後に ---（最後が --- なら重ねない）: ' . string(the_note#lines()) . line('.'))
 stopinsert
+" gc の Ctrl+T: 続けて ⇔ 1回で（覚えておく）
+let s:st = tempname()
+call BState(s:st, {'act': 'group'})
+call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '続けて分類', 'gc: 最初は続けて分類')
+call system(s:py . ' act ' . shellescape(s:st) . ' cont')
+call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '1回でやめる', 'gc: Ctrl+T で 1回でやめる')
+call system(s:py . ' act ' . shellescape(s:st) . ' cont')
+call delete(s:st)
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
 call writefile(['# 印の下', '', '### 印X', '', '本文X'], g:the_note_dir . '/20000101000096.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000101000096.md')
