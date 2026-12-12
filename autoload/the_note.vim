@@ -52,7 +52,8 @@ endfunction
 
 function! s:links_in(lines) abort
   let l:ids = []
-  for l:line in a:lines
+  " リンクのある行だけ見る（長い日記で速く）
+  for l:line in match(a:lines, '](') < 0 ? [] : filter(copy(a:lines), 'stridx(v:val, "](") >= 0')
     let l:start = 0
     while 1
       let l:m = matchlist(l:line, s:link_pat, l:start)
@@ -248,8 +249,9 @@ function! s:blink(e, ...) abort
   let l:id = s:bid(a:e)
   let l:key = strpart(a:e, len(l:id) + 1)
   if l:key ==# '' | return s:link(l:id) | endif
-  for l:line in s:read(l:id)
-    let l:t = s:mark_text(l:line)
+  let l:lines = s:read(l:id)
+  for l:i in s:match_all(l:lines, '^###\s\+\S', 0)
+    let l:t = s:mark_text(l:lines[l:i])
     if l:t !=# '' && s:anchor_key(l:t) ==# l:key
       let l:name = substitute(l:t, '[][]', '', 'g')
       return '[' . l:name . '](' . l:id . '.md)'
@@ -259,11 +261,12 @@ function! s:blink(e, ...) abort
 endfunction
 
 " 本文のリンク [[行き先ID, 印のkey（無ければ ''）, リンクがある場所の上の印のkey（無ければ '']]
-function! s:sec_links(lines) abort
+function! s:sec_links(lines, ...) abort
   let l:out = []
   let l:sec = ''
-  " リンクも印も無い行は先に外す（長い日記で速く）
-  for l:line in filter(s:body_in(a:lines), 'v:val =~# "](\\|^###"')
+  " リンクも印も無い行は先に外す（長い日記で速く）。a:1 があれば、その文字を含むリンクの行だけ
+  let l:pat = a:0 ? '^###\|' . escape(a:1, '\.*$^~[]') : '](\|^###'
+  for l:line in filter(s:body_in(a:lines), 'v:val =~# l:pat')
     let l:t = s:mark_text(l:line)
     if l:t !=# ''
       let l:sec = s:anchor_key(l:t)
@@ -290,7 +293,7 @@ function! s:backlinks_of(id) abort
   let l:out = []
   for l:c in s:grep('(' . a:id . '.md', 0)
     if l:c ==# a:id | continue | endif
-    for [l:t, l:k, l:sec] in s:sec_links(s:read(l:c))
+    for [l:t, l:k, l:sec] in s:sec_links(s:read(l:c), '(' . a:id . '.md)')
       if l:t ==# a:id && l:k ==# ''
         call add(l:out, l:c . (l:sec !=# '' ? '#' . l:sec : ''))
       endif
@@ -496,7 +499,7 @@ function! s:mark_rel(id) abort
       endfor
     endfor
     " バックリンク: 本文のリンクがある場所の上の印に遡る（同じノートの中も）
-    for [l:t, l:k, l:sec] in s:sec_links(l:cl)
+    for [l:t, l:k, l:sec] in s:sec_links(l:cl, '(' . a:id . '.md#')
       if l:t !=# a:id || l:k ==# '' | continue | endif
       let l:e = get(l:rel, l:k, {'from': [], 'up': [], 'down': [], 'backlinks': []})
       let l:ent = l:c . (l:sec !=# '' ? '#' . l:sec : '')
@@ -612,7 +615,20 @@ endfunction
 " ---------------------------------------------------------------- 探す
 
 " 文字列を含むノートの id（rg が無ければ全部読む）
+let s:grep_memo = v:null
 function! s:grep(text, whole_line) abort
+  " 1つのノートの関係を集める間は、同じ検索を1回で済ませる（s:rel_args）
+  if type(s:grep_memo) == v:t_dict
+    let l:key = a:whole_line . a:text
+    if !has_key(s:grep_memo, l:key)
+      let s:grep_memo[l:key] = s:grep_now(a:text, a:whole_line)
+    endif
+    return copy(s:grep_memo[l:key])
+  endif
+  return s:grep_now(a:text, a:whole_line)
+endfunction
+
+function! s:grep_now(text, whole_line) abort
   if executable('rg')
     let l:cmd = 'rg -l -F --no-messages -g "*.md" ' . (a:whole_line ? '-x ' : '')
           \ . '-- ' . shellescape(a:text) . ' ' . shellescape(s:dir())
@@ -632,6 +648,16 @@ function! s:grep(text, whole_line) abort
 endfunction
 
 " up に id を書いているノート（作った順）
+" 整え直しに要る関係 [子, バックリンク, 印の関係]。この間はファイルを書かないので、検索を使い回す
+function! s:rel_args(id) abort
+  let s:grep_memo = {}
+  try
+    return [s:children(a:id), s:backlinks_of(a:id), s:mark_rel(a:id)]
+  finally
+    let s:grep_memo = v:null
+  endtry
+endfunction
+
 function! s:children(id) abort
   return reverse(filter(s:grep('(' . a:id . '.md', 0),
         \ {_, c -> c !=# a:id && s:plain_child(s:read(c), a:id)}))
@@ -768,44 +794,14 @@ endfunction
 " 名前と --- の上と下は空行で区切る。印へのリンクの # は記号なし・小文字・空白 - の形に
 function! s:convert_marks(lines) abort
   let l:d = s:down_start(a:lines)
-  let l:end = l:d < 0 ? len(a:lines) : l:d
   let l:r = s:up_range(a:lines)
-  let l:t = match(a:lines, '^# ')
-  let l:out = []
-  let l:code = 0
-  let l:seen = 0      " 今のブロックに、名前のほかの中身があったか
-  let l:y = s:yaml_len(a:lines)
-  for l:i in range(len(a:lines))
-    let l:line = a:lines[l:i]
-    if l:line =~# '^\s*```' | let l:code = !l:code | endif
-    let l:body = l:i < l:end && l:i >= l:y && l:i != l:t && !l:code
-          \ && (empty(l:r) || l:i < l:r[0] || l:i > l:r[1])
-    if l:line =~# s:link_pat
-      let l:line = substitute(l:line, s:link_pat, '\=submatch(3) !=# "" && s:anchor(submatch(3)) !=# submatch(3) ? "[" . submatch(1) . "](" . submatch(2) . ".md#" . s:anchor(submatch(3)) . ")" : submatch(0)', 'g')
-    endif
-    let l:mark = l:body && l:line =~# '^###\s\+\S'
-    if l:body && l:line ==# '---'
-      if !empty(l:out) && l:out[-1] !~# '^\s*$' | call add(l:out, '') | endif
-      let l:seen = 0
-    elseif l:mark && l:seen
-      while !empty(l:out) && l:out[-1] =~# '^\s*$' | call remove(l:out, -1) | endwhile
-      call extend(l:out, ['', '---'])
-      let l:seen = 0
-    endif
-    if l:mark && !empty(l:out) && l:out[-1] !~# '^\s*$' && l:out[-1] !~# '^\(context\|from\|group\|up\):$' && l:out[-1] !~# '^# '
-      call add(l:out, '')
-    endif
-    if l:body && l:line =~# '\S' && l:line !=# '---' | let l:seen = 1 | endif
-    if l:body && l:line ==# '---' && l:i + 1 < len(a:lines) && a:lines[l:i + 1] !~# '^\s*$'
-      call extend(l:out, [l:line, ''])
-      continue
-    endif
-    call add(l:out, l:line)
-    if l:mark && l:i + 1 < len(a:lines) && a:lines[l:i + 1] !~# '^\s*$' && a:lines[l:i + 1] !~# s:meta_pat
-      call add(l:out, '')
-    endif
+  let l:lines = copy(a:lines)
+  " リンクの #印 を今の形に（リンクのある行だけ）
+  for l:i in s:match_all(l:lines, s:link_pat, 0)
+    let l:lines[l:i] = substitute(l:lines[l:i], s:link_pat, '\=submatch(3) !=# "" && s:anchor(submatch(3)) !=# submatch(3) ? "[" . submatch(1) . "](" . submatch(2) . ".md#" . s:anchor(submatch(3)) . ")" : submatch(0)', 'g')
   endfor
-  return l:out
+  return the_note#fast#ConvertMarks(l:lines, l:d < 0 ? len(l:lines) : l:d,
+        \ empty(l:r) ? -1 : l:r[0], empty(l:r) ? -1 : l:r[1], match(l:lines, '^# '), s:yaml_len(l:lines), s:meta_pat)
 endfunction
 
 " 新しい子を down のどこに入れるか（空行で区切ったかたまりで考える）:
@@ -1003,7 +999,7 @@ function! s:update(id) abort
     return
   endif
   let l:old = s:read(a:id)
-  let l:new = s:render(l:old, s:children(a:id), s:backlinks_of(a:id), s:mark_rel(a:id))
+  let l:new = call('s:render', [l:old] + s:rel_args(a:id))
   if l:new ==# l:old | return | endif
   call s:store(a:id, l:new)
 endfunction
@@ -1097,6 +1093,7 @@ function! the_note#setup() abort
   let b:the_note_marks = s:mark_texts(s:lines())
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
   let b:the_note_base = filereadable(l:p) ? readfile(l:p) : v:null
+  let b:the_note_tidy = 0
   nnoremap <buffer><silent> gr        :call the_note#retitle(1)<CR>
   nnoremap <buffer><silent> <Tab>     :call the_note#jump_link(1)<CR>
   nnoremap <buffer><silent> <S-Tab>   :call the_note#jump_link(0)<CR>
@@ -1155,7 +1152,7 @@ function! the_note#setup() abort
   call s:fold_quiet()
   " 無いノートへのリンクは、開いたときに消す（あとで自動で保存される）
   if s:has_dead(s:lines())
-    let l:new = s:render(s:full_lines(bufnr('%')), s:children(expand('<afile>:t:r')), s:backlinks_of(expand('<afile>:t:r')), s:mark_rel(expand('<afile>:t:r')))
+    let l:new = call('s:render', [s:full_lines(bufnr('%'))] + s:rel_args(expand('<afile>:t:r')))
     call writefile(l:new, expand('<afile>:p'))
     call s:set_buffer(bufnr('%'), l:new)
     setlocal nomodified
@@ -1232,7 +1229,7 @@ endfunction
 function! s:mark_texts(lines) abort
   let l:end = s:down_start(a:lines)
   let l:out = []
-  for l:i in range(l:end < 0 ? len(a:lines) : l:end)
+  for l:i in s:match_all(a:lines, '^###\s\+\S', 0, l:end < 0 ? len(a:lines) : l:end)
     let l:t = s:mark_text(a:lines[l:i])
     if l:t !=# '' && !s:in_meta(a:lines, l:i) | call add(l:out, l:t) | endif
   endfor
@@ -1271,6 +1268,7 @@ endfunction
 
 " パスだけの行（端末へドラッグ・貼り付けしたファイル）は、取り込んでリンクの行にする。コードブロックの中は除く
 function! s:convert_files(lines) abort
+  if match(a:lines, '^\s*[''"]\=\(/\|\~/\|file://\)') < 0 | return copy(a:lines) | endif
   let l:code = 0
   let l:out = []
   for l:line in a:lines
@@ -1317,7 +1315,7 @@ function! s:before_write() abort
   let b:the_note_mark_heads = l:heads
   let s:ctx_group = s:is_group(l:id)
   try
-    let l:new = s:render(l:old, s:children(l:id), s:backlinks_of(l:id), s:mark_rel(l:id))
+    let l:new = call('s:render', [l:old] + s:rel_args(l:id))
   finally
     let s:ctx_group = -1
   endtry
@@ -1849,6 +1847,19 @@ function! s:write_cmd() abort
     return
   endif
   if l:file ==# expand('%:p') && !s:merge_outside(l:file) | return | endif
+  " 文章を書いただけ（リンク・印・区切り・題に触れていない）なら、整え直さずに書く（長い日記で速く）
+  " 開いてから一度は全部整えたノートだけ（古い形や、外で書かれた分は、まず整える）
+  if l:file ==# expand('%:p') && get(b:, 'the_note_tidy', 0) && type(get(b:, 'the_note_base', v:null)) == v:t_list
+    let l:lines = s:full_lines(bufnr('%'))
+    if s:plain_edit(b:the_note_base, l:lines)
+      if writefile(l:lines, l:file) != 0
+        throw '書けません: ' . l:file
+      endif
+      setlocal nomodified
+      let b:the_note_base = l:lines
+      return
+    endif
+  endif
   call s:before_write()
   let l:lines = s:full_lines(bufnr('%'))
   if writefile(l:lines, l:file) != 0
@@ -1857,8 +1868,37 @@ function! s:write_cmd() abort
   if l:file ==# expand('%:p')
     setlocal nomodified
     let b:the_note_base = l:lines
+    let b:the_note_tidy = 1
   endif
   call s:after_write()
+endfunction
+
+" 前の中身 old から new への変更が、本文の文章だけか（整え直しても何も変わらないか）。
+" 変わった所（1か所）の前後の行も含めて、リンク・印・区切り・題・関係・コード・画像が無いこと
+let s:plain_bad = '](\|^\s*#\|^---$\|^\s*```\|<img\|^\s*[''"]\=\(/\|\~/\|file://\)\|^\(context\|from\|up\|group\|down\|backlinks\|note\):'
+function! s:plain_edit(old, new) abort
+  if a:old ==# a:new | return 1 | endif
+  let l:n = min([len(a:old), len(a:new)])
+  let l:a = 0
+  while l:a < l:n && a:old[l:a] ==# a:new[l:a] | let l:a += 1 | endwhile
+  let l:b = 0
+  while l:b < l:n - l:a && a:old[-1 - l:b] ==# a:new[-1 - l:b] | let l:b += 1 | endwhile
+  let l:o = a:old[l:a : len(a:old) - l:b - 1]
+  let l:w = a:new[l:a : len(a:new) - l:b - 1]
+  " 前後の1行も見る（区切りや印のすぐ隣に書くと、空行が入るため）
+  let l:near = (l:a > 0 ? [a:new[l:a - 1]] : []) + (l:b > 0 ? [a:new[len(a:new) - l:b]] : [])
+  if match(l:o + l:w + l:near, s:plain_bad) >= 0 | return 0 | endif
+  " 本文の中（題の下の関係より後・ノートの最後の関係より前）で、次の文の行が印でないこと
+  let l:d = s:down_start(a:new)
+  if l:a == 0 || (l:d >= 0 && len(a:new) - l:b > l:d) | return 0 | endif
+  let l:r = s:up_range(a:new)
+  if !empty(l:r) && l:a <= l:r[1] + 1 | return 0 | endif
+  if l:a <= s:yaml_len(a:new) | return 0 | endif
+  let l:next = match(a:new, '\S', len(a:new) - l:b)
+  if l:next >= 0 && a:new[l:next] =~# '^###' | return 0 | endif
+  " 印の下の関係のかたまりの中・すぐ下でないこと
+  if s:in_meta(a:new, l:a) | return 0 | endif
+  return 1
 endfunction
 
 " ---------------------------------------------------------------- 外での書き換え（古い画面のまま上書きしない）
@@ -1892,6 +1932,7 @@ function! s:merge_outside(file) abort
     call s:set_buffer(bufnr('%'), l:merged)
     call s:fold_quiet()
     let b:the_note_base = l:disk
+    let b:the_note_tidy = 0
     echomsg 'the-note: 外（AI など）での変更と合わせて保存しました'
     return 1
   endif
@@ -1926,6 +1967,7 @@ function! s:take_outside(disk) abort
   call s:fold_quiet()
   setlocal nomodified
   let b:the_note_base = a:disk
+  let b:the_note_tidy = 0
   let b:the_note_ups = s:ups_in(s:lines())
   let b:the_note_links = s:body_links(s:lines())
 endfunction
