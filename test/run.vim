@@ -473,7 +473,7 @@ let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
 call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
 call delete(s:st)
 call Ok(maparg('gc', 'n') =~# "blocks('group')" && maparg('gl', 'n') =~# "blocks('link')" && maparg('gs', 'n') =~# 'browse_open', 'gs / gl / gc は同じブロックの一覧')
-call Ok(maparg('ga', 'n') =~# 'name_block' && maparg('gm', 'n') =~# 'open#current' && empty(maparg('gx', 'n')) && maparg('gr', 'n') =~# 'retitle' && empty(maparg('nt', 'n')) && empty(maparg('go', 'n')), 'ga は名前・gm はアプリ・gr は題・gx/go/nt は無い')
+call Ok(maparg('ga', 'n') =~# 'name_block' && maparg('gm', 'n') =~# 'open#current' && maparg('gx', 'n') =~# 'squeeze_blanks' && maparg('gr', 'n') =~# 'retitle' && empty(maparg('nt', 'n')) && empty(maparg('go', 'n')), 'ga は名前・gm はアプリ・gr は題・gx/go/nt は無い')
 " 11a. ブロック（--- で区切る）。名前はブロックの先頭の ### だけ
 let s:bid = '20000101000097'
 call writefile(['# ブロックの試験', '', '一つ目の文', '一つ目の続き', '', '---', '', '### 名前B', '', '二つ目の文', '二つ目の続き', '三行目', '', '---', '', '三つ目の文'], g:the_note_dir . '/' . s:bid . '.md')

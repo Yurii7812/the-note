@@ -85,6 +85,7 @@ note:
 | `gt` | up/down の窓を出す・消す |
 | `gy` | YAML を出す・隠す |
 | `gm` | 指定のアプリで開く（`:TheNoteOpenApp アプリ` で決める。`default` で既定のアプリ） |
+| `gx` | 続く空行を1つに詰める（押したときだけ。コードの ``` の中は触らない） |
 | `Ctrl+V`（入力中も） | PC のクリップボードを貼る。画像は attachments/ に保存して `<img … width="50%">` の1行、コピーしたファイルは取り込んでリンク。the-note の窓では、Konsole の貼り付けは Ctrl+Shift+V だけになり、Ctrl+V は the-note が受け取る |
 | `gp` / `gP` | PC のクリップボードを貼る（下・上） |
 | `Ctrl+T` | 今の時刻（`14:05 `）を入れる |

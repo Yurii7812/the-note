@@ -1137,6 +1137,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
   nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
+  nnoremap <buffer><silent> gx :call the_note#squeeze_blanks()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> g. :call the_note#go_forward()<CR>
   nnoremap <buffer><silent> gt :call the_note#panel_toggle()<CR>
@@ -1192,7 +1193,7 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ → ノート ／ Ctrl+O ノート内ブロック ON ⇔ OFF ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
         \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
@@ -2613,6 +2614,34 @@ endfunction
 
 " ga  カーソルのあるブロックに名前を付ける・変える（ブロックのどこからでも）
 " 入力中 Ctrl+L: 押した行の下で分ける（空行・---・空行を入れ、--- の下の空行で書き始める）
+" gx: 続く空行を1つにする（押したときだけ。保存では自動でやらない。コードの ``` の中は触らない）
+function! the_note#squeeze_blanks() abort
+  let l:fence = 0
+  let l:del = []
+  let l:prev_blank = 0
+  for l:i in range(1, line('$'))
+    let l:t = getline(l:i)
+    if l:t =~# '^\s*```'
+      let l:fence = !l:fence
+    endif
+    let l:blank = !l:fence && l:t =~# '^\s*$'
+    if l:blank && l:prev_blank
+      call add(l:del, l:i)
+    endif
+    let l:prev_blank = l:blank
+  endfor
+  if empty(l:del)
+    echo '続く空行はありません'
+    return
+  endif
+  let l:view = winsaveview()
+  for l:i in reverse(l:del)
+    silent execute l:i . 'delete _'
+  endfor
+  call winrestview(l:view)
+  echo len(l:del) . ' 行の余分な空行を詰めました'
+endfunction
+
 function! the_note#divider() abort
   let l:n = line('.')
   let l:new = (getline(l:n) =~# '^\s*$' ? [] : ['']) + ['---']
