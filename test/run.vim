@@ -953,6 +953,19 @@ call writefile(readfile(g:the_note_dir . '/' . s:cid . '.md') + ['外だけ'], g
 set modified
 silent write
 call Ok(index(Body(s:cid), '外だけ') >= 0, '自分の変更が無ければ外の版のまま: ' . string(Body(s:cid)))
+" gu: 上へ（1つなら直接・複数ならポップで数字選択）
+call writefile(['# 上A', '', 'a'], g:the_note_dir . '/20200101000001.md')
+call writefile(['# 上B', '', 'b'], g:the_note_dir . '/20200101000002.md')
+call writefile(['# 子', 'from:', '[上A](20200101000001.md)', 'up:', '[上B](20200101000002.md)', '', 'x'], g:the_note_dir . '/20200101000003.md')
+call writefile(['# 子1', 'up:', '[上B](20200101000002.md)', '', 'x'], g:the_note_dir . '/20200101000004.md')
+execute 'edit ' . g:the_note_dir . '/20200101000004.md'
+call the_note#go_up()
+call Ok(expand('%:t:r') ==# '20200101000002', 'gu: 1つなら直接: ' . expand('%:t:r'))
+execute 'edit ' . g:the_note_dir . '/20200101000003.md'
+call the_note#go_up()
+call Ok(!empty(popup_list()), 'gu: 複数ならポップ')
+call feedkeys('2', 'x')
+call Ok(expand('%:t:r') ==# '20200101000002', 'gu: 数字で選ぶ: ' . expand('%:t:r'))
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

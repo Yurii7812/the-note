@@ -1137,6 +1137,7 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
   nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#groups()<CR>
+  nnoremap <buffer><silent> gu :call the_note#go_up()<CR>
   nnoremap <buffer><silent> gx :call the_note#squeeze_blanks()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> g. :call the_note#go_forward()<CR>
@@ -1193,7 +1194,7 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ → ノート ／ Ctrl+O ノート内ブロック ON ⇔ OFF ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
         \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
@@ -1689,14 +1690,23 @@ function! s:to_full(ps, lt, c) abort
 endfunction
 
 " 元の形の行（バッファ全部・1行）
+" 元の形の行。同じ変更回数（changedtick）の間は、作り直さず写しを返す（保存の間に何度も呼ばれるため）
+let s:lines_cache = {}
 function! s:buf_lines(buf) abort
+  let l:tick = getbufvar(a:buf, 'changedtick', -1)
+  let l:c = get(s:lines_cache, a:buf, [])
+  if !empty(l:c) && l:c[0] == l:tick && l:c[1] == len(s:lt(a:buf))
+    return copy(l:c[2])
+  endif
   let l:lines = getbufline(a:buf, 1, '$')
   let l:by = s:props_by_line(a:buf)
-  if empty(l:by) | return l:lines | endif
-  let l:lt = s:lt(a:buf)
-  for [l:n, l:ps] in items(l:by)
-    let l:lines[l:n - 1] = s:ex_text(l:lines[l:n - 1], l:ps, l:lt)
-  endfor
+  if !empty(l:by)
+    let l:lt = s:lt(a:buf)
+    for [l:n, l:ps] in items(l:by)
+      let l:lines[l:n - 1] = s:ex_text(l:lines[l:n - 1], l:ps, l:lt)
+    endfor
+  endif
+  let s:lines_cache[a:buf] = [l:tick, len(s:lt(a:buf)), copy(l:lines)]
   return l:lines
 endfunction
 
@@ -2229,6 +2239,40 @@ function! the_note#follow() abort
     endif
   else
     echohl WarningMsg | echo 'ノートがありません: ' . l:first | echohl None
+  endif
+endfunction
+
+" gu: 上（このノートの from:/up: の親）へ。複数あればポップで選ぶ（数字キー・↑↓/j/k・Enter・Esc）
+function! the_note#go_up() abort
+  let l:ids = filter(copy(s:ups_in(s:lines())), 'filereadable(s:path(v:val))')
+  if empty(l:ids)
+    echo '上のノートはありません'
+    return
+  endif
+  if len(l:ids) == 1
+    call s:open(l:ids[0], '', 1)
+    return
+  endif
+  let s:up_ids = l:ids
+  let l:items = map(copy(l:ids), {i, id -> (i < 9 ? (i + 1) . ' ' : '  ') . s:title(id)})
+  call popup_menu(l:items, {'title': ' 上へ（数字・↑↓・Enter） ', 'callback': function('s:up_chosen'),
+        \ 'filter': function('s:up_filter'), 'padding': [0, 1, 0, 1]})
+endfunction
+
+function! s:up_filter(win, key) abort
+  if a:key =~# '^[1-9]$' && str2nr(a:key) <= len(s:up_ids)
+    call popup_close(a:win, str2nr(a:key))
+    return 1
+  endif
+  if a:key ==# 'j' | return popup_filter_menu(a:win, "\<Down>") | endif
+  if a:key ==# 'k' | return popup_filter_menu(a:win, "\<Up>") | endif
+  if a:key ==# 'q' | return popup_filter_menu(a:win, "\<Esc>") | endif
+  return popup_filter_menu(a:win, a:key)
+endfunction
+
+function! s:up_chosen(win, result) abort
+  if a:result > 0 && a:result <= len(s:up_ids)
+    call s:open(s:up_ids[a:result - 1], '', 1)
   endif
 endfunction
 
