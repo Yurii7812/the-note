@@ -49,13 +49,15 @@ keys('子の本文' + ESC, 1.8)        # Esc だけで即保存
 if not any('子の本文' in lines for _, lines in notes_by_title().values()):
     fail.append('Esc で即時保存されない')
 keys('gr新しい子' + CR)              # あとで題を付ける
-keys('gs', 1.2)                     # 探す画面（このノートから。Tab で全体）
-keys('\t', 1.0)
+keys('gs', 1.2)                     # 探す画面（このノートから。S-Tab で全体）
+keys('\x1b[Z', 1.0)
 keys('2026', 0.8)
 keys(CR, 0.8)                       # 日付ノートを開く
-keys('gl', 1.5)                     # ブロックへのリンク: Tab で全体 → Ctrl+O でノート内ブロック ON → 探して Enter → 名前を聞かれて、そのまま Enter（最初の文が名前）
-keys('\t', 1.0)
-keys('\x0f', 1.0)
+keys('gl', 1.5)                     # ブロックへのリンク: S-Tab で全体 → Esc（一覧）→ o でノート内ブロック ON → / で入力 → 探して Enter → 名前を聞かれて、そのまま Enter（最初の文が名前）
+keys('\x1b[Z', 1.0)
+keys(ESC, 1.8)                      # -Nu NONE の Vim は Esc の後 1 秒、続きのキーを待つ
+keys('o', 1.0)
+keys('/', 1.0)
 keys('子の本文', 1.5)
 keys(CR, 1.5)
 keys(CR, 1.5)

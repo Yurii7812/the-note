@@ -2,7 +2,7 @@
 import { EditorState, StateField, Transaction, Annotation, type Range } from '@codemirror/state'
 import { EditorView, Decoration, type DecorationSet, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { Note, LINK, MARK, anchor, anchorKey, blockKey, tailStart, markLabel } from '../core/note'
+import { Note, LINK, MARK, anchor, anchorKey, blockKey, repText, tailStart, markLabel } from '../core/note'
 import { T, setLang } from './i18n'
 import type { Api, BrowseRow, BrowseView } from '../main/preload'
 
@@ -281,9 +281,9 @@ function nameBlock() {
   const b = n.blocks().find(b => b.lo <= ln && ln < Math.max(b.hi, b.lo + 1)) ?? n.blocks().find(b => ln < b.hi)
   if (!b) return
   if (b.name) { status(T.hasName); return }
-  const first = b.lines[0]
-  ask(T.askName, defaultName(first[1]), name => {
-    name = name.trim() || defaultName(first[1])
+  const first = b.lines[0], rep = repText(b)
+  ask(T.askName, defaultName(rep), name => {
+    name = name.trim() || defaultName(rep)
     if (!name) return
     const have = lines.map(l => l.match(MARK)).filter(Boolean).map(m => anchorKey(markLabel(m![1])))
     let nm = name

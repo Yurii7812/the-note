@@ -231,7 +231,9 @@ function! s:back_entries(lines) abort
     while 1
       let l:m = matchlist(l:line, s:link_pat, l:start)
       if empty(l:m) | break | endif
-      call add(l:out, l:m[2] . (l:m[3] !=# '' ? '#' . s:anchor_key(l:m[3]) : ''))
+      " 表示名が題と違う（印の名前・ブロックの代表の文）なら、その表示名を残す
+      call add(l:out, l:m[2] . (l:m[3] !=# '' ? '#' . s:anchor_key(l:m[3])
+            \ : l:m[1] !=# s:title(l:m[2]) && l:m[1] !=# '' ? '#@' . l:m[1] : ''))
       let l:start = matchend(l:line, s:link_pat, l:start)
     endwhile
   endfor
@@ -249,6 +251,8 @@ function! s:blink(e, ...) abort
   let l:id = s:bid(a:e)
   let l:key = strpart(a:e, len(l:id) + 1)
   if l:key ==# '' | return s:link(l:id) | endif
+  " 名前の無いブロックからのリンク: そのブロックの代表の文を表示に
+  if l:key[0] ==# '@' | return '[' . l:key[1:] . '](' . l:id . '.md)' | endif
   let l:lines = s:read(l:id)
   for l:i in s:match_all(l:lines, '^###\s\+\S', 0)
     let l:t = s:mark_text(l:lines[l:i])
@@ -265,12 +269,25 @@ function! s:sec_links(lines, ...) abort
   let l:out = []
   let l:sec = ''
   " リンクも印も無い行は先に外す（長い日記で速く）。a:1 があれば、その文字を含むリンクの行だけ
-  let l:pat = a:0 ? '^###\|' . escape(a:1, '\.*$^~[]') : '](\|^###'
-  for l:line in filter(s:body_in(a:lines), 'v:val =~# l:pat')
+  " ブロック（---）が変われば、上の名前は引き継がない。名前の無いブロックは「@代表の文」（リンクだけの行を飛ばした最初の文）
+  let l:pat = a:0 ? '^###\|^---$\|' . escape(a:1, '\.*$^~[]') : '](\|^###\|^---$'
+  let l:body = s:body_in(a:lines)
+  let l:bstart = 0
+  let l:named = 0
+  for l:i in s:match_all(l:body, l:pat, 0)
+    let l:line = l:body[l:i]
+    if l:line ==# '---'
+      let [l:sec, l:named, l:bstart] = ['', 0, l:i + 1]
+      continue
+    endif
     let l:t = s:mark_text(l:line)
     if l:t !=# ''
       let l:sec = s:anchor_key(l:t)
+      let l:named = 1
       continue
+    endif
+    if !l:named && l:sec ==# '' && l:bstart > 0
+      let l:sec = '@' . s:rep_label(l:body, l:bstart)
     endif
     let l:start = 0
     while 1
@@ -2426,6 +2443,33 @@ function! s:plain_line(line) abort
 endfunction
 
 " 名前を打たなかったときの名前: ブロックの最初の文（最初の行の「。」「！」「？」まで）
+" ブロックの代表の行: k（0 から）から下へ、ブロックの終わり（--- か次の名前）まで、空行とリンクだけの行を飛ばした最初の文。
+" 文が無ければ最初のリンクの表示名。ブロックの位置や本文は変えない（名前の初期値・表示のためだけ）
+function! s:rep_line(lines, k) abort
+  let l:first = ''
+  let l:i = a:k
+  while l:i < len(a:lines)
+    let l:l = a:lines[l:i]
+    if l:i > a:k && (l:l ==# '---' || l:l =~# '^###\s\+\S') | break | endif
+    if l:l =~# '\S' && l:l !~# '^###\s'
+      if !s:link_only(l:l) | return l:l | endif
+      if l:first ==# '' | let l:first = matchlist(l:l, s:link_pat)[1] | endif
+    endif
+    let l:i += 1
+  endwhile
+  return l:first !=# '' ? l:first : get(a:lines, a:k, '')
+endfunction
+
+" バックリンクに出す、名前の無いブロックの代表の文（リンクは表示名だけ・長ければ切る）
+function! s:rep_label(body, k) abort
+  let l:t = trim(substitute(substitute(s:rep_line(a:body, a:k), s:link_pat, '\1', 'g'), '[][]', '', 'g'))
+  return strchars(l:t) > 60 ? strcharpart(l:t, 0, 60) . '…' : l:t
+endfunction
+
+function! s:link_only(line) abort
+  return a:line =~# s:link_pat && substitute(substitute(a:line, s:link_pat, '', 'g'), '[[:space:]、，,・|/／*_>–—-]', '', 'g') ==# ''
+endfunction
+
 function! s:default_name(line) abort
   let l:t = substitute(a:line, s:link_pat, '\1', 'g')
   let l:t = trim(substitute(l:t, '[][#*`|]', '', 'g'))
@@ -2511,7 +2555,7 @@ function! s:block_name(id, k, ask) abort
     endif
     return l:to
   endif
-  let l:to = s:ask_new_name(l:line)
+  let l:to = s:ask_new_name(s:rep_line(l:lines, a:k - 1))
   return l:to ==# '' ? '' : s:put_mark(a:id, a:k, l:to)
 endfunction
 
@@ -2549,7 +2593,20 @@ function! the_note#blocks(act, ...) abort
   call s:autosave()
   let l:ctx = {'act': a:act, 'buf': bufnr('%'), 'lnum': line('.'), 'flnum': line('.') + s:yoff(),
         \ 'self': s:is_note(expand('%:p')) ? expand('%:t:r') : ''}
-  if a:0 && !empty(a:1) | let l:ctx.state = a:1 | endif
+  if a:0 && !empty(a:1)
+    let l:ctx.state = a:1
+  elseif a:act ==# 'group'
+    " gc: カーソルのブロックの分類先から（入力）。ブロックが無ければ未分類の一覧（一覧）
+    let l:k = -1
+    if l:ctx.self !=# ''
+      let [l:top, l:h, l:first] = s:block_at(s:lines(), line('.') - 1)
+      let l:k = l:h >= 0 ? l:h : l:first
+    endif
+    let l:ctx.state = l:k >= 0
+          \ ? {'kind': 'dest', 'mode': 'input', 'dest': {'op': 'classify', 'items': [['block', l:ctx.self, l:k + 1 + s:yoff()]], 'from': '', 'stack': []},
+          \    'target': ['block', l:ctx.self, l:k + 1 + s:yoff()]}
+          \ : {'kind': 'blocks', 'mode': 'list', 'view': 'unc'}
+  endif
   if a:0 > 1 | call extend(l:ctx, a:2) | endif
   call the_note#browse#start('blocks', s:dir(), '', 0, 0, l:ctx)
 endfunction
@@ -2614,6 +2671,10 @@ endfunction
 
 function! s:blocks_done(ctx, rows) abort
   let s:shift = {'at': 0, 'n': 0}
+  let l:res = get(get(a:ctx, 'state', {}), 'result', v:null)
+  if type(l:res) == v:t_dict
+    return s:apply_result(a:ctx, l:res)
+  endif
   if empty(a:rows) | return | endif
   let [l:kind, l:id, l:k] = [a:rows[0][0], a:rows[0][1], str2nr(a:rows[0][2])]
   let l:act = a:ctx.act
@@ -2706,7 +2767,7 @@ function! s:blocks_done(ctx, rows) abort
     let l:line = get(s:read(l:id), l:k - 1, '')
     let l:t = s:mark_text(l:line)
     let l:new = l:t ==# ''
-    if l:new | let l:t = l:name !=# '' ? l:name : s:ask_new_name(l:line) | endif
+    if l:new | let l:t = l:name !=# '' ? l:name : s:ask_new_name(s:rep_line(s:read(l:id), l:k - 1)) | endif
     if l:t ==# '' | return | endif
     let l:st.focus = {'id': l:id, 'line': l:k}
     call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
@@ -2726,6 +2787,115 @@ function! s:blocks_done(ctx, rows) abort
     silent! update
     call s:again(l:act, l:st, l:more)
   endif
+endfunction
+
+" 一覧の m / a / d と、行き先で決めた分類（state.result）を実行する。実行の前に取り消し用の写しを取る（一覧の u）
+"   op: classify（分類）/ move（from から外して group へ）/ add（group にも）/ remove（from から外す）
+"   items: [[block|note|group, ID, 行]]。名前の無いブロックは names['ID:行']（無ければ最初の文）を名前にする
+function! s:apply_result(ctx, res) abort
+  let l:st = copy(get(a:ctx, 'state', {}))
+  for l:k in ['result', 'pending', 'dest', 'naming', 'name', 'help']
+    let l:st[l:k] = v:null
+  endfor
+  let l:st.sel = []
+  call system('python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' undo-snap ' . shellescape(s:dir()))
+  let l:op = a:res.op
+  let l:from = get(a:res, 'from', '')
+  let l:g = get(a:res, 'group', '')
+  try
+    if !empty(get(a:res, 'new', {}))
+      let l:g = s:create(a:res.new.name, a:res.new.parent ==# '' ? 'index' : a:res.new.parent, 1)
+    endif
+  catch
+    echohl ErrorMsg | echo v:exception | echohl None
+    return
+  endtry
+  if l:op !=# 'remove' && (l:g ==# '' || !s:is_group(l:g) || l:g ==# 'index') | return | endif
+  let l:keys = {}
+  let l:done = {}
+  let l:n = 0
+  for l:it in sort(copy(a:res.items), {x, y -> x[1] ==# y[1] ? y[2] - x[2] : (x[1] <# y[1] ? -1 : 1)})
+    let [l:kind, l:id, l:k] = [l:it[0], l:it[1], str2nr(l:it[2])]
+    if !s:exists(l:id) | continue | endif
+    if l:kind ==# 'block'
+      let l:line = get(s:read(l:id), l:k - 1, '')
+      let l:t = s:mark_text(l:line)
+      if l:t ==# ''
+        if l:op ==# 'remove' | continue | endif
+        let l:t = s:put_mark(l:id, l:k, get(get(a:res, 'names', {}), l:id . ':' . l:k, s:default_name(s:rep_line(s:read(l:id), l:k - 1))))
+        if l:t ==# '' | continue | endif
+      endif
+      if l:op ==# 'move' || l:op ==# 'remove'
+        call s:unlist_mark(l:from, l:id, s:anchor_key(s:anchor(l:t)))
+      endif
+      if l:op !=# 'remove' | call s:list_mark(l:g, l:id, l:t) | endif
+      let l:keys[l:id] = get(l:keys, l:id, []) + [s:anchor_key(l:t)]
+      let l:done[l:id . '#' . s:anchor_key(l:t)] = l:op ==# 'remove' ? '' : s:title(l:g)
+    else
+      if l:kind ==# 'group' && (l:id ==# l:g || index(s:descendants(l:id), l:g) >= 0) | continue | endif
+      call s:reparent(l:id, l:from, l:g, l:op)
+      let l:done[l:id] = l:op ==# 'remove' ? '' : s:title(l:g)
+    endif
+    let l:n += 1
+  endfor
+  for [l:id, l:ks] in items(l:keys)
+    call s:update_marks(l:id, l:ks)
+  endfor
+  for l:x in filter([l:from, l:g], 'v:val !=# "" && v:val !=# "index"')
+    call s:update(l:x)
+  endfor
+  let l:verb = {'classify': 'に入れました', 'add': 'に追加しました', 'move': 'に移しました', 'remove': 'から外しました'}[l:op]
+  echo l:n . ' 件を ' . s:title(l:op ==# 'remove' ? l:from : l:g) . ' ' . l:verb . '（一覧の u で取り消し）'
+  " 戻る所: m / a / d は元の画面、未分類から分類したら未分類へ（分類したものは閉じるまで「→ グループ」で残す）
+  let l:back = get(a:res, 'back', v:null)
+  if type(l:back) == v:t_dict
+    call extend(l:st, filter(copy(l:back), 'v:key !=# "q"'))
+    let l:st.query = get(l:back, 'q', '')
+  elseif get(a:res, 'review', 0)
+    call extend(l:st, {'kind': 'blocks', 'mode': 'list', 'done': extend(get(l:st, 'done', {}), filter(l:done, 'v:val !=# ""'))})
+  elseif !s:cont()
+    return
+  else
+    let l:st.kind = 'dest'
+    let l:st.mode = 'input'
+    let l:st.dest = {'op': 'classify', 'items': [get(l:st, 'target', a:res.items[0])], 'from': '', 'stack': []}
+  endif
+  let l:st.focus_on = v:true
+  call timer_start(10, {-> the_note#blocks(a:ctx.act, l:st, {'visual': get(a:ctx, 'visual', 0)})})
+endfunction
+
+" ノート・グループの親を変える: move は from を to に、add は to を足す、remove は from を外す。
+" グループが親を失ったら index の直下へ
+function! s:reparent(id, from, to, op) abort
+  let l:nl = s:read(a:id)
+  let l:ups = s:ups_in(l:nl)
+  let l:new = copy(l:ups)
+  if a:op ==# 'move' || a:op ==# 'remove'
+    call filter(l:new, 'v:val !=# a:from')
+  endif
+  if a:op !=# 'remove' && index(l:new, a:to) < 0
+    call add(l:new, a:to)
+  endif
+  if empty(l:new) && s:is_group(a:id) | let l:new = ['index'] | endif
+  if l:new ==# l:ups | return | endif
+  call s:store(a:id, s:with_ups(l:nl, l:new))
+  for l:u in uniq(sort(l:ups + l:new)) | call s:update(l:u) | endfor
+endfunction
+
+" グループの中の全部のグループ（子・孫…）
+function! s:descendants(id) abort
+  let l:out = []
+  let l:todo = [a:id]
+  while !empty(l:todo)
+    let l:c = remove(l:todo, 0)
+    for l:x in s:grep('(' . l:c . '.md)', 0)
+      if index(l:out, l:x) < 0 && l:x !=# a:id && s:is_group(l:x) && index(s:ups_in(s:read(l:x)), l:c) >= 0
+        call add(l:out, l:x)
+        call add(l:todo, l:x)
+      endif
+    endfor
+  endwhile
+  return l:out
 endfunction
 
 " 「続けて」なら、同じ一覧をもう一度開く（選んだ文字をリンクにしたときは続けない）
@@ -2938,7 +3108,7 @@ function! s:items_to_group(g, items, move) abort
     let l:line = get(s:read(l:id), l:k - 1, '')
     let l:t = s:mark_text(l:line)
     if l:t ==# ''
-      let l:t = s:put_mark(l:id, l:k, s:default_name(l:line))
+      let l:t = s:put_mark(l:id, l:k, s:default_name(s:rep_line(s:read(l:id), l:k - 1)))
       if l:t ==# '' | continue | endif
     endif
     if a:move | call s:unlist_others(a:g, l:id, l:t) | endif

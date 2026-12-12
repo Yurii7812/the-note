@@ -103,38 +103,35 @@ endfunction
 
 " gs / gl / gc: ブロックの画面。状態は Vim が書いて渡す（ctx.state: 前の画面の続き）
 function! s:start_blocks(vault, ctx, st, out, pre) abort
-  let l:s = extend({'vault': a:vault, 'special': 'blocks', 'scope': 'note', 'mode': 0, 'gstack': [],
-        \ 'unc': v:false, 'split': v:null, 'focus': v:null, 'focus_on': v:true, 'stack': []},
+  let l:s = extend({'vault': a:vault, 'special': 'blocks', 'kind': 'blocks', 'rng': 'note', 'mode': 'input', 'gstack': [],
+        \ 'view': 'unc', 'sel': [], 'split': v:null, 'focus': v:null, 'focus_on': v:true, 'stack': []},
         \ get(a:ctx, 'state', {}))
   call extend(l:s, {'vault': a:vault, 'special': 'blocks', 'act': a:ctx.act, 'self': get(a:ctx, 'self', ''), 'cur': get(a:ctx, 'flnum', 0)})
-  if l:s.scope ==# 'note' && get(a:ctx, 'self', '') ==# '' | let l:s.scope = 'all' | endif
+  if l:s.rng ==# 'note' && get(a:ctx, 'self', '') ==# '' | let l:s.rng = 'all' | endif
   call writefile([json_encode(l:s)], a:st)
   let l:py = s:py() . ' '
   let l:q = shellescape(a:st)
   let l:list = 'reload(' . l:py . 'list ' . l:q . ' {q})'
   let l:head = 'transform(' . l:py . 'header ' . l:q . ')'
   let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . l:q . ' ' . a . ')+' . l:list . '+' . l:head}
-  let l:Key = {k -> 'transform(' . l:py . 'key ' . l:q . ' ' . k . ' {1} {2} {3})'}
+  let l:Key = {k -> 'transform(' . l:py . 'key ' . l:q . ' ' . shellescape(k) . ' {1} {2} {3})'}
+  " 一覧の状態の1文字のキー（入力の状態では unbind して、文字として入るように）
+  let l:letters = ['j', 'k', 'h', 'l', 'space', 'm', 'a', 'd', 'r', 'x', 'v', 'u', 'D', 'q', '?', '/', 'i', 'c', 'o', 't']
+  let l:start = (get(l:s, 'mode', 'input') ==# 'input' ? 'unbind(' . join(l:letters, ',') . ')+' : '') . l:list . '+' . l:head
   let l:opts = ['--ansi', '--disabled', '--read0', '--delimiter=\t', '--with-nth=4', '--print-query',
         \ '--layout=reverse-list', '--scroll-off=999', '--gap',
-        \ '--prompt=' . {'go': '移動> ', 'link': 'リンク> ', 'group': '分類> '}[a:ctx.act],
+        \ '--prompt=> ',
         \ '--color=hl:red:bold,hl+:red:bold,header:italic',
         \ '--preview=' . l:py . 'preview ' . l:q . ' {1} {2} {3} {q}',
         \ '--preview-window=right:40%:wrap:+{3}/2', '--header-first',
-        \ '--bind=start:' . l:list . '+' . l:head,
+        \ '--bind=start:' . l:start,
         \ '--bind=change:' . l:list,
-        \ '--bind=enter:' . l:Key('enter'),
-        \ '--bind=right:' . l:Key('right'),
-        \ '--bind=left:' . l:Key('left'),
-        \ '--bind=tab:' . l:Act('scope'),
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
-        \ '--bind=esc:' . l:Key('esc'), '--bind=ctrl-r:' . l:Key('ctrl-r')]
-  call add(l:opts, '--bind=ctrl-t:' . l:Act('cont'))
-  call add(l:opts, '--bind=ctrl-o:' . l:Act('inner'))
-  call add(l:opts, '--bind=ctrl-x:transform(' . l:py . 'check ' . l:q . ' {1} {2} {3} $FZF_POS)')
-  " Ctrl+A: いくつか選んで、まとめてグループに入れる（gc）
-  if a:ctx.act ==# 'group' | call add(l:opts, '--bind=ctrl-a:transform(' . l:py . 'pick ' . l:q . ' {1} {2} {3} $FZF_POS)') | endif
-  if a:ctx.act ==# 'group' | call add(l:opts, '--bind=btab:' . l:Act('unc')) | endif
+        \ '--bind=j:down', '--bind=k:up']
+  for l:k in ['enter', 'right', 'left', 'esc', 'tab', 'btab'] + filter(copy(l:letters), 'v:val !~# "^[jk]$"')
+    call add(l:opts, '--bind=' . l:k . ':' . l:Key(l:k ==# 'btab' ? 'btab' : l:k))
+  endfor
+  if has_key(l:s, 'query') && l:s.query !=# '' | call add(l:opts, '--query=' . l:s.query) | endif
   let l:ready = tempname()
   call s:ready_bind(l:opts, l:ready)
   let l:cmd = 'fzf ' . join(map(l:opts, 'shellescape(v:val)')) . ' > ' . shellescape(a:out)
@@ -189,6 +186,8 @@ function! s:done(ctx, status, tries) abort
   endif
   call delete(a:ctx.out)
   call delete(a:ctx.st)
+  " 一覧の中の操作（u 取り消し・D 解体・グループの名前・x 除外）はファイルを直接変える。開いているノートを読み直す
+  if a:ctx.purpose ==# 'blocks' | silent! checktime | endif
   if a:status == 130 || empty(l:lines) | return | endif
   let l:key = ''
   if a:ctx.purpose ==# 'blocks'

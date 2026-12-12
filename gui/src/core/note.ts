@@ -213,6 +213,21 @@ export class Note {
   }
 }
 
+/** リンクだけの行か（リンクが並んでいるだけの行も）。文の中にリンクがある行は違う */
+export function linkOnly(l: string): boolean {
+  return new RegExp(LINK.source).test(l) && !l.replace(LINK, '').replace(/[\s、，,・|/／*_>\-–—]+/g, '')
+}
+
+/** 代表の文: 名前があれば名前。無ければ空行とリンクだけの行を飛ばした最初の文。文が無ければ最初のリンクの表示名。
+ *  表示と名前の初期値だけに使う（ブロックの位置・識別 key は変えない） */
+export function repText(b: Block): string {
+  if (b.name) return b.name
+  const r = b.lines.find(([, l]) => !linkOnly(l))
+  if (r) return r[1]
+  const m = b.lines.length ? b.lines[0][1].match(LINK1) : null
+  return m ? m[1] : (b.lines[0]?.[1] ?? '')
+}
+
 /** ブロックを指す # の key: 名前か、名前がなければ最初の行（全部） */
 export function blockKey(b: Block): string {
   if (b.name) return anchorKey(b.name)

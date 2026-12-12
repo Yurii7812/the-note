@@ -47,10 +47,10 @@ with tempfile.TemporaryDirectory() as v:
     sub = [x[1] for x in listing(v, 'grouporg', '', scope='20260101000001')]
     if sub != ['20260101000002']:
         fail.append(f'中へ: {sub}')
-    # 検索すると、親の名前でも小グループが出る。新しく作る行が先頭
+    # 検索すると、親の名前でも小グループが出る。当たったものがあれば、新しく作る行は一番下（打ちかけの Enter で作らない）
     found = listing(v, 'groupadd', '歴')
     ids = [x[1] for x in found]
-    if found[0][0] != 'new' or '20260101000002' not in ids:
+    if found[-1][0] != 'new' or found[0][0] != 'group' or '20260101000002' not in ids:
         fail.append(f'検索: {found}')
     # 選ぶ → 移す先を選ぶ画面: 選んだもの自身と、その中は出ない。先頭は「一番上」
     st = tempfile.mktemp()
