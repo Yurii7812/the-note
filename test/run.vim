@@ -533,9 +533,9 @@ call Ok(index(the_note#lines(), '### 三つ目改') >= 0 && index(the_note#lines
 let s:ns2 = tempname()
 call BState(s:ns2, {'scope': 'note', 'self': s:bid})
 let s:r = system(s:py . ' key ' . shellescape(s:ns2) . ' ctrl-r block ' . s:bid . ' 3')
-call Ok(s:r =~# 'change-prompt(名前> )' && len(BList(s:ns2, 'なんでも')) == 1, 'Ctrl+R: 一覧の中で名前を打つ: ' . s:r)
-call Ok(system(s:py . ' header ' . shellescape(s:ns2)) =~# '名前を', '上の行も名前を付ける説明')
-call Ok(system(s:py . ' key ' . shellescape(s:ns2) . ' esc block ' . s:bid . ' 3') =~# 'change-prompt' && len(BList(s:ns2, '')) > 1, 'Esc で名前付けだけやめる')
+call Ok(s:r =~# ' header ' && system(s:py . ' header ' . shellescape(s:ns2)) =~# 'change-prompt(名前> )' && len(BList(s:ns2, 'なんでも')) == 1, 'Ctrl+R: 一覧の中で名前を打つ: ' . s:r)
+call Ok(system(s:py . ' header ' . shellescape(s:ns2)) =~# '決める', '下のバーも名前を付ける説明')
+call Ok(system(s:py . ' key ' . shellescape(s:ns2) . ' esc block ' . s:bid . ' 3') =~# ' header ' && system(s:py . ' header ' . shellescape(s:ns2)) !~# '名前> ' && len(BList(s:ns2, '')) > 1, 'Esc で名前付けだけやめる')
 call system(s:py . ' key ' . shellescape(s:ns2) . ' ctrl-r block ' . s:bid . ' 3')
 call Ok(system('FZF_QUERY=新しい名 ' . s:py . ' key ' . shellescape(s:ns2) . ' enter block ' . s:bid . ' 3') =~# 'accept' && json_decode(join(readfile(s:ns2), '')).name ==# '新しい名', 'Enter で打った名前に決める')
 call delete(s:ns2)
@@ -571,7 +571,7 @@ call Ok(len(filter(copy(s:nl), 'v:val =~# "^note\t20000202000002\t"')) == 1 && j
 call Ok(len(BList(s:ns, 'ひみつ語')) == 1 && BList(s:ns, 'ひみつ語')[0] =~# '添付の資料', 'ノートは本文でも探せる')
 call Ok(system(s:py . ' key ' . shellescape(s:ns) . ' enter note 20000202000002 1') =~# 'accept', 'ノートで Enter は決める')
 call system(s:py . ' act ' . shellescape(s:ns) . ' scope')
-call Ok(system(s:py . ' header ' . shellescape(s:ns)) =~# 'ノート内ブロック OFF', '上の行に ノート内ブロック OFF')
+call Ok(system(s:py . ' header ' . shellescape(s:ns)) !~# '中身も' && system(s:py . ' header ' . shellescape(s:ns)) =~# 'change-header.*O.*中身', '入力欄の左に「中身も」が無い（OFF）・下のバーに C+O 中身')
 call delete(s:ns)
 " gl: ノートへのリンク、gc: ノートをグループに入れる
 execute 'edit ' . fnameescape(g:the_note_dir . '/20000202000001.md')
@@ -654,11 +654,11 @@ stopinsert
 " gc の Ctrl+T: 続けて ⇔ 1回で（覚えておく）
 let s:st = tempname()
 call BState(s:st, {'act': 'group'})
-call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '1回でやめる', 'gc: 最初は1回でやめる')
+call Ok(matchstr(system(s:py . ' header ' . shellescape(s:st)), 'change-prompt.\{-}>') !~# '続けて', 'gc: 最初は1回でやめる（入力欄の左に「続けて」が無い）')
 call system(s:py . ' act ' . shellescape(s:st) . ' cont')
-call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '続けて', 'gc: Ctrl+T で続けて')
+call Ok(matchstr(system(s:py . ' header ' . shellescape(s:st)), 'change-prompt.\{-}>') =~# '続けて', 'gc: Ctrl+T で続けて')
 call BState(s:st, {'act': 'link'})
-call Ok(system(s:py . ' header ' . shellescape(s:st)) =~# '続けて', 'gl も同じ設定（共通）')
+call Ok(matchstr(system(s:py . ' header ' . shellescape(s:st)), 'change-prompt.\{-}>') =~# '続けて', 'gl も同じ設定（共通）')
 call system(s:py . ' act ' . shellescape(s:st) . ' cont')
 call delete(s:st)
 " 印のすぐ下の空行で gl しても、リンクは印の関係（from: など）にならない
@@ -672,6 +672,35 @@ call Ok(the_note#lines()[2:3] == ['### 印X', ''] && the_note#gl(5) =~# '^\[' &&
 call cursor(line('$'), 1)
 call the_note#browse_done({'purpose': 'blocks', 'act': 'link', 'buf': bufnr('%'), 'lnum': line('$'), 'self': '20000101000096'}, '', [['group', s:g1, 1]])
 call Ok(index(the_note#lines(), '[G1](' . s:g1 . '.md)') >= 0, 'gl: グループへのリンク: ' . string(the_note#lines()))
+" gc の Ctrl+A: いくつか選んで、まとめて1つのグループに（Ctrl+X で元のグループから抜く）
+let s:pick_id = '20000303000001'
+call writefile(['# 選ぶ', '', 'ブロック甲の文。続き', '', '---', '', '### 乙', '', '乙の本文'], g:the_note_dir . '/' . s:pick_id . '.md')
+call the_note#add_mark_to_group(s:g1, s:pick_id, '乙')
+call Ok(index(Body(s:g1), '[乙](' . s:pick_id . '.md#乙)') >= 0, 'Ctrl+A の前: 乙は G1 に')
+let s:st = tempname()
+call BState(s:st, {'act': 'group', 'scope': 'note', 'self': s:pick_id})
+call Ok(system(s:py . ' pick ' . shellescape(s:st) . ' block ' . s:pick_id . ' 3 1') =~# 'pos(1)+down', 'Ctrl+A: 選んで一つ下へ')
+call system(s:py . ' pick ' . shellescape(s:st) . ' block ' . s:pick_id . ' 7 2')
+call Ok(len(json_decode(join(readfile(s:st), '')).sel) == 2 && len(filter(BList(s:st, ''), 'v:val =~# "●"')) == 2, 'Ctrl+A: 2つ選んだ印 ●: ' . string(BList(s:st, '')))
+call Ok(matchstr(system(s:py . ' header ' . shellescape(s:st)), 'change-prompt.\{-}>') =~# '選択 2', '入力欄の左に「選択 2」')
+call Ok(system(s:py . ' key ' . shellescape(s:st) . ' enter block ' . s:pick_id . ' 3') =~# '^accept', 'Ctrl+A のあとの Enter は名前を聞かずに決める')
+call system(s:py . ' pick ' . shellescape(s:st) . ' block ' . s:pick_id . ' 7 2')
+call Ok(len(json_decode(join(readfile(s:st), '')).sel) == 1, 'Ctrl+A もう一度で外す')
+call delete(s:st)
+let s:g2 = s:mkgroup('移す先G')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:pick_id . '.md')
+call the_note#browse_done({'purpose': 'groupadd', 'buf': bufnr('%'), 'items': [['block', s:pick_id, 3], ['block', s:pick_id, 7]], 'move': 1}, '', [['group', s:g2, 1]])
+call Ok(index(Body(s:g2), '[乙](' . s:pick_id . '.md#乙)') >= 0 && join(Body(s:g2)) =~# s:pick_id . '.md#ブロック甲の文', 'まとめて 移す先G に: ' . string(Body(s:g2)))
+call Ok(join(Body(s:g1)) !~# s:pick_id . '.md#', '元のグループ（G1）から抜いた: ' . string(Body(s:g1)))
+call Ok(index(Body(s:pick_id), '### ブロック甲の文') >= 0, '名前の無いブロックは最初の文が名前: ' . string(Body(s:pick_id)))
+" 抜かない（Ctrl+X を押さない）なら、元のグループにも残る
+call the_note#add_mark_to_group(s:g1, s:pick_id, '乙')
+call the_note#browse_done({'purpose': 'groupadd', 'buf': bufnr('%'), 'mark_id': s:pick_id, 'mark_text': '乙', 'move': 0}, '', [['group', s:g2, 1]])
+call Ok(join(Body(s:g1)) =~# s:pick_id . '.md#乙', '残す: G1 にも残る')
+" ノートそのものを移す: ほかのグループの親を外す
+call writefile(['# 移すノート', 'up:', '[G1](' . s:g1 . '.md)', '', '本文'], g:the_note_dir . '/20000303000002.md')
+call the_note#browse_done({'purpose': 'groupadd', 'buf': bufnr('%'), 'note_id': '20000303000002', 'move': 1}, '', [['group', s:g2, 1]])
+call Ok(join(Body('20000303000002')) =~# s:g2 && join(Body('20000303000002')) !~# s:g1, 'ノートを移す: 親は G2 だけ: ' . string(Body('20000303000002')))
 
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
 " 11b. 印そのものがリンクなら、同じノートを印の下の down: に重ねない
@@ -804,6 +833,29 @@ for s:ln in [3, 4, 5]
   let s:gl3 = the_note#lines()
   call Ok(s:gl3[3:6] ==# ['group:', '[相手](' . s:sid . '.md)', '', '[自己](' . s:sid . '.md)'], '印・関係の行の gl は本文の最初に入る（行 ' . s:ln . '）: ' . string(s:gl3))
 endfor
+" 開いている間に外（AI など）で書き換えられたら、保存で消さない
+let s:cid = '20000404000001'
+call writefile(['# 外と自分', '', '一行目', '', '---', '', '二行目'], g:the_note_dir . '/' . s:cid . '.md')
+execute 'edit! ' . fnameescape(g:the_note_dir . '/' . s:cid . '.md')
+call setline(search('^一行目$', 'nw'), '一行目（自分が直した）')
+call writefile(readfile(g:the_note_dir . '/' . s:cid . '.md') + ['', '---', '', 'AI が足した行'], g:the_note_dir . '/' . s:cid . '.md')
+silent write
+call Ok(index(Body(s:cid), '一行目（自分が直した）') >= 0 && index(Body(s:cid), 'AI が足した行') >= 0, '外の変更と自分の変更を合わせて保存: ' . string(Body(s:cid)))
+call Ok(index(the_note#lines(), 'AI が足した行') >= 0 && !&modified, '画面にも外の変更が入る: ' . string(the_note#lines()))
+" 両方が同じ行を変えた: b なら外の版がノートに、自分の版は（衝突）のノートに
+call setline(search('^二行目$', 'nw'), '二行目（自分）')
+call writefile(map(readfile(g:the_note_dir . '/' . s:cid . '.md'), {_, l -> l ==# '二行目' ? '二行目（外）' : l}), g:the_note_dir . '/' . s:cid . '.md')
+let g:the_note_clash_answer = 'b'
+silent write
+unlet g:the_note_clash_answer
+call Ok(index(Body(s:cid), '二行目（外）') >= 0 && index(Body(s:cid), '二行目（自分）') < 0 && index(the_note#lines(), '二行目（外）') >= 0, '衝突: ノートは外の版: ' . string(Body(s:cid)))
+let s:clash = filter(glob(g:the_note_dir . '/*.md', 0, 1), {_, p -> index(readfile(p), '# （衝突）外と自分') >= 0})
+call Ok(len(s:clash) == 1 && index(readfile(get(s:clash, 0, '')), '二行目（自分）') >= 0, '衝突: 自分の版は（衝突）のノートに: ' . string(s:clash))
+" 自分が何も変えていなければ、外の版をそのまま（上書きしない）
+call writefile(readfile(g:the_note_dir . '/' . s:cid . '.md') + ['外だけ'], g:the_note_dir . '/' . s:cid . '.md')
+set modified
+silent write
+call Ok(index(Body(s:cid), '外だけ') >= 0, '自分の変更が無ければ外の版のまま: ' . string(Body(s:cid)))
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

@@ -32,3 +32,17 @@ body { display: flex; flex-direction: column; }
 #gmenu { position: fixed; right: 16px; bottom: 34px; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 13px; line-height: 1.8; }
 #gmenu kbd { display: inline-block; min-width: 1.4em; text-align: center; border: 1px solid var(--line); border-radius: 3px; margin-right: 6px; }
 #statusbar { padding: 2px 12px; font-size: 12px; color: var(--dim); background: var(--bar); border-top: 1px solid var(--line); }
+/* 探す・リンク・分類の一覧（画面いっぱい。下に入力欄と短いキーのバー） */
+#finder { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; z-index: 10; }
+#finder .fmain { flex: 1; display: flex; min-height: 0; }
+#finder .flist { flex: 3; overflow: auto; padding: 8px 0; }
+#finder .fpreview { flex: 2; overflow: auto; padding: 10px 14px; border-left: 1px solid var(--line); color: var(--dim); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
+#finder .fpreview .fhere { color: var(--fg); background: var(--bar); }
+#finder .frow { padding: 6px 16px; white-space: pre-wrap; border-bottom: 1px dashed var(--line); cursor: pointer; line-height: 1.5; }
+#finder .frow.on { background: var(--bar); box-shadow: inset 3px 0 var(--accent); }
+#finder .frow.fgroup { color: var(--accent); font-weight: 600; }
+#finder .fbar { display: flex; gap: 8px; align-items: center; padding: 6px 12px; border-top: 1px solid var(--line); }
+#finder .fprompt { color: var(--accent); white-space: nowrap; font-size: 14px; }
+#finder .fbar input { flex: 1; background: var(--bg); color: var(--fg); border: 0; outline: none; font: inherit; font-size: 15px; }
+#finder .fkeys { padding: 4px 12px 6px; font-size: 12px; color: var(--dim); background: var(--bar); }
+#finder .fkeys b { color: var(--fg); }

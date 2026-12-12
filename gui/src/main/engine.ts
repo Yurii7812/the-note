@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // Vim の中ではリンク先や YAML が隠れている（画面用）。中身は必ずファイルから読む。ここで返すのは ID だけ
-export interface EngineResult { id: string }
+export interface EngineResult { id: string; result?: unknown }
 
 const q = (s: string) => "'" + s.replaceAll("'", "''") + "'"
 
@@ -38,8 +38,9 @@ export class Engine {
     const out = join(this.tmp, 'out.json')
     rmSync(out, { force: true })
     const p = this.start()
-    const tail = `call writefile([json_encode({'id': expand('%:t:r')})], ${q(out)})`
-    p.stdin!.write([...cmds.map(c => 'silent! ' + c), tail, 'silent! %bwipeout!', ''].join('\n'))
+    // 結果（g:the_note_result）があれば一緒に返す
+    const tail = `call writefile([json_encode({'id': expand('%:t:r'), 'result': get(g:, 'the_note_result', '')})], ${q(out)})`
+    p.stdin!.write(['unlet! g:the_note_result', ...cmds.map(c => 'silent! ' + c), tail, 'silent! %bwipeout!', ''].join('\n'))
     const t = Date.now()
     while (!existsSync(out)) {
       if (Date.now() - t > timeout) { p.kill(); throw new Error('engine timeout') }
@@ -60,6 +61,11 @@ export class Engine {
   save(id: string, text: string) {
     writeFileSync(this.path(id), text)
     return this.run([`execute 'edit! ' . fnameescape(${q(this.path(id))})`, 'write'])
+  }
+
+  /** Vim の関数を呼ぶ（引数は JSON から Vim の値に） */
+  call(fn: string, ...args: unknown[]) {
+    return this.run([`call ${fn}(${args.map(a => 'json_decode(' + q(JSON.stringify(a)) + ')').join(', ')})`])
   }
 
   stop() { this.p?.stdin?.end(); this.p = null; rmSync(this.tmp, { recursive: true, force: true }) }

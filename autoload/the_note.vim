@@ -110,25 +110,39 @@ endfunction
 
 " 印の下のかたまりを除いた行（印の行は残す）
 function! s:strip_meta(lines) abort
+  " 印の行だけ match() で拾い、その間はまとめて写す（長い日記で速く）
   let l:out = []
   let l:i = 0
-  while l:i < len(a:lines)
-    call add(l:out, a:lines[l:i])
-    let l:i = (a:lines[l:i] =~# '^###\s\+\S' ? s:meta_end(a:lines, l:i) : l:i) + 1
-  endwhile
+  for l:k in s:match_all(a:lines, '^###\s\+\S', 0)
+    if l:k < l:i | continue | endif
+    call extend(l:out, a:lines[l:i : l:k])
+    let l:i = s:meta_end(a:lines, l:k) + 1
+  endfor
+  call extend(l:out, a:lines[l:i :])
   return l:out
 endfunction
 
 " ファイルの最後の、プログラムが書く所: down:（子）と backlinks:（バックリンク。一番うしろ）
 function! s:back_start(lines) abort
-  let l:i = len(a:lines) - 1
+  " 長いノートでも速いように、行ごとの比較ではなく match() で候補だけを拾う
   let l:r = s:up_range(a:lines)
-  while l:i >= 0
-    if !empty(l:r) && l:i >= l:r[0] && l:i <= l:r[1] | return -1 | endif
-    if a:lines[l:i] =~# '^backlinks:\s*$' && !s:in_meta(a:lines, l:i) | return l:i | endif
-    let l:i -= 1
-  endwhile
+  let l:lo = empty(l:r) ? 0 : l:r[1] + 1
+  for l:i in reverse(s:match_all(a:lines, '^backlinks:\s*$', l:lo))
+    if !s:in_meta(a:lines, l:i) | return l:i | endif
+  endfor
   return -1
+endfunction
+
+" pat に合う行の番号（from から）。match() は Vim の中で速く回る
+function! s:match_all(lines, pat, from, ...) abort
+  let l:out = []
+  let l:end = a:0 ? a:1 : len(a:lines)
+  let l:i = match(a:lines, a:pat, a:from)
+  while l:i >= 0 && l:i < l:end
+    call add(l:out, l:i)
+    let l:i = match(a:lines, a:pat, l:i + 1)
+  endwhile
+  return l:out
 endfunction
 
 " down: の行（backlinks: より前）。無ければ -1
@@ -137,10 +151,9 @@ function! s:down_at(lines) abort
   let l:end = (l:b < 0 ? len(a:lines) : l:b)
   let l:r = s:up_range(a:lines)
   let l:i = empty(l:r) ? s:yaml_len(a:lines) : l:r[1] + 1
-  while l:i < l:end
-    if a:lines[l:i] =~# '^\(down\|group\|note\):\s*$' && !s:in_meta(a:lines, l:i) | return l:i | endif
-    let l:i += 1
-  endwhile
+  for l:j in s:match_all(a:lines, '^\(down\|group\|note\):\s*$', l:i, l:end)
+    if !s:in_meta(a:lines, l:j) | return l:j | endif
+  endfor
   return -1
 endfunction
 
@@ -249,7 +262,8 @@ endfunction
 function! s:sec_links(lines) abort
   let l:out = []
   let l:sec = ''
-  for l:line in s:body_in(a:lines)
+  " リンクも印も無い行は先に外す（長い日記で速く）
+  for l:line in filter(s:body_in(a:lines), 'v:val =~# "](\\|^###"')
     let l:t = s:mark_text(l:line)
     if l:t !=# ''
       let l:sec = s:anchor_key(l:t)
@@ -760,10 +774,11 @@ function! s:convert_marks(lines) abort
   let l:out = []
   let l:code = 0
   let l:seen = 0      " 今のブロックに、名前のほかの中身があったか
+  let l:y = s:yaml_len(a:lines)
   for l:i in range(len(a:lines))
     let l:line = a:lines[l:i]
     if l:line =~# '^\s*```' | let l:code = !l:code | endif
-    let l:body = l:i < l:end && l:i >= s:yaml_len(a:lines) && l:i != l:t && !l:code
+    let l:body = l:i < l:end && l:i >= l:y && l:i != l:t && !l:code
           \ && (empty(l:r) || l:i < l:r[0] || l:i > l:r[1])
     if l:line =~# s:link_pat
       let l:line = substitute(l:line, s:link_pat, '\=submatch(3) !=# "" && s:anchor(submatch(3)) !=# submatch(3) ? "[" . submatch(1) . "](" . submatch(2) . ".md#" . s:anchor(submatch(3)) . ")" : submatch(0)', 'g')
@@ -1005,6 +1020,7 @@ function! s:store(id, new) abort
   else
     call writefile(l:new, l:p)
     if l:b > 0 && bufloaded(l:b)
+      call setbufvar(l:b, 'the_note_base', l:new)
       " Vim の中の中身もそろえる（隠れているノートは、すぐには読み直されないため）
       call s:set_buffer(l:b, l:new)
       call setbufvar(l:b, '&modified', 0)
@@ -1029,6 +1045,7 @@ function! the_note#setup() abort
   let b:the_note_mark_heads = s:mark_heads(s:lines())
   let b:the_note_marks = s:mark_texts(s:lines())
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
+  let b:the_note_base = filereadable(l:p) ? readfile(l:p) : v:null
   nnoremap <buffer><silent> gr        :call the_note#retitle(1)<CR>
   nnoremap <buffer><silent> <Tab>     :call the_note#jump_link(1)<CR>
   nnoremap <buffer><silent> <S-Tab>   :call the_note#jump_link(0)<CR>
@@ -1078,6 +1095,8 @@ function! the_note#setup() abort
     autocmd BufUnload <buffer> call s:cancel_autosave(str2nr(expand('<abuf>')))
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
     autocmd FileChangedShellPost,BufEnter <buffer> call s:hide_yaml() | call s:fold_quiet()
+    " （checktime で別のバッファの分が来ることもあるので、b: ではなく <abuf> に）
+    autocmd FileChangedShellPost <buffer> call setbufvar(str2nr(expand('<abuf>')), 'the_note_base', readfile(expand('<afile>:p')))
   augroup END
   call the_note#syntax()
   call s:hide_yaml()
@@ -1088,6 +1107,7 @@ function! the_note#setup() abort
     call writefile(l:new, expand('<afile>:p'))
     call s:set_buffer(bufnr('%'), l:new)
     setlocal nomodified
+    let b:the_note_base = l:new
   endif
 endfunction
 
@@ -1767,18 +1787,114 @@ function! s:write_cmd() abort
   if mode() =~# '^[iR]' && l:file ==# expand('%:p')
     " 入力中（自動保存）は、書いている所を動かさない: 整えずにファイルへ書くだけ。
     " 変更ありのままにしておき、入力を終えたとき（Esc）に整えて保存する
-    if writefile(s:full_lines(bufnr('%')), l:file) != 0
+    " 外（AI・GUI など）で書き換えられていたら、入力中は書かない（Esc の保存で合わせる）
+    if s:outside_changed(l:file) | return | endif
+    let l:lines = s:full_lines(bufnr('%'))
+    if writefile(l:lines, l:file) != 0
       throw '書けません: ' . l:file
     endif
+    let b:the_note_base = l:lines
     return
   endif
+  if l:file ==# expand('%:p') && !s:merge_outside(l:file) | return | endif
   call s:before_write()
   let l:lines = s:full_lines(bufnr('%'))
   if writefile(l:lines, l:file) != 0
     throw '書けません: ' . l:file
   endif
-  if l:file ==# expand('%:p') | setlocal nomodified | endif
+  if l:file ==# expand('%:p')
+    setlocal nomodified
+    let b:the_note_base = l:lines
+  endif
   call s:after_write()
+endfunction
+
+" ---------------------------------------------------------------- 外での書き換え（古い画面のまま上書きしない）
+" b:the_note_base = 最後に読んだ／書いたときのファイルの中身。保存の前にファイルがこれと違えば、
+" 開いている間に外（AI・GUI・同期）で書き換えられた。黙って上書きすると外の変更が消える
+
+function! s:outside_changed(file) abort
+  let l:base = get(b:, 'the_note_base', v:null)
+  return type(l:base) == v:t_list && filereadable(a:file) && readfile(a:file) !=# l:base
+endfunction
+
+" 保存の前: 外の変更と自分の変更を合わせる。合わせられないときだけ聞く。1 = このまま保存する / 0 = 保存しない
+function! s:merge_outside(file) abort
+  if !s:outside_changed(a:file) | return 1 | endif
+  let l:base = b:the_note_base
+  let l:disk = readfile(a:file)
+  let l:mine = s:full_lines(bufnr('%'))
+  if l:mine ==# l:base
+    " 自分は何も変えていない: 黙って読み直す
+    call s:take_outside(l:disk)
+    return 0
+  endif
+  let l:tmp = [tempname(), tempname(), tempname()]
+  call writefile(l:base, l:tmp[0])
+  call writefile(l:mine, l:tmp[1])
+  call writefile(l:disk, l:tmp[2])
+  let l:merged = systemlist('python3 -I ' . shellescape(s:root() . '/bin/the-note-merge') . ' ' . join(map(copy(l:tmp), 'shellescape(v:val)')))
+  let l:clean = v:shell_error == 0
+  for l:t in l:tmp | call delete(l:t) | endfor
+  if l:clean
+    call s:set_buffer(bufnr('%'), l:merged)
+    call s:fold_quiet()
+    let b:the_note_base = l:disk
+    echomsg 'the-note: 外（AI など）での変更と合わせて保存しました'
+    return 1
+  endif
+  let l:ans = s:ask_clash()
+  if l:ans ==# 'r'
+    call s:take_outside(l:disk)
+  elseif l:ans ==# 'o'
+    return 1
+  elseif l:ans ==# 'b'
+    let l:id = s:clash_note(l:mine)
+    call s:take_outside(l:disk)
+    echomsg 'the-note: 自分の版は「' . s:title(l:id) . '」に残しました'
+  endif
+  return 0
+endfunction
+
+function! s:ask_clash() abort
+  if exists('g:the_note_clash_answer') | return g:the_note_clash_answer | endif
+  redraw
+  echohl WarningMsg
+  echo 'このノートは開いている間に外（AI・GUI など）で書き換えられ、同じ所を自分も変えています。'
+  echohl None
+  echo 'r 読み直す（自分の変更を捨てる） / o 上書き（外の変更が消える） / b 両方残す（自分の版を別のノートに） / ほか やめる: '
+  let l:c = nr2char(getchar())
+  redraw
+  return l:c
+endfunction
+
+" 外の中身をバッファに入れて、変更なしにする
+function! s:take_outside(disk) abort
+  call s:set_buffer(bufnr('%'), a:disk)
+  call s:fold_quiet()
+  setlocal nomodified
+  let b:the_note_base = a:disk
+  let b:the_note_ups = s:ups_in(s:lines())
+  let b:the_note_links = s:body_links(s:lines())
+endfunction
+
+" 自分の版を「（衝突）題」のノートに残す（親は元のノートと同じ）
+function! s:clash_note(mine) abort
+  let l:y = s:yaml_len(a:mine)
+  let l:body = a:mine[l:y :]
+  let l:t = s:title_in(l:body[: 20], expand('%:t:r'))
+  let l:id = s:new_id()
+  let l:k = match(l:body, '^# ')
+  if l:k >= 0
+    let l:body[l:k] = '# （衝突）' . l:t
+  else
+    let l:body = ['# （衝突）' . l:t, ''] + l:body
+  endif
+  " 自分の版の down: / backlinks: は外す（元のノートの方が持つ）
+  let l:d = s:down_start(l:body)
+  if l:d >= 0 | let l:body = l:body[: l:d - 1] | endif
+  call writefile(l:body, s:path(l:id))
+  return l:id
 endfunction
 
 " \h は関係も聞く（d: 子 / u: 親 / o: 本文のリンクだけ。Enter は d）。a:2 で関係を渡せば聞かない
@@ -2446,6 +2562,15 @@ function! s:blocks_done(ctx, rows) abort
     return
   endif
   if bufnr('%') != a:ctx.buf | return | endif
+  let l:sel = get(l:st, 'sel', [])
+  if l:act ==# 'group' && !empty(l:sel)
+    " Ctrl+A で選んだものを、まとめて1つのグループに入れる（名前はグループを選んでから付ける）
+    let l:st.sel = []
+    let l:st.focus = {'id': l:id, 'line': l:k}
+    call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
+          \ {'buf': a:ctx.buf, 'items': l:sel, 'then_blocks': l:st})
+    return
+  endif
   if l:kind ==# 'note'
     " ノートそのもの（ブロックに分けない）: gl はノートへのリンク、gc はグループに入れる（ノートの親にする）
     if l:act ==# 'link'
@@ -2567,15 +2692,22 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     else
       let l:g = l:rows[0][1]
     endif
+    let l:move = get(a:ctx, 'move', 0)
+    if has_key(a:ctx, 'items')
+      if s:is_group(l:g) && l:g !=# 'index'
+        let l:n = s:items_to_group(l:g, a:ctx.items, l:move)
+        echo l:n . ' 件を ' . s:title(l:g) . ' に' . (l:move ? '移しました' : '入れました')
+      endif
+      if has_key(a:ctx, 'then_blocks') && s:cont()
+        call timer_start(10, {-> the_note#blocks('group', a:ctx.then_blocks)})
+      endif
+      return
+    endif
     if has_key(a:ctx, 'note_id')
       " gc: ノートをまるごとグループに入れる（グループをノートの親にする）
       if s:is_group(l:g) && l:g !=# 'index'
-        let l:nl = s:read(a:ctx.note_id)
-        if index(s:ups_in(l:nl), l:g) < 0
-          call s:store(a:ctx.note_id, s:add_ups(l:nl, [l:g]))
-          call s:update(l:g)
-        endif
-        echo '「' . s:title(a:ctx.note_id) . '」を ' . s:title(l:g) . ' に入れました'
+        call s:note_to_group(l:g, a:ctx.note_id, l:move)
+        echo '「' . s:title(a:ctx.note_id) . '」を ' . s:title(l:g) . ' に' . (l:move ? '移しました' : '入れました')
       endif
       if has_key(a:ctx, 'then_blocks') && s:cont()
         call timer_start(10, {-> the_note#blocks('group', a:ctx.then_blocks)})
@@ -2587,8 +2719,13 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
       let a:ctx.mark_text = s:put_mark(a:ctx.mark_id, a:ctx.mark_k, a:ctx.mark_text)
       if a:ctx.mark_text ==# '' | return | endif
     endif
+    if s:is_group(l:g) && l:g !=# 'index' && l:move
+      call s:unlist_others(l:g, a:ctx.mark_id, a:ctx.mark_text)
+    endif
     if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
-      echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に載せました'
+      echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に' . (l:move ? '移しました' : '載せました')
+    elseif s:is_group(l:g) && l:g !=# 'index' && l:move
+      call s:update(a:ctx.mark_id)
     endif
     if has_key(a:ctx, 'then_blocks') && s:cont()
       " gc: 一覧に戻って続けて分類する（一覧の Ctrl+T で「1回でやめる」にできる）
@@ -2656,6 +2793,68 @@ function! s:mark_here() abort
 endfunction
 
 " 印をグループに載せる（グループの down の、ノートのかたまりの先頭に [印](ID.md#印)）
+" ---- GUI（裏で動く vim）から呼ぶ入口。結果は g:the_note_result に置く（GUI がファイルと一緒に受け取る）
+function! the_note#put_mark_at(id, flnum, name) abort
+  let g:the_note_result = s:put_mark(a:id, a:flnum, a:name)
+endfunction
+
+function! the_note#create_child(title, parent) abort
+  let g:the_note_result = s:create(a:title, a:parent)
+endfunction
+
+function! the_note#items_into_group(g, items, move) abort
+  let g:the_note_result = s:items_to_group(a:g, a:items, a:move)
+endfunction
+
+" ノートをグループに入れる（グループをノートの親にする）。move なら、ほかのグループの親は外す
+function! s:note_to_group(g, id, move) abort
+  let l:nl = s:read(a:id)
+  let l:ups = s:ups_in(l:nl)
+  let l:drop = a:move ? filter(copy(l:ups), {_, u -> u !=# a:g && s:is_group(u)}) : []
+  if index(l:ups, a:g) >= 0 && empty(l:drop) | return | endif
+  let l:new = filter(copy(l:ups), {_, u -> index(l:drop, u) < 0})
+  if index(l:new, a:g) < 0 | call add(l:new, a:g) | endif
+  call s:store(a:id, s:with_ups(l:nl, l:new))
+  for l:u in [a:g] + l:drop | call s:update(l:u) | endfor
+endfunction
+
+" 印を、g 以外のグループから外す（gc の「元のグループから抜く」）
+function! s:unlist_others(g, id, text) abort
+  let l:key = s:anchor_key(s:anchor(a:text))
+  for l:t in s:grep('(' . a:id . '.md#', 0)
+    if l:t !=# a:g && l:t !=# a:id && s:is_group(l:t)
+      call s:unlist_mark(l:t, a:id, l:key)
+    endif
+  endfor
+endfunction
+
+" Ctrl+A で選んだもの（[種類, ID, 行]）をまとめてグループへ。名前の無いブロックは最初の文を名前にする。
+" 同じノートの中は下から（名前の行を足すと、上の行の番号は変わらない）
+function! s:items_to_group(g, items, move) abort
+  let l:done = 0
+  for l:it in sort(copy(a:items), {x, y -> x[1] ==# y[1] ? y[2] - x[2] : (x[1] <# y[1] ? -1 : 1)})
+    let [l:kind, l:id, l:k] = [l:it[0], l:it[1], str2nr(l:it[2])]
+    if !s:exists(l:id) | continue | endif
+    if l:kind ==# 'note'
+      call s:note_to_group(a:g, l:id, a:move)
+      let l:done += 1
+      continue
+    endif
+    let l:line = get(s:read(l:id), l:k - 1, '')
+    let l:t = s:mark_text(l:line)
+    if l:t ==# ''
+      let l:t = s:put_mark(l:id, l:k, s:default_name(l:line))
+      if l:t ==# '' | continue | endif
+    endif
+    if a:move | call s:unlist_others(a:g, l:id, l:t) | endif
+    if s:list_mark(a:g, l:id, l:t) || a:move | let l:done += 1 | endif
+  endfor
+  for l:id in uniq(sort(map(copy(a:items), 'v:val[1]')))
+    if s:exists(l:id) | call s:update(l:id) | endif
+  endfor
+  return l:done
+endfunction
+
 function! the_note#add_mark_to_group(group, id, text) abort
   let l:r = s:list_mark(a:group, a:id, a:text)
   if l:r | call s:update(a:id) | endif

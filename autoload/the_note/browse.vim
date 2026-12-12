@@ -60,7 +60,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
         \ get(a:ctx, 'flnum', 0), shellescape(get(a:ctx, 'review', '')), get(a:ctx, 'all', 0)])
   let l:py = s:py() . ' '
   let l:list = 'reload(' . l:py . 'list ' . shellescape(l:st) . ' {q})'
-  let l:head = 'transform-header(' . l:py . 'header ' . shellescape(l:st) . ')'
+  let l:head = 'transform(' . l:py . 'header ' . shellescape(l:st) . ')'
   let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' ' . a . ')+' . l:list . '+' . l:head}
   \" 中へ・上へは、検索の文字を消してから
   let l:Move = {a -> 'execute-silent(' . l:py . 'act ' . shellescape(l:st) . ' ' . a . ')+clear-query+' . l:list . '+' . l:head}
@@ -68,7 +68,7 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
         \ '--prompt=' . (a:purpose ==# 'groupadd' ? '分類先> ' : a:purpose ==# 'markpick' ? '印> ' : a:purpose ==# 'open' ? '開く> ' : 'リンク> '),
         \ '--color=hl:red:bold,hl+:red:bold,header:italic',
         \ '--preview=' . l:py . 'preview ' . shellescape(l:st) . ' {1} {2} {3} {q}',
-        \ '--preview-window=right:50%:wrap:+{3}/2',
+        \ '--preview-window=right:40%:wrap:+{3}/2', '--header-first',
         \ '--bind=start:' . l:list . '+' . l:head,
         \ '--bind=change:' . l:list,
         \ '--bind=tab:' . l:Act('mode'),
@@ -87,6 +87,8 @@ function! the_note#browse#start(purpose, vault, scope, mode, deep, ctx) abort
           \ '--expect=ctrl-r,ctrl-g', '--prompt=' . (a:purpose ==# 'review' ? '整理> ' : a:purpose ==# 'spotopen' ? '開く> ' : a:purpose ==# 'spotgroup' ? '分類する印> ' : 'リンク先> ')])
   elseif l:group
     call filter(l:opts, 'v:val !~# "^--bind=\\%(tab\\|btab\\|ctrl-t\\|ctrl-d\\|ctrl-a\\):"')
+    " Ctrl+X: 選んだグループに入れるとき、元のグループから抜く ⇔ 残す
+    call add(l:opts, '--bind=ctrl-x:' . l:Act('move'))
   elseif a:purpose ==# 'markpick' || get(a:ctx, 'only_marks', 0)
     call filter(l:opts, 'v:val !~# "^--bind=\\%(tab\\|btab\\|ctrl-t\\|ctrl-d\\|ctrl-a\\|right\\|left\\|ctrl-l\\|load\\):"')
   endif
@@ -110,7 +112,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
   let l:py = s:py() . ' '
   let l:q = shellescape(a:st)
   let l:list = 'reload(' . l:py . 'list ' . l:q . ' {q})'
-  let l:head = 'transform-header(' . l:py . 'header ' . l:q . ')'
+  let l:head = 'transform(' . l:py . 'header ' . l:q . ')'
   let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . l:q . ' ' . a . ')+' . l:list . '+' . l:head}
   let l:Key = {k -> 'transform(' . l:py . 'key ' . l:q . ' ' . k . ' {1} {2} {3})'}
   let l:opts = ['--ansi', '--disabled', '--read0', '--delimiter=\t', '--with-nth=4', '--print-query',
@@ -118,7 +120,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--prompt=' . {'go': '移動> ', 'link': 'リンク> ', 'group': '分類> '}[a:ctx.act],
         \ '--color=hl:red:bold,hl+:red:bold,header:italic',
         \ '--preview=' . l:py . 'preview ' . l:q . ' {1} {2} {3} {q}',
-        \ '--preview-window=right:45%:wrap:+{3}/2',
+        \ '--preview-window=right:40%:wrap:+{3}/2', '--header-first',
         \ '--bind=start:' . l:list . '+' . l:head,
         \ '--bind=change:' . l:list,
         \ '--bind=enter:' . l:Key('enter'),
@@ -130,6 +132,8 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
   call add(l:opts, '--bind=ctrl-t:' . l:Act('cont'))
   call add(l:opts, '--bind=ctrl-o:' . l:Act('inner'))
   call add(l:opts, '--bind=ctrl-x:transform(' . l:py . 'check ' . l:q . ' {1} {2} {3} $FZF_POS)')
+  " Ctrl+A: いくつか選んで、まとめてグループに入れる（gc）
+  if a:ctx.act ==# 'group' | call add(l:opts, '--bind=ctrl-a:transform(' . l:py . 'pick ' . l:q . ' {1} {2} {3} $FZF_POS)') | endif
   if a:ctx.act ==# 'group' | call add(l:opts, '--bind=btab:' . l:Act('unc')) | endif
   let l:ready = tempname()
   call s:ready_bind(l:opts, l:ready)
@@ -146,8 +150,9 @@ function! s:run(cmd, ctx, pre) abort
   let l:pre .= s:typeahead()
   let l:buf = term_start(['sh', '-c', l:cmd], {'hidden': 1, 'term_finish': 'close',
         \ 'exit_cb': {j, status -> timer_start(1, {-> s:done(l:ctx, status, 0)})}})
-  let l:ctx.popup = popup_create(l:buf, {'minwidth': &columns * 9 / 10, 'maxwidth': &columns * 9 / 10,
-        \ 'minheight': &lines * 8 / 10, 'maxheight': &lines * 8 / 10, 'border': [],
+  " 検索の画面は大きく（画面いっぱい。枠だけ残す）
+  let l:ctx.popup = popup_create(l:buf, {'minwidth': &columns - 2, 'maxwidth': &columns - 2,
+        \ 'minheight': &lines - 2, 'maxheight': &lines - 2, 'border': [],
         \ 'borderchars': ['─', '│', '─', '│', '╭', '╮', '╯', '╰']})
   " 開いた直後（fzf の一覧が出るまで）に打たれた文字は預かって、一覧が出たら渡す（10 秒まで）
   call timer_start(20, {-> s:forward(l:buf, l:ctx.ready, l:pre, 500)})
@@ -177,6 +182,10 @@ function! s:done(ctx, status, tries) abort
   if a:ctx.purpose ==# 'blocks' && filereadable(a:ctx.st)
     " 画面の続き（名前を付けたり分けたりしたあと、同じ表示で開き直す）
     let a:ctx.state = json_decode(join(readfile(a:ctx.st), ''))
+  endif
+  if a:ctx.purpose ==# 'groupadd' && filereadable(a:ctx.st)
+    " Ctrl+X: 元のグループから抜くか
+    let a:ctx.move = get(json_decode(join(readfile(a:ctx.st), '')), 'move', v:false) ? 1 : 0
   endif
   call delete(a:ctx.out)
   call delete(a:ctx.st)

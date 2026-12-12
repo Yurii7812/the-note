@@ -45,7 +45,9 @@ INSTRUCTIONS = """the-note は利用者のメインのノート（Vim の小さ�
 - 印をグループに載せるのは、ノートはそのグループに属さないが、その中の一部の話だけが属すとき（日記・ジャーナルの中の話など）だけ。そのときは add_mark で印（### の見出し）を差し込み（利用者が付けた印があればそれを使う）、add_mark_to_group で載せる。印は少なく、話のまとまりごとに1つ。
 - 印（### 語）のすぐ下の from:/up:/backlinks: と、ノートの題の下の from:/up:/backlinks:、グループの group:/note:（子の一覧）はプログラムが書く所。手で書き換えない。
 - 本文は --- で区切った「ブロック」の集まり。印（### 語）は、ブロックの先頭に付ける名前（ブロックにしか付かない）。名前のないブロックもある。
-- 利用者に「メモっといて」「書いておいて」などと言われたら、journal で今日の日記（ジャーナリング）に書く。別のノートは作らない。
+- 利用者の発言（考え・思いつき・音声入力）は、基本的にそのまま journal で今日の日記（ジャーナリング）に書いてよい。「メモっといて」「書いておいて」と言われたら必ず書く。言い換えない。別のノートは作らない。
+- 日記に書くときは毎回 journal を使う（今日の日付ノートを毎回確かめてから書く。日付が変わったら新しい日のノートに入る）。前の追記とは自動で --- で区切られる。話が変わるところでも --- で区切り、適宜空行を入れる。
+- journal が「前に書き足した文章が消えている」と断ったら、勝手に書き直さず、まず利用者に知らせる。
 - 作ったノートや変えた所は、題とグループの一覧で利用者に報告する。
 - 利用者は日本語で書く。新しく書くものも日本語で。"""
 
@@ -213,8 +215,20 @@ def t_journal(a):
         if text:
             if any(tn.META.match(l) for l in text.splitlines()):
                 raise ValueError('関係の行は専用の操作を使ってください')
-            tn.insert_before_down(n, text.split('\n'))
+            check_lost_append(n, a.get('force'))
+            tn.insert_before_down(n, with_divider(n, text.split('\n')))
+    if text:
+        record_append(n.id, text)
     return f'{day}: {n.id}{made}' + ('。文章を追記しました' if text else '')
+
+
+def with_divider(n, new):
+    """書き足す文の前に --- を入れて、新しいブロックにする（本文がまだ無い・最後がもう --- なら入れない）"""
+    start = n.head[1] if n.head != (0, 0) else n.ylen
+    body = [l for l in n.lines[start:tn.tail_start(n.lines)] if l.strip() and not l.startswith('# ')]
+    if not body or body[-1].strip() == '---' or (new and new[0].strip() == '---'):
+        return new
+    return ['---', ''] + new
 
 
 def t_add_parents(a):
@@ -385,6 +399,64 @@ def put_bytes(path, data):
             os.unlink(name)
 
 
+last_backup = ''
+KEEP_DAYS = 14
+
+
+def prune_backups(d):
+    """AI の変更の控え（mcp-日時）は 2 週間で消す"""
+    limit = time.time() - KEEP_DAYS * 86400
+    import shutil
+    for x in d.glob('mcp-*'):
+        with contextlib.suppress(OSError):
+            if x.is_dir() and x.stat().st_mtime < limit:
+                shutil.rmtree(x)
+
+
+def appends_path():
+    """AI が最後に書き足した文章（ノートごと）。古い内容での上書きに気付くため"""
+    return os.environ.get('THE_NOTE_MCP_APPENDS') or os.path.join(os.path.dirname(STATE), 'mcp-appends.json')
+
+
+def appends_load():
+    try:
+        with open(appends_path(), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def appends_save(d):
+    os.makedirs(os.path.dirname(appends_path()), exist_ok=True)
+    tn.write_lines(appends_path(), [json.dumps(d, ensure_ascii=False)])
+
+
+def check_lost_append(n, force):
+    """前に AI が書き足した文章が、まだノートにあるか。消えていたら（古い内容で上書きされた）追記を止める"""
+    rec = appends_load().get(n.id)
+    if force or not rec or not rec.get('text'):
+        return
+    # 利用者が少し直しただけ（誤字など）では止めない: 書き足した行の半分より多くが無く、しかも行数が減っているときだけ
+    have = {l.strip() for l in n.lines if l.strip()}
+    want = [l.strip() for l in rec['text'].split('\n') if l.strip()]
+    gone = sum(1 for l in want if l not in have)
+    if want and gone * 2 > len(want) and len(have) < rec.get('lines', 0):
+        head = rec['text'].strip().replace('\n', ' ')[:80]
+        raise ValueError('前に書き足した文章が、このノートから消えています（開いていたエディターが古い内容で上書きした可能性があります）。'
+                         f'追記は止めました。利用者に知らせてください。消えた文章の頭:「{head}」'
+                         + (f'。書き足す前の控え: {rec.get("backup")}' if rec.get('backup') else '')
+                         + '。もう一度書き足すときは、消えた分も含めて force=true で')
+
+
+def record_append(i, text):
+    d = appends_load()
+    n = load().get(i)
+    lines = len({l.strip() for l in n.lines if l.strip()}) if n else 0
+    d[i] = {'text': text, 'backup': last_backup, 'lines': lines, 'at': datetime.datetime.now().isoformat(timespec='seconds')}
+    appends_save(d)
+
+
 @contextlib.contextmanager
 def staged_edit():
     """変更を別の一時ディレクトリで作り、成功した場合だけ実ノートに反映する。"""
@@ -409,6 +481,9 @@ def staged_edit():
             for name in changed:
                 if name in original:
                     (backup / name).write_bytes(original[name])
+            global last_backup
+            last_backup = str(backup)
+            prune_backups(v / '.the-note-backups')
             committed = []
             try:
                 for name in changed:
@@ -668,27 +743,88 @@ def t_attach_file(a):
     with lock:
         v = Path(vault())
         n = need(tn.load(str(v)), a['id']) if a.get('id') else None
-        d = v / 'attachments'
-        d.mkdir(exist_ok=True)
-        stem, ext = os.path.splitext(name)
-        target = d / name
-        k = 0
-        while target.exists() and target.read_bytes() != data:
-            k += 1
-            target = d / f'{stem}-{k}{ext}'
-        put_bytes(target, data)
+        target, link = save_attachment(v, name, data, a.get('label'))
     rel = 'attachments/' + target.name
-    isimg = ext.lower() in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp')
-    from urllib.parse import quote
-    # 画像は <img>（幅 50%）。それ以外はふつうのリンク
-    link = (f'<img src="attachments/{quote(target.name)}" width="50%">' if isimg
-            else f'[{a.get("label") or target.name}]({"attachments/" + quote(target.name)})')
     if n:
         if n.is_group:
             raise ValueError('グループに本文は書きません')
         with staged_edit() as sv:
             tn.insert_before_down(need(tn.load(sv), a['id']), [link])
     return f'保存しました: {rel}' + (f'（{n.title} の末尾にリンクを足しました: {link}）' if n else '')
+
+
+def save_attachment(v, name, data, label=None):
+    """attachments/ に保存（同じ名前で中身が違えば -1 などを付ける）。(保存先, 本文に入れる行)"""
+    d = v / 'attachments'
+    d.mkdir(exist_ok=True)
+    stem, ext = os.path.splitext(name)
+    target = d / name
+    k = 0
+    while target.exists() and target.read_bytes() != data:
+        k += 1
+        target = d / f'{stem}-{k}{ext}'
+    put_bytes(target, data)
+    isimg = ext.lower() in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.heic')
+    from urllib.parse import quote
+    # 画像は <img>（幅 50%）。それ以外はふつうのリンク
+    link = (f'<img src="attachments/{quote(target.name)}" width="50%">' if isimg
+            else f'[{label or target.name}]({"attachments/" + quote(target.name)})')
+    return target, link
+
+
+# ---------------------------------------------------------------- 画像を入れるページ（AI は画像の中身を渡せないため）
+# image_upload_link が 1 回だけ使える URL を返す。利用者がそのページで画像を選ぶと、ノートの指定の所に入る。
+uploads = {}
+UPLOAD_TTL = 3600
+
+
+def t_image_upload_link(a):
+    n = need(load(), a['id'])
+    if n.is_group:
+        raise ValueError('グループに本文は書きません')
+    after = (a.get('after') or '').strip()
+    if after and not any(l.strip() == after for l in n.lines):
+        raise ValueError('after の行が見つかりません（行の文そのままを渡してください）')
+    import secrets
+    tok = secrets.token_urlsafe(18)
+    now = time.time()
+    for k in [k for k, x in uploads.items() if x['until'] < now]:
+        uploads.pop(k, None)
+    uploads[tok] = {'id': n.id, 'after': after, 'caption': (a.get('caption') or '').strip(), 'until': now + UPLOAD_TTL}
+    base = state.get('public') or state.get('local') or ''
+    base = base.split('/mcp/')[0] if base else 'http://127.0.0.1'
+    return (f'このページを利用者に渡してください（1 回だけ・1 時間まで）: {base}/up/{tok}\n'
+            f'開いて画像を選ぶと「{n.title}」の' + (f'「{after[:30]}」の下' if after else '本文の終わり') + 'に入ります。')
+
+
+def place_upload(rec, name, data):
+    v = Path(vault())
+    with lock:
+        target, link = save_attachment(v, name, data)
+    new = [link] + ([rec['caption']] if rec['caption'] else [])
+    with staged_edit() as sv:
+        n = need(tn.load(sv), rec['id'])
+        lines = list(n.lines)
+        k = next((i for i in range(len(lines)) if rec['after'] and lines[i].strip() == rec['after']), None)
+        if k is None:
+            tn.insert_before_down(n, new)
+        else:
+            lines[k + 1:k + 1] = new
+            tn.write_lines(n.path, lines)
+    return target.name
+
+
+UPLOAD_PAGE = '''<!DOCTYPE html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>the-note に画像を入れる</title>
+<style>body{font:16px sans-serif;max-width:32em;margin:2em auto;padding:0 1em}button,input{font:inherit;margin:.5em 0}</style>
+<h1>the-note に画像を入れる</h1><p>%s</p>
+<input type="file" id="f" accept="image/*"><br><button id="b">入れる</button><p id="r"></p>
+<script>
+document.getElementById('b').onclick=async()=>{const f=document.getElementById('f').files[0];const r=document.getElementById('r');
+if(!f){r.textContent='画像を選んでください';return}r.textContent='送っています…';
+const res=await fetch(location.pathname,{method:'POST',headers:{'x-filename':encodeURIComponent(f.name)},body:f});
+r.textContent=res.ok?'入れました。このページは閉じてかまいません。':'入れられませんでした（'+res.status+'）。もう一度 AI に頼んでください。'}
+</script></html>'''
 
 
 def t_write_note(a):
@@ -742,7 +878,9 @@ def t_append_text(a):
         # 本文の末尾だけに追加。down/backlinks は生成領域なので触れない。
         if any(tn.META.match(l) for l in value.splitlines()):
             raise ValueError('関係の行は専用の操作を使ってください')
+        check_lost_append(n, a.get('force'))
         tn.insert_before_down(n, value.rstrip('\n').split('\n'))
+    record_append(n.id, value.rstrip('\n'))
     return f'指定された文章を追記しました: {n.title}'
 
 
@@ -818,7 +956,7 @@ TOOLS = [
      {'title': S('題'), 'body': S('本文（Markdown）'), 'parents': L('親の ID'), 'is_group': {'type': 'boolean'},
       'ai_kind': {'type': 'string', 'enum': ['切り抜き', 'まとめ', '補足']}, 'mark_before': S('親が利用者のノートのとき: 印を置く場所＝話の最初の行（そのまま）。本文の終わりなら (末尾)'), 'mark_after': S('mark_before の別名'), 'source': S('切り抜き・まとめの元のノートの ID'), 'lines': S('元のノートの行（例 108-125）')},
      ['title', 'parents'], t_create_note, False),
-    ('journal', '今日のジャーナル（日付ノート。Vim の gj と同じ）の ID を返す。無ければ AI 属性の無い通常のノートを日記グループの下に作る。text を渡すと、その文章をそのまま末尾に追記する（「メモっといて」はこれ）', {'text': S('追記する文章（省くと取得・作成だけ）')}, [], t_journal, False),
+    ('journal', '今日のジャーナル（日付ノート。Vim の gj と同じ）の ID を返す。無ければ AI 属性の無い通常のノートを日記グループの下に作る。text を渡すと、その文章をそのまま末尾に追記する（「メモっといて」はこれ）', {'text': S('追記する文章（省くと取得・作成だけ）。前の追記とは --- で区切られる'), 'force': {'type': 'boolean', 'description': '前に書き足した文章が消えていると断られたときだけ。利用者に知らせてから'}}, [], t_journal, False),
     ('add_parents', 'ノートに親を足す（利用者のノートにもしてよい。本文は変えない）', {'id': S('ノートの ID'), 'parents': L('足す親の ID')}, ['id', 'parents'], t_add_parents, False),
     ('add_related', 'ノートの本文の最後に「関連 AI: [題](ID.md) …」の1行を足す（利用者のノートに AI がリンクを足す唯一の方法）', {'id': S('ノートの ID'), 'links': L('リンク先の ID')}, ['id', 'links'], t_add_related, False),
     ('edit_ai_note', 'AI が作ったノート（YAML に ai:）の題・本文を直す。利用者のノートは直せない', {'id': S('ノートの ID'), 'title': S('新しい題'), 'body': S('新しい本文（親と down は変わらない）')}, ['id'], t_edit_ai_note, False),
@@ -834,9 +972,10 @@ TOOLS = [
     ('rename_mark', '印を改名して既存のアンカー参照をすべて更新する。印以外の本文は変えない', {'id': S('ノートID'), 'mark': S('旧名'), 'title': S('新しい印の名。ノートへの Markdown リンクも可'), 'deduplicate': {'type': 'boolean', 'description': 'リンク付き印への移行時のみ、同じリンクの直後の重複と、その印を指す親関係を解除する'}}, ['id', 'mark', 'title'], t_rename_mark, False),
     ('remove_mark', '利用者が明示したときだけ: ### の行と、その下の関係行）を消し、グループからの参照も外す。本文の他の行は変えない。バックアップ付き', {'id': S('ノートID'), 'mark': S('印の名前'), 'explicit_user_request': {'type': 'boolean'}}, ['id', 'mark'], t_remove_mark, False),
     ('attach_file', '画像・ファイルを vault の attachments/ に保存する。id を渡すとそのノートの本文末尾に <img …>（画像・幅 50%）／[](…) のリンクも足す。data は base64。50MB まで', {'id': S('リンクを足すノートID（省くと保存だけ）'), 'filename': S('ファイル名（例 photo.png）'), 'data': S('base64 のファイルの中身'), 'label': S('リンクの表示名（省略可）')}, ['filename', 'data'], t_attach_file, False),
+    ('image_upload_link', '画像をノートに入れる（AI は画像の中身を渡せないので、利用者が画像を選ぶページの URL を作る）。利用者が画像を送って「書いといて」と言ったら、これで URL を作って渡す。after に行の文を渡すとその行の下、省くと本文の終わりに入る。caption は画像の下に置く利用者の言葉', {'id': S('入れる先のノートID'), 'after': S('この行（文そのまま）のすぐ下に入れる。省くと本文の終わり'), 'caption': S('画像の下に置く文（任意）')}, ['id'], t_image_upload_link, False),
     ('write_note', 'ノートの中身（YAML から本文まで）をファイルごと書き換える。何でも直せる最後の手段。バックアップ付き。印・down/backlinks は保存時に作り直される', {'id': S('ノートID'), 'content': S('新しいファイルの全文')}, ['id', 'content'], t_write_note, False),
     ('replace_text', '利用者が個別に明示した本文の変更のみ。元の文章が一意に一致した場合に置換。バックアップ付き', {'id': S('ノートID'), 'old_text': S('元の文章そのまま'), 'new_text': S('新しい文章'), 'explicit_user_request': {'type': 'boolean'}}, ['id', 'old_text', 'new_text'], t_replace_text, False),
-    ('append_text', '利用者が個別に明示した文章を、指定ノートの本文末尾に追記。生成領域は変更しない。利用者が「メモっといて」と言った自分の言葉は、リンクや別ノートにせず、そのまま当日の日付ノートにこれで足す（言い換えない）', {'id': S('ノートID'), 'text': S('追記する文章'), 'explicit_user_request': {'type': 'boolean'}}, ['id', 'text'], t_append_text, False),
+    ('append_text', '利用者が個別に明示した文章を、指定ノートの本文末尾に追記。生成領域は変更しない。利用者が「メモっといて」と言った自分の言葉は、リンクや別ノートにせず、そのまま当日の日付ノートにこれで足す（言い換えない）', {'id': S('ノートID'), 'text': S('追記する文章'), 'explicit_user_request': {'type': 'boolean'}, 'force': {'type': 'boolean', 'description': '前に書き足した文章が消えていると断られたときだけ'}}, ['id', 'text'], t_append_text, False),
     ('dissolve_group', '不要なグループ階層を一段取り除く。子は元の親へ移し、グループ原本はバックアップに残す。明示されたグループだけ', {'id': S('解体するグループID')}, ['id'], t_dissolve_group, False),
     ('archive_note', '利用者が個別に明示したノートをバックアップへ退避。子や参照が残る場合は拒否。永久削除はしない', {'id': S('対象ID'), 'explicit_user_request': {'type': 'boolean'}}, ['id', 'explicit_user_request'], t_archive_note, False),
     ('mark_done', 'ノートを処理済みにする（until を渡すと、その行まで）。整理し終えたノートに必ず付ける', {'id': S('ノートの ID'), 'until': S('最後に処理した行の文（省くと本文の最後まで）')}, ['id'], t_mark_done, False),
@@ -908,6 +1047,26 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        tok, rec = self.upload_rec()
+        if tok is not None:
+            if not rec:
+                return self.send(404)
+            n = int(self.headers.get('content-length') or 0)
+            if n <= 0 or n > 50 * 1024 * 1024:
+                return self.send(413)
+            data = self.rfile.read(n)
+            from urllib.parse import unquote
+            name = os.path.basename(unquote(self.headers.get('x-filename') or 'image.png').replace('\\', '/'))
+            ext = os.path.splitext(name)[1].lower() or '.png'
+            if ext not in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.bmp'):
+                return self.send(415)
+            name = datetime.datetime.now().strftime('%Y%m%d%H%M%S') + ext
+            try:
+                place_upload(rec, name, data)
+            except Exception:
+                return self.send(500)
+            uploads.pop(tok, None)
+            return self.send(200, b'{"ok":true}')
         if not self.ok_path():
             return self.send(404)
         try:
@@ -924,7 +1083,25 @@ class H(BaseHTTPRequestHandler):
             return self.send(202)
         self.send(200, json.dumps(out, ensure_ascii=False).encode())
 
+    def upload_rec(self):
+        path = self.path.split('?')[0]
+        if not path.startswith('/up/'):
+            return None, None
+        tok = path[4:]
+        rec = uploads.get(tok)
+        if not rec or rec['until'] < time.time():
+            return tok, None
+        return tok, rec
+
     def do_GET(self):
+        tok, rec = self.upload_rec()
+        if tok is not None:
+            if not rec:
+                return self.send(404, '期限が切れたか、もう使われたページです'.encode(), 'text/plain; charset=utf-8')
+            import html
+            n = load().get(rec['id'])
+            where = (f'「{html.escape(n.title)}」の' if n else '') + (f'「{html.escape(rec["after"][:40])}」の下' if rec['after'] else '本文の終わり')
+            return self.send(200, (UPLOAD_PAGE % ('入れる所: ' + where)).encode(), 'text/html; charset=utf-8')
         self.send(405 if self.ok_path() else 404)
 
     def do_DELETE(self):

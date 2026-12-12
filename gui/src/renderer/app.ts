@@ -2,9 +2,9 @@
 import { EditorState, StateField, Transaction, Annotation, type Range } from '@codemirror/state'
 import { EditorView, Decoration, type DecorationSet, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { Note, LINK, MARK, anchorKey, blockKey, tailStart, markLabel } from '../core/note'
+import { Note, LINK, MARK, anchor, anchorKey, blockKey, tailStart, markLabel } from '../core/note'
 import { T, setLang } from './i18n'
-import type { Api } from '../main/preload'
+import type { Api, BrowseRow, BrowseView } from '../main/preload'
 
 const api = (window as unknown as { theNote: Api }).theNote
 const remote = Annotation.define<boolean>()   // 読み込み・整えた結果の入れ替え（保存しない）
@@ -312,12 +312,271 @@ function ask(label: string, init: string, done: (v: string) => void) {
   }
 }
 
+// ---- 探す・リンク・分類（Vim の gs / gl / gc と同じ一覧。画面いっぱいに出し、下に短いキーのバー） ----
+type Act = 'go' | 'link' | 'group'
+interface Finder {
+  act: Act; v: BrowseView; i: number; sel: [string, string, number][]
+  mode: 'list' | 'name' | 'groups'; naming?: BrowseRow; move: boolean; groups?: BrowseView; gi: number; timer: number
+}
+let F: Finder | null = null
+const fEl = () => document.getElementById('finder')!
+const fInput = () => fEl().querySelector('input')!
+
+/** カーソルの行（ファイルの行。1 から） */
+const curLine = () => view.state.doc.lineAt(view.state.selection.main.head).number
+
+async function finder(act: Act) {
+  await flush()
+  if (!cur) return
+  const v = await api.browseStart(act, cur, curLine())
+  F = { act, v, i: 0, sel: [], mode: 'list', move: false, gi: 0, timer: 0 }
+  // カーソルのあるブロックを選んでおく（Vim と同じ）
+  const ln = curLine()
+  let best = -1
+  v.rows.forEach((r, j) => { if (r.kind === 'block' && r.id === cur && r.k <= ln) best = j })
+  F.i = Math.max(0, best)
+  fEl().hidden = false
+  fInput().value = ''
+  fInput().focus()
+  draw()
+}
+
+function closeFinder() {
+  F = null
+  fEl().hidden = true
+  view.focus()
+}
+
+function keysBar(): string {
+  if (!F) return ''
+  const k = (a: string, b: string) => `<b>${a}</b> ${b}`
+  if (F.mode === 'name') return [k('Enter', T.fDecide), k('Esc', T.fStop)].join('　')
+  if (F.mode === 'groups') return `<b>C+(</b> ${k('X', T.fMove)} <b>)</b>　` + [k('→', T.fInto), k('←', T.fUp)].join('　')
+  const ctrl = [k('O', T.fInner)].concat(F.act === 'group' ? [k('A', T.fPick)] : [])
+  return `<b>C+(</b> ${ctrl.join('　')} <b>)</b>　` + [k('Tab', T.fScope)].concat(F.act === 'group' ? [k('S-Tab', T.fUnc)] : []).join('　')
+}
+
+function draw() {
+  if (!F) return
+  const list = fEl().querySelector('.flist')!, pv = fEl().querySelector('.fpreview') as HTMLElement
+  const rowsOf = F.mode === 'groups' ? F.groups!.rows : F.mode === 'name' ? [F.naming!] : F.v.rows
+  const at = F.mode === 'groups' ? F.gi : F.mode === 'name' ? 0 : F.i
+  list.innerHTML = ''
+  rowsOf.forEach((r, j) => {
+    const d = document.createElement('div')
+    d.className = 'frow' + (j === at ? ' on' : '') + (r.kind === 'group' || r.kind === 'new' ? ' fgroup' : '')
+    const picked = F!.sel.some(x => x[1] === r.id && x[2] === r.k)
+    d.textContent = (picked ? '● ' : '') + r.text
+    d.onclick = () => { if (F!.mode === 'groups') F!.gi = j; else F!.i = j; enter() }
+    list.appendChild(d)
+  })
+  list.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
+  const prompt = F.mode === 'name' ? T.fName : F.mode === 'groups'
+    ? (F.groups!.prompt || T.classify) + (F.move ? ' ｜ ' + T.fMoving : '') : F.v.prompt + (F.sel.length ? ` ｜ ${T.fPicked} ${F.sel.length}` : '')
+  fEl().querySelector('.fprompt')!.textContent = prompt.replace(/>\s*$/, '') + ' >'
+  fEl().querySelector('.fkeys')!.innerHTML = keysBar()
+  const r = rowsOf[at]
+  pv.textContent = ''
+  if (r && r.kind !== 'group' && r.kind !== 'new') void preview(r, pv)
+}
+
+async function preview(r: BrowseRow, pv: HTMLElement) {
+  const text = await api.read(r.id)
+  if (text === null || !F) return
+  const lines = text.split('\n')
+  const k = Math.max(0, r.k - 1)
+  pv.innerHTML = ''
+  const y = new Note(r.id, text).ylen   // YAML は見せない
+  lines.forEach((l, j) => {
+    if (j < y) return
+    const d = document.createElement('div')
+    d.textContent = l || ' '
+    if (j === k) d.className = 'fhere'
+    pv.appendChild(d)
+  })
+  pv.querySelector('.fhere')?.scrollIntoView({ block: 'center' })
+}
+
+async function refresh(p: Promise<BrowseView>) {
+  if (!F) return
+  F.v = await p
+  F.i = Math.min(F.i, Math.max(0, F.v.rows.length - 1))
+  draw()
+}
+
+async function linkFor(r: BrowseRow, name: string): Promise<string> {
+  if (r.kind === 'block') return `[${markLabel(name).replace(/[[\]]/g, '')}](${r.id}.md#${anchor(name)})`
+  const text = (await api.read(r.id)) ?? ''
+  return `[${new Note(r.id, text).title}](${r.id}.md)`
+}
+
+/** 今のノートのカーソルの行の下に、行を足す */
+function insertBelow(texts: string[]) {
+  const line = view.state.doc.lineAt(view.state.selection.main.head)
+  const ins = '\n' + texts.join('\n')
+  view.dispatch({ changes: { from: line.to, insert: ins }, selection: { anchor: line.to + ins.length }, scrollIntoView: true })
+}
+
+/** 外（Vim 本体）で今のノートが変わったら読み直す */
+async function reloadCur() {
+  const now = await api.read(cur)
+  if (now !== null && now !== view.state.doc.toString()) replaceKeep(now)
+}
+
+async function named(r: BrowseRow): Promise<string> {
+  const text = await api.read(r.id)
+  const b = text === null ? undefined : new Note(r.id, text).blocks().find(b => b.k === r.k)
+  return b?.name ?? ''
+}
+
+async function enter() {
+  if (!F) return
+  if (F.mode === 'name') {
+    const r = F.naming!, inp = fInput()
+    const first = r.text.split('\n')[0]
+    const want = inp.value.trim() || defaultName(first)
+    if (!want) return
+    const res = await api.putMark(r.id, r.k, want)
+    const name = String(res.result || want)
+    if (r.id === cur) await reloadCur()
+    F.mode = 'list'
+    inp.value = ''
+    return chosen({ ...r }, name)
+  }
+  if (F.mode === 'groups') {
+    const g = F.groups!.rows[F.gi]
+    if (!g) return
+    let gid = g.id
+    if (g.kind === 'new') {
+      const title = fInput().value.trim()
+      if (!title) return
+      gid = (await api.newGroup(title, g.id)).id
+      const res = await api.read(gid)
+      if (res === null) return
+    }
+    const items = F.sel.length ? F.sel : []
+    await api.intoGroup(gid, items, F.move)
+    await reloadCur()
+    status(T.fDone)
+    closeFinder()
+    return
+  }
+  const r = F.v.rows[F.i]
+  if (!r) return
+  if (r.kind === 'group' && F.act === 'group') return refresh(api.browseInto(r.id))
+  if (F.act === 'group' && F.sel.length) return openGroups()
+  if (r.kind === 'block' && F.act !== 'go' && !(await named(r))) {
+    F.mode = 'name'; F.naming = r
+    fInput().value = ''
+    fInput().placeholder = defaultName(r.text.split('\n')[0])
+    draw()
+    return
+  }
+  return chosen(r, r.kind === 'block' ? await named(r) : '')
+}
+
+async function chosen(r: BrowseRow, name: string) {
+  if (!F) return
+  if (F.act === 'go') {
+    closeFinder()
+    await go(r.id)
+    if (r.kind === 'block') {
+      const p = view.state.doc.line(Math.min(r.k, view.state.doc.lines)).from
+      view.dispatch({ selection: { anchor: p }, effects: EditorView.scrollIntoView(p, { y: 'center' }) })
+    }
+    return
+  }
+  if (F.act === 'link') {
+    closeFinder()
+    insertBelow([await linkFor(r, name)])
+    return
+  }
+  // 分類: これをグループに入れる
+  F.sel = [[r.kind, r.id, r.k]]
+  return openGroups()
+}
+
+async function openGroups() {
+  if (!F) return
+  F.groups = await api.groupsStart()
+  F.mode = 'groups'; F.gi = 0
+  fInput().value = ''
+  fInput().placeholder = ''
+  draw()
+}
+
+function finderKey(e: KeyboardEvent) {
+  if (!F || e.isComposing) return
+  const rowsLen = F.mode === 'groups' ? F.groups!.rows.length : F.v.rows.length
+  const move = (d: number) => {
+    if (F!.mode === 'groups') F!.gi = Math.max(0, Math.min(rowsLen - 1, F!.gi + d))
+    else if (F!.mode === 'list') F!.i = Math.max(0, Math.min(rowsLen - 1, F!.i + d))
+    draw()
+  }
+  const k = e.key, c = e.ctrlKey && !e.altKey
+  let done = true
+  if (k === 'Escape') {
+    if (F.mode === 'list') closeFinder()
+    else { F.mode = 'list'; fInput().value = ''; fInput().placeholder = ''; draw() }
+  } else if (k === 'Enter') void enter()
+  else if (k === 'ArrowDown' || (c && k === 'n')) move(1)
+  else if (k === 'ArrowUp' || (c && k === 'p')) move(-1)
+  else if (F.mode === 'list' && k === 'Tab' && !e.shiftKey) void refresh(api.browseAct('scope'))
+  else if (F.mode === 'list' && k === 'Tab' && e.shiftKey && F.act === 'group') void refresh(api.browseAct('unc'))
+  else if (F.mode === 'list' && c && k.toLowerCase() === 'o') void refresh(api.browseAct('inner'))
+  else if (F.mode === 'list' && c && k.toLowerCase() === 'a' && F.act === 'group') {
+    const r = F.v.rows[F.i]
+    if (r && (r.kind === 'block' || r.kind === 'note')) {
+      const j = F.sel.findIndex(x => x[1] === r.id && x[2] === r.k)
+      if (j >= 0) F.sel.splice(j, 1); else F.sel.push([r.kind, r.id, r.k])
+      move(1)
+    }
+  } else if (F.mode === 'list' && k === 'ArrowRight' && fInput().value === '' && F.v.rows[F.i]?.kind === 'group') void refresh(api.browseInto(F.v.rows[F.i].id))
+  else if (F.mode === 'list' && k === 'ArrowLeft' && fInput().value === '') void refresh(api.browseInto(null))
+  else if (F.mode === 'groups' && k === 'ArrowRight' && fInput().value === '' && F.groups!.rows[F.gi]?.kind === 'group') void api.groupsMove(F.groups!.rows[F.gi].id).then(v => { F!.groups = v; F!.gi = 0; draw() })
+  else if (F.mode === 'groups' && k === 'ArrowLeft' && fInput().value === '') void api.groupsMove(null).then(v => { F!.groups = v; F!.gi = 0; draw() })
+  else if (F.mode === 'groups' && c && k.toLowerCase() === 'x') { F.move = !F.move; draw() }
+  else done = false
+  if (done) { e.preventDefault(); e.stopPropagation() }
+}
+
+function finderInput() {
+  if (!F || F.mode === 'name') return
+  clearTimeout(F.timer)
+  F.timer = window.setTimeout(async () => {
+    if (!F) return
+    const q = fInput().value
+    if (F.mode === 'groups') { F.groups = await api.browseQuery(q, 'g'); F.gi = 0; draw() }
+    else { F.v = await api.browseQuery(q); F.i = 0; draw() }
+  }, 80)
+}
+
+// ---- 新しいノート（Vim の gn）・添付 ----
+function newNote() {
+  ask(T.askTitle, '', async title => {
+    title = title.trim()
+    if (!title || !cur) { view.focus(); return }
+    await flush()
+    const r = await api.newChild(title, cur)
+    const id = String(r.result || '')
+    if (!/^\d{14}$/.test(id)) { status(T.error); return }
+    insertBelow([`[${title}](${id}.md)`])
+    await flush()
+    await go(id)
+  })
+}
+
+async function attach() {
+  const line = await api.attach()
+  if (line) { insertBelow([line]); view.focus() }
+}
+
 // ---- Ctrl+G ○（Vim の g○） ----
 const G: Record<string, [keyof typeof T, () => void]> = {
   j: ['diary', diary], i: ['index', index], a: ['name', nameBlock],
   Backspace: ['back', () => walk(back, fwd, T.noBack)], '.': ['forward', () => walk(fwd, back, T.noForward)],
-  s: ['search', () => status(T.later)], l: ['link', () => status(T.later)], c: ['classify', () => status(T.later)],
-  n: ['newNote', () => status(T.later)],
+  s: ['search', () => finder('go')], l: ['link', () => finder('link')], c: ['classify', () => finder('group')],
+  n: ['newNote', newNote], f: ['attach', attach],
 }
 let gWait = false
 function gMenu(on: boolean) {
@@ -327,6 +586,7 @@ function gMenu(on: boolean) {
   if (on) m.innerHTML = `<b>${T.gMenu}</b>` + Object.entries(G).map(([k, [t]]) => `<div><kbd>${k === 'Backspace' ? '⌫' : k}</kbd> ${T[t]}</div>`).join('')
 }
 window.addEventListener('keydown', e => {
+  if (F) { finderKey(e); return }
   if (gWait) {
     if (['Control', 'Shift'].includes(e.key)) return
     e.preventDefault(); e.stopPropagation()
@@ -371,13 +631,13 @@ const view = new EditorView({ parent: document.getElementById('editor')!, state:
 // ツールバー（ボタンはキーと同じ動き）
 const tools: [string, string, () => void][] = [
   ['back', '←', () => walk(back, fwd, T.noBack)], ['forward', '→', () => walk(fwd, back, T.noForward)],
-  ['diary', '📅', diary], ['index', '▤', index], ['search', '🔍', () => status(T.later)],
-  ['split', '―', () => { divider(view); view.focus() }], ['name', '✎', nameBlock], ['link', '🔗', () => status(T.later)],
-  ['classify', '▣+', () => status(T.later)], ['newNote', '＋', () => status(T.later)], ['attach', '📎', () => status(T.later)],
+  ['diary', '📅', diary], ['index', '▤', index], ['search', '🔍', () => finder('go')],
+  ['split', '―', () => { divider(view); view.focus() }], ['name', '✎', nameBlock], ['link', '🔗', () => finder('link')],
+  ['classify', '▣+', () => finder('group')], ['newNote', '＋', newNote], ['attach', '📎', attach],
 ]
 
 // 試験用: 今のノートと中身
-;(window as unknown as Record<string, unknown>).__tn = () => ({ cur, doc: view.state.doc.toString(), head: view.state.selection.main.head })
+;(window as unknown as Record<string, unknown>).__tn = () => ({ cur, doc: view.state.doc.toString(), head: view.state.selection.main.head, finder: F ? { mode: F.mode, rows: (F.mode === 'groups' ? F.groups!.rows : F.v.rows).length, prompt: F.v.prompt } : null })
 
 async function main() {
   setLang(await api.locale())
@@ -391,6 +651,7 @@ async function main() {
     b.onclick = () => fn()
     bar.appendChild(b)
   }
+  fInput().addEventListener('input', finderInput)
   window.addEventListener('beforeunload', () => { if (dirty && cur) api.writeRaw(cur, view.state.doc.toString()) })
   await diary()
 }

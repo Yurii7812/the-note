@@ -9,6 +9,15 @@ cat > "$t/notes/index.md" <<'N'
 
 group:
 [日記](20000101000001.md)
+[話題](20000101000002.md)
+N
+cat > "$t/notes/20000101000002.md" <<'N'
+---
+type: group
+---
+# 話題
+up:
+[index](index.md)
 N
 cat > "$t/notes/20000101000001.md" <<'N'
 ---

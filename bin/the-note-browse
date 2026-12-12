@@ -565,7 +565,27 @@ def block_rows(s, q, notes):
     if s.get('naming'):
         n, b = naming_target(s)
         return [('block', n.id, b['k'], block_item(n, b, [], True))] if b else []
-    return block_rows_main(s, q, notes)
+    rs = block_rows_main(s, q, notes)
+    sel = {(k, i, int(ln)) for k, i, ln in s.get('sel') or []}
+    if sel and not s.get('split'):
+        # Ctrl+A で選んだ行の頭に ● を付ける
+        rs = [(k, i, ln, (f'{GRN}{BLD}● {OFF}' + it) if (k, i, int(ln)) in sel else it) for k, i, ln, it in rs]
+    return rs
+
+
+def do_pick(st, kind, i, line, pos):
+    """Ctrl+A（gc）: 行を選ぶ ⇔ 外す。選んでから Enter で、まとめてグループに入れる"""
+    s = load_state(st)
+    if s.get('special') != BLOCKS or s.get('naming') or s.get('split') or kind not in ('block', 'note'):
+        return
+    item = [kind, i, int(line)]
+    sel = s.setdefault('sel', [])
+    if item in sel:
+        sel.remove(item)
+    else:
+        sel.append(item)
+    save_state(st, s)
+    print(reload_actions(st, keep=False) + (f'+pos({pos})' if pos else '') + '+down')
 
 
 def block_rows_main(s, q, notes):
@@ -835,78 +855,82 @@ def fit(parts, share=0.55):
     return '\n'.join(lines)
 
 
-def do_header(s):
+def ctrl_bar(ctrl, rest=()):
+    """下のバー: C+( O 中身  X チェック ) Tab 範囲 のように、Ctrl のキーはまとめて短く"""
+    out = []
+    if ctrl:
+        out.append(f'{BLD}C+({OFF} ' + '  '.join(f'{BLD}{k}{OFF} {d}' for k, d in ctrl) + f' {BLD}){OFF}')
+    out += [f'{BLD}{k}{OFF} {d}' for k, d in rest]
+    return '   '.join(out)
+
+
+def bar_of(s):
+    """(入力欄の左に出す今の状態, 下のバー)。説明は最小限: その画面で使える Ctrl のキーと Tab だけ"""
     if s.get('special') == BLOCKS and s.get('naming'):
         nm = s['naming']
         if nm['old']:
-            text = f'{BLD}名前を変える{OFF}  ｜ 今の名前: {nm["old"]}\n{DIM}' + fit(['Enter … 決める（リンクの # も直る）', 'Esc / ← … やめる']) + OFF
-        else:
-            text = f'{BLD}名前を付ける{OFF}\n{DIM}' + fit([f'Enter … 決める（何も打たずに Enter で「{nm["default"]}」）', 'Esc / ← … やめる']) + OFF
-        # いつもの説明と同じ行数にする（少ないと、fzf が上の方に前の説明を残して見える）
-        import io, contextlib
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            do_header(dict(s, naming=None))
-        pad = buf.getvalue().rstrip('\n').count('\n') - text.count('\n')
-        print('\n' * max(0, pad) + text)
-        return
+            return '名前> ', f'{DIM}名前を変える（今: {nm["old"]}）{OFF}   ' + ctrl_bar([], [('Enter', '決める'), ('Esc', 'やめる')])
+        return '名前> ', ctrl_bar([], [('Enter', f'決める（空なら「{nm["default"][:30]}」）'), ('Esc', 'やめる')])
     if s.get('special') == BLOCKS:
         notes = tn.load(s['vault'])
         act = ACTS.get(s.get('act'), '移動')
         if s.get('split'):
-            sp = s['split']
-            n = notes.get(sp['id'])
-            b = next((b for b in blocks_of(n) if b['k'] == sp['k']), None) if n else None
-            name = (b['name'] or plain(b['lines'][0][1])[:30]) if b and (b['name'] or b['lines']) else ''
-            print(f'{BLD}ブロックを分ける{OFF}  ｜ {name}\n{DIM}' + fit(['Enter … 選んだ行の上に --- を入れる', '← … 戻る']) + OFF)
-            return
+            return '分ける> ', ctrl_bar([], [('Enter', '選んだ行の上で分ける'), ('←', '戻る')])
         scope = s.get('scope', 'note')
         where = SCOPE_NAMES[scope]
         if scope == 'note' and s.get('self') in notes:
-            where += f'（{notes[s["self"]].title}）'
+            where += '：' + notes[s['self']].title[:16]
         if scope == 'groups':
             st = s.get('gstack') or []
-            where += '：' + ' › '.join(notes[g].title for g in st if g in notes) if st else '：index'
-        unc = '  ｜ 未分類だけ' if s.get('unc') else ''
-        enter = {'go': 'その場所へ', 'link': 'リンクを入れる', 'group': 'グループに入れる'}.get(s.get('act'), '')
-        keys = [f'Enter … {enter}', '→ … 中へ（分ける）', '← … 戻る', 'Ctrl+R … 名前', 'Tab … このノート → 全体 → グループ → ノート',
-                'Ctrl+O … ノート内ブロック ON ⇔ OFF', 'Ctrl+X … チェック（グループの上: 機能の ON ⇔ OFF）']
+            if st:
+                where += '：' + ' › '.join(notes[g].title[:12] for g in st if g in notes)
+        flags = []
+        if s.get('unc'):
+            flags.append('未分類だけ')
+        if inner_pref() and scope in ('all', 'groups'):
+            flags.append('中身も')
+        if cont_pref():
+            flags.append('続けて')
+        sel = s.get('sel') or []
+        if sel:
+            flags.append(f'選択 {len(sel)}')
+        prompt = ' ｜ '.join([act, where] + flags) + ' > '
+        ctrl = [('O', '中身'), ('R', '名前'), ('X', 'チェック')]
         if s.get('act') == 'group':
-            keys.append('S-Tab … 未分類だけ ⇔ 全部')
-        keys.append('Ctrl+T … 続けて ⇔ 1回で')
-        mode = ['｜ 続けて' if cont_pref() else '｜ 1回でやめる',
-                '｜ ノート内ブロック ' + ('ON' if inner_pref() else 'OFF')]
-        title = fit([f'{BLD}{act}{OFF}  ｜ {BLD}{where}{OFF}'] + (['｜ 未分類だけ'] if unc else []) + mode)
-        print(title + f'\n{DIM}' + fit(keys) + OFF)
-        return
+            ctrl.append(('A', '選ぶ'))
+        ctrl.append(('T', '続けて'))
+        rest = [('Tab', '範囲')]
+        if s.get('act') == 'group':
+            rest.append(('S-Tab', '未分類'))
+        return prompt, ctrl_bar(ctrl, rest)
     if s.get('special') in GROUP_SPECIALS:
         notes = tn.load(s['vault'])
         sc = s['scope'] if s['scope'] in notes and notes[s['scope']].is_group else 'index'
         where = path_of(notes, dict(s, scope=sc))
         if s['special'] == 'grouporg':
             sel = [notes[x].title for x in s.get('sel', []) if x in notes]
-            chosen = '、'.join(sel) if sel else 'なし（カーソルの行が対象）'
             if s.get('op'):
-                verb = {'move': '移す', 'merge': '統合する'}[s['op']]
-                print(f'{BLD}{verb}: {chosen}{OFF}\n'
-                      f'{BLD}→ {"統合先" if s["op"] == "merge" else "移す先"}を選んで Enter{OFF}   {DIM}（見ている階層: {where}）\n'
-                      f'→ 中へ  ← 上へ  名前を打つと検索{"" if s["op"] == "merge" else "（新しい名前なら一番上の ＋ で作って入れる）"}  Esc で戻る{OFF}')
-            else:
-                print(f'{BLD}グループの整理{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}  ｜ 選択中({len(sel)}): {BLD}{chosen}{OFF}\n'
-                      f'{DIM}Tab 選ぶ/外す   Ctrl+O 移す   Ctrl+G 統合   Ctrl+N 名前を打って新グループにまとめる\n'
-                      f'Ctrl+R 改名   Ctrl+X 解体   Ctrl+U 一番上へ   → 中へ  ← 上へ   名前を打つと検索（新しい名前は一番上の ＋ で作る）{OFF}')
-        else:
-            print(f'{BLD}印を載せるグループ{OFF}  ｜ 見ている階層: {BLD}{where}{OFF}\n{DIM}'
-                  + fit(['Enter … 決める', '→ … 中へ', '← … 上へ', '名前を打つ … 検索', '新しい名前なら一番上の ＋ で作る'], 0.5) + OFF)
-        return
+                verb = {'move': '移す先', 'merge': '統合先'}[s['op']]
+                return f'{verb} ｜ {where} > ', f'{DIM}{"、".join(sel)[:60]}{OFF}   ' + ctrl_bar([], [('Esc', '戻る')])
+            return (f'整理 ｜ {where}' + (f' ｜ 選択 {len(sel)}' if sel else '') + ' > ',
+                    ctrl_bar([('O', '移す'), ('G', '統合'), ('N', '新グループ'), ('R', '改名'), ('X', '解体'), ('U', '一番上')],
+                             [('Tab', '選ぶ')]))
+        mv = s.get('move')
+        return (f'分類先 ｜ {where}' + (' ｜ 元から抜く' if mv else '') + ' > ',
+                ctrl_bar([('X', '元のグループから抜く ⇔ 残す')]))
     if s.get('special'):
-        print('分類先を検索（名前優先）' if s['special'] == 'groupadd' else 'このノートの印を検索（印の名前優先）')
-        return
+        return ('分類先 > ' if s['special'] == 'groupadd' else '印 > '), ''
     notes = tn.load(s['vault'])
     deep = '' if s['scope'] == '*' else ('（小グループも）' if s.get('deep') else '')
-    keys = 'Tab 表示  S-Tab 関係  → 中へ  ← 上へ  C-d 小グループ  C-a 全部' + ('  C-Space 複数' if s.get('multi') else '')
     view = '関係も全部' if s.get('rel') else MODES[s['mode']]
-    print(f'{BLD}{path_of(notes, s)}{OFF}{deep}  ｜  {view}\n{DIM}{keys}{OFF}')
+    ctrl = [('D', '小グループ'), ('A', '全部')] + ([('Space', '複数')] if s.get('multi') else [])
+    return f'{path_of(notes, s)}{deep} ｜ {view} > ', ctrl_bar(ctrl, [('Tab', '表示'), ('S-Tab', '関係')])
+
+
+def do_header(s):
+    """fzf の transform が実行する: 入力欄の左（今の状態）と下のバーを入れ替える。上の説明は使わない"""
+    prompt, bar = bar_of(s)
+    print('change-prompt' + fzf_arg(prompt) + '+change-header' + fzf_arg(bar))
 
 
 def do_act(s, a, arg):
@@ -926,6 +950,9 @@ def do_act(s, a, arg):
         elif a == 'cont':
             # gs / gl / gc 共通: 決めたら一覧に戻って続けるか、1 回でやめるか（閉じても覚えておく）
             save_prefs('cont', not cont_pref())
+        return
+    if a == 'move':
+        s['move'] = not s.get('move')
         return
     if a == 'mode':
         s['mode'] = 2 if s['mode'] == 0 else 0
@@ -988,8 +1015,8 @@ def reload_actions(st, keep=True):
     import shlex
     py = 'python3 -I ' + shlex.quote(os.path.realpath(__file__))
     if not keep:   # 検索の文字は消さずに、一覧と上の行だけ作り直す
-        return f"reload({py} list {shlex.quote(st)} {{q}})+transform-header({py} header {shlex.quote(st)})"
-    return f"clear-query+reload({py} list {shlex.quote(st)} '')+transform-header({py} header {shlex.quote(st)})"
+        return f"reload({py} list {shlex.quote(st)} {{q}})+transform({py} header {shlex.quote(st)})"
+    return f"clear-query+reload({py} list {shlex.quote(st)} '')+transform({py} header {shlex.quote(st)})"
 
 
 def default_name(line):
@@ -1028,14 +1055,14 @@ def start_naming(s, st, i, line, via):
     s['naming'] = {'id': i, 'k': int(line), 'via': via, 'old': b['name'], 'default': default_name(first)}
     s['name'] = ''
     save_state(st, s)
-    print('change-prompt(名前> )+' + reload_actions(st) + ('+change-query' + fzf_arg(b['name']) if b['name'] else ''))
+    print(reload_actions(st) + ('+change-query' + fzf_arg(b['name']) if b['name'] else ''))
 
 
 def stop_naming(s, st):
     s['naming'] = None
     s['name'] = ''
     save_state(st, s)
-    print('change-prompt' + fzf_arg({'go': '移動> ', 'link': 'リンク> ', 'group': '分類> '}.get(s.get('act'), '> ')) + '+' + reload_actions(st))
+    print(reload_actions(st))
 
 
 def do_block_key(s, st, name, kind, i, line):
@@ -1060,6 +1087,10 @@ def do_block_key(s, st, name, kind, i, line):
     if name == 'ctrl-r':
         if kind == 'block' and not s.get('split'):
             start_naming(s, st, i, line, 'rename')
+        return
+    if name == 'enter' and s.get('sel') and s.get('act') == 'group' and kind != 'group' and not s.get('split'):
+        # Ctrl+A で選んだものがあれば、それをまとめて（名前の無いブロックは最初の文が名前になる）
+        print('accept')
         return
     if name == 'enter' and kind == 'block' and s.get('act') in ('link', 'group') and not s.get('split'):
         n = tn.load(s['vault']).get(i)
@@ -1515,6 +1546,8 @@ def main():
         return do_org(a[1:])
     if a and a[0] == 'check':
         return do_check(a[1], a[2], a[3], a[4], a[5] if len(a) > 5 else '')
+    if a and a[0] == 'pick':
+        return do_pick(a[1], a[2], a[3], a[4], a[5] if len(a) > 5 else '')
     if a and a[0] == 'confirm-off':
         return do_confirm_off(a[1], a[2])
     cmd, st = a[0], a[1]
@@ -1532,6 +1565,8 @@ def main():
         do_list(s, a[2] if len(a) > 2 else '')
     elif cmd == 'header':
         do_header(s)
+    elif cmd == 'prompt':
+        print(bar_of(s)[0])   # GUI: 入力欄の左に出す今の状態
     elif cmd == 'act':
         if a[2] in ('opstart', 'opend'):
             do_op(s, a[2:])

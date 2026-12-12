@@ -9,6 +9,10 @@ const ja = {
   rel_from: '元のノート', rel_up: '入っているグループ', rel_backlinks: 'ここへのリンク', rel_group: '下のグループ',
   rel_note: '入っているノート', rel_down: '下の一覧', rel_context: '前後',
   cancel: 'Esc でやめる',
+  askTitle: '新しいノートの題',
+  fDecide: '決める（空なら最初の文）', fStop: 'やめる', fMove: '元のグループから抜く ⇔ 残す', fInto: '中へ', fUp: '上へ',
+  fInner: '中身', fPick: '選ぶ', fScope: '範囲', fUnc: '未分類', fName: '名前', fMoving: '元から抜く', fPicked: '選択',
+  fDone: 'グループに入れました',
 }
 const en: typeof ja = {
   back: 'Back', forward: 'Forward', diary: "Today's diary", index: 'Index', search: 'Search',
@@ -20,6 +24,10 @@ const en: typeof ja = {
   rel_from: 'Source note', rel_up: 'In groups', rel_backlinks: 'Links to here', rel_group: 'Subgroups',
   rel_note: 'Notes in this group', rel_down: 'Below', rel_context: 'Context',
   cancel: 'Esc to cancel',
+  askTitle: 'Title of the new note',
+  fDecide: 'Decide (empty = first sentence)', fStop: 'Cancel', fMove: 'Remove from other groups ⇔ keep', fInto: 'Into', fUp: 'Up',
+  fInner: 'Contents', fPick: 'Pick', fScope: 'Scope', fUnc: 'Unsorted', fName: 'Name', fMoving: 'move', fPicked: 'Picked',
+  fDone: 'Added to the group',
 }
 export type Strings = typeof ja
 export let T: Strings = ja

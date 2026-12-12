@@ -15,6 +15,7 @@ loader.exec_module(m)
 def run():
     with tempfile.TemporaryDirectory() as temp:
         os.environ['THE_NOTE_VAULT'] = temp
+        os.environ['THE_NOTE_MCP_APPENDS'] = os.path.join(temp, '.appends.json')   # 本物の状態に触らない
         p = Path(temp)
         day, middle, group, child = ('20000101000001', '20000101000002',
                                      '20000101000003', '20000101000004')
@@ -105,6 +106,27 @@ def run():
         files = list((p / 'attachments').glob('*'))
         assert len(files) == 1 and files[0].read_bytes() == b'\x89PNG-test' and '..' not in files[0].name, files
         assert files[0].name == '写真_1.png' and '<img src="attachments/%E5%86%99%E7%9C%9F_1.png" width="50%">' in read(day), read(day)
+        # 画像を入れるページ: AI は URL を作るだけ。利用者がそのページで画像を送ると、指定の行の下に入る
+        import threading, urllib.request
+        from http.server import ThreadingHTTPServer
+        srv = ThreadingHTTPServer(('127.0.0.1', 0), m.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        m.state['local'] = f'http://127.0.0.1:{srv.server_address[1]}/mcp/x'
+        r = m.t_image_upload_link({'id': day, 'after': '追記', 'caption': '分身'})
+        url = r.split(': ', 1)[1].split()[0]
+        assert url.startswith('http://127.0.0.1:') and '/up/' in url, r
+        assert '入れる所' in urllib.request.urlopen(url).read().decode()
+        req = urllib.request.Request(url, data=b'\x89PNG-up', method='POST', headers={'x-filename': 'a.png'})
+        assert urllib.request.urlopen(req).status == 200
+        body = read(day).split('\n')
+        k = body.index('追記')
+        assert body[k + 1].startswith('<img src="attachments/') and body[k + 2] == '分身', body
+        try:
+            urllib.request.urlopen(url)
+            raise AssertionError('2 回目も開けた')
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+        srv.shutdown()
         # 全文書き換え
         m.t_write_note({'id': child, 'content': '# 参照\n\n書き換え\n'})
         assert '書き換え' in read(child) and list((p / '.the-note-backups').glob('*/' + child + '.md'))
@@ -126,7 +148,29 @@ def run():
         m.t_journal({'text': 'メモ3'})
         assert 'メモ3' in dayfiles[0].read_text(encoding='utf-8'), dayfiles[0].read_text(encoding='utf-8')
         assert len([f for f in p.glob('*.md') if 'diary: ' + today in f.read_text(encoding='utf-8')]) == 1
-        assert 'ai:' not in body and 'メモ1\nメモ2' in body.replace('\n\n', '\n'), body
+        assert 'ai:' not in body and 'メモ1\n---\nメモ2' in body.replace('\n\n', '\n'), body
+        # 前に書き足した文章が（古い内容での上書きで）消えていたら、追記を止めて知らせる
+        cur = dayfiles[0].read_text(encoding='utf-8')
+        # 少し直しただけなら止めない
+        m.t_journal({'text': '長い追記の一行目\n二行目'})
+        dayfiles[0].write_text(dayfiles[0].read_text(encoding='utf-8').replace('二行目', '二行目（直した）'), encoding='utf-8')
+        m.t_journal({'text': 'メモ3'})
+        cur = dayfiles[0].read_text(encoding='utf-8')
+        dayfiles[0].write_text(cur.replace('メモ3', '').replace('長い追記の一行目', ''), encoding='utf-8')
+        try:
+            m.t_journal({'text': 'メモ4'})
+            raise AssertionError('消えたのに追記した')
+        except ValueError as e:
+            assert '消えて' in str(e) and 'メモ3' in str(e), e
+        assert 'メモ4' not in dayfiles[0].read_text(encoding='utf-8')
+        m.t_journal({'text': 'メモ3\nメモ4', 'force': True})
+        assert 'メモ4' in dayfiles[0].read_text(encoding='utf-8')
+        # 控えは 2 週間で消える
+        old = p / '.the-note-backups' / 'mcp-20000101-000000-000000'
+        old.mkdir(parents=True)
+        os.utime(old, (0, 0))
+        m.t_journal({'text': 'メモ5'})
+        assert not old.exists() and list((p / '.the-note-backups').glob('mcp-*'))
         assert 'up:' in body and '日記' in body, body
         def call(name, client):
             r = m.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': {}}}, client)

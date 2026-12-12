@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""行の三方向の合わせ（Vim で開いている間に、外（AI・GUI・同期）でファイルが書き換えられたとき）。
+
+使い方: the-note-merge 元 自分 外
+  元   = 最後に読んだ／書いたときの中身
+  自分 = いまのバッファ
+  外   = いまのファイル
+合わせた中身を出す。終わりの値: 0 = きれいに合わさった / 1 = 同じ所を両方が書き換えた（合わせられない）
+
+両方が同じ所に「足しただけ」（元の行を消していない）なら、外 → 自分 の順で両方残す
+（日記の最後に AI と自分が同時に書き足した、など）。
+"""
+import difflib
+import sys
+
+
+def hunks(base, other):
+    """元 → other の変わった所: [(元の始め, 元の終わり, 置き換える行)]"""
+    sm = difflib.SequenceMatcher(None, base, other, autojunk=False)
+    return [(i1, i2, other[j1:j2]) for op, i1, i2, j1, j2 in sm.get_opcodes() if op != 'equal']
+
+
+def apply(base, lo, hi, hs):
+    """元の lo..hi に、その中の変わった所 hs を当てた行"""
+    out, k = [], lo
+    for i1, i2, rep in hs:
+        out += base[k:i1] + rep
+        k = i2
+    return out + base[k:hi]
+
+
+def merge(base, mine, theirs):
+    a = [(h, 0) for h in hunks(base, mine)]
+    b = [(h, 1) for h in hunks(base, theirs)]
+    allh = sorted(a + b, key=lambda x: (x[0][0], x[0][1]))
+    out, k, ok = [], 0, True
+    i = 0
+    while i < len(allh):
+        (lo, hi, _), _side = allh[i]
+        group = [allh[i]]
+        i += 1
+        while i < len(allh):
+            (l2, h2, _), _s = allh[i]
+            # 重なる・同じ所に足す、ならまとめて考える
+            if l2 < hi or l2 == lo or (l2 == hi and (h2 == l2 or hi == lo)):
+                group.append(allh[i])
+                hi = max(hi, h2)
+                i += 1
+            else:
+                break
+        out += base[k:lo]
+        ms = [h for h, s in group if s == 0]
+        ts = [h for h, s in group if s == 1]
+        if not ms:
+            out += apply(base, lo, hi, ts)
+        elif not ts:
+            out += apply(base, lo, hi, ms)
+        else:
+            m, t = apply(base, lo, hi, ms), apply(base, lo, hi, ts)
+            if m == t:
+                out += m
+            elif lo == hi:
+                out += t + m          # 両方が足しただけ: 外 → 自分
+            else:
+                ok = False
+                out += m
+        k = hi
+    out += base[k:]
+    return out, ok
+
+
+def read(p):
+    with open(p, encoding='utf-8') as f:
+        t = f.read()
+    return t.split('\n')[:-1] if t.endswith('\n') else t.split('\n')
+
+
+def main():
+    base, mine, theirs = (read(p) for p in sys.argv[1:4])
+    out, ok = merge(base, mine, theirs)
+    sys.stdout.write(''.join(l + '\n' for l in out))
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == '__main__':
+    main()
