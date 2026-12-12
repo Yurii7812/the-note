@@ -512,8 +512,9 @@ endfunction
 function! s:mark_heads(lines) abort
   let l:d = {}
   let l:end = s:down_start(a:lines)
-  let l:i = 0
-  while l:i < (l:end < 0 ? len(a:lines) : l:end)
+  let l:last = -1
+  for l:i in s:match_all(a:lines, '^###\s\+\S', 0, l:end < 0 ? len(a:lines) : l:end)
+    if l:i <= l:last | continue | endif
     let l:t = s:mark_text(a:lines[l:i])
     if l:t !=# '' && !s:in_meta(a:lines, l:i)
       let l:e = s:meta_end(a:lines, l:i)
@@ -527,10 +528,9 @@ function! s:mark_heads(lines) abort
         endif
       endfor
       let l:d[s:anchor_key(l:t)] = [l:t, uniq(sort(l:ids))]
-      let l:i = l:e
+      let l:last = l:e
     endif
-    let l:i += 1
-  endwhile
+  endfor
   return l:d
 endfunction
 
@@ -1008,6 +1008,47 @@ function! s:update(id) abort
   call s:store(a:id, l:new)
 endfunction
 
+" 印をグループに入れた・抜いたとき: その印の下の関係（from:/up:/backlinks:）だけを書き直す。
+" ノート全体を整え直す s:update より速い（長い日記で 0.6 秒 → 0.1 秒ほど）。ほかの所は次の保存で整う
+function! s:update_marks(id, keys) abort
+  let l:p = s:path(a:id)
+  if !filereadable(l:p) | return | endif
+  let l:b = bufnr(l:p)
+  if l:b > 0 && bufloaded(l:b) && (getbufvar(l:b, '&modified') || (l:b == bufnr('%') && mode() =~# '^[iR]'))
+    return
+  endif
+  let l:old = s:read(a:id)
+  let l:end = s:down_start(l:old)
+  let l:at = filter(s:match_all(l:old, '^###\s\+\S', 0, l:end < 0 ? len(l:old) : l:end),
+        \ 'index(a:keys, s:anchor_key(s:mark_text(l:old[v:val]))) >= 0 && !s:in_meta(l:old, v:val)')
+  if empty(l:at) | return s:update(a:id) | endif
+  let l:rel = s:mark_rel(a:id)
+  let l:new = copy(l:old)
+  for l:i in reverse(l:at)
+    let l:e = s:meta_end(l:new, l:i)
+    let l:out = s:put_mark_meta(l:new[l:i : l:e], l:rel)
+    if len(l:out) > 1 && l:e + 1 < len(l:new) && l:new[l:e + 1] !~# '^\s*$'
+      call add(l:out, '')
+    endif
+    let l:new = (l:i > 0 ? l:new[: l:i - 1] : []) + l:out + l:new[l:e + 1 :]
+  endfor
+  if l:new ==# l:old | return | endif
+  call s:store(a:id, l:new)
+endfunction
+
+let s:own_write = {}
+" ファイルが外で変わったとき。自分（s:store）が書いた分は読み直さない。
+" それ以外はふだんの Vim と同じ（変えていなければ黙って読み直す・変えていれば聞く）
+function! s:shell_changed(b) abort
+  if has_key(s:own_write, a:b)
+    let v:fcs_choice = ''
+  elseif v:fcs_reason ==# 'changed' && !getbufvar(a:b, '&modified')
+    let v:fcs_choice = 'reload'
+  else
+    let v:fcs_choice = 'ask'
+  endif
+endfunction
+
 function! s:store(id, new) abort
   let l:p = s:path(a:id)
   " 終わりの余分な空行は書かない（ファイルは最後の行と改行1つで終わる）
@@ -1028,8 +1069,18 @@ function! s:store(id, new) abort
       call setbufvar(l:b, 'the_note_downs', s:downs_in(l:new))
       " 書いたファイルを Vim に読み直させる。しないと次の保存で
       " 「読み込んだあとにファイルが変わりました。上書きしますか (y/n)?」と聞かれる
-      call setbufvar(l:b, '&autoread', 1)
-      silent execute 'checktime' l:b
+      call setbufvar(l:b, 'the_note_mark_heads', s:mark_heads(l:new))
+      " 自分で書いたので読み直さない（中身はもう set_buffer で入れた。読み直すと長い日記で 0.3 秒ほど）。
+      " checktime は「ファイルの時刻」を覚えさせるためだけ（s:shell_changed が読み直しを止める）。
+      " autoread が入っていると、Vim は FileChangedShell を通らずに読み直すので、その間だけ切る
+      call setbufvar(l:b, '&autoread', 0)
+      let s:own_write[l:b] = 1
+      try
+        silent execute 'checktime' l:b
+      finally
+        silent! call remove(s:own_write, l:b)
+        call setbufvar(l:b, '&autoread', 1)
+      endtry
     endif
   endif
 endfunction
@@ -1094,6 +1145,7 @@ function! the_note#setup() abort
     autocmd InsertLeave,BufLeave,WinLeave,FocusLost <buffer> nested call s:autosave()
     autocmd BufUnload <buffer> call s:cancel_autosave(str2nr(expand('<abuf>')))
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
+    autocmd FileChangedShell <buffer> call s:shell_changed(str2nr(expand('<abuf>')))
     autocmd FileChangedShellPost,BufEnter <buffer> call s:hide_yaml() | call s:fold_quiet()
     " （checktime で別のバッファの分が来ることもあるので、b: ではなく <abuf> に）
     autocmd FileChangedShellPost <buffer> call setbufvar(str2nr(expand('<abuf>')), 'the_note_base', readfile(expand('<afile>:p')))
@@ -2725,7 +2777,7 @@ function! the_note#browse_done(ctx, query, rows, ...) abort
     if s:is_group(l:g) && l:g !=# 'index' && the_note#add_mark_to_group(l:g, a:ctx.mark_id, a:ctx.mark_text)
       echo '「' . a:ctx.mark_text . '」を ' . s:title(l:g) . ' に' . (l:move ? '移しました' : '載せました')
     elseif s:is_group(l:g) && l:g !=# 'index' && l:move
-      call s:update(a:ctx.mark_id)
+      call s:update_marks(a:ctx.mark_id, [s:anchor_key(a:ctx.mark_text)])
     endif
     if has_key(a:ctx, 'then_blocks') && s:cont()
       " gc: 一覧に戻って続けて分類する（一覧の Ctrl+T で「1回でやめる」にできる）
@@ -2832,6 +2884,7 @@ endfunction
 " 同じノートの中は下から（名前の行を足すと、上の行の番号は変わらない）
 function! s:items_to_group(g, items, move) abort
   let l:done = 0
+  let l:keys = {}
   for l:it in sort(copy(a:items), {x, y -> x[1] ==# y[1] ? y[2] - x[2] : (x[1] <# y[1] ? -1 : 1)})
     let [l:kind, l:id, l:k] = [l:it[0], l:it[1], str2nr(l:it[2])]
     if !s:exists(l:id) | continue | endif
@@ -2848,8 +2901,12 @@ function! s:items_to_group(g, items, move) abort
     endif
     if a:move | call s:unlist_others(a:g, l:id, l:t) | endif
     if s:list_mark(a:g, l:id, l:t) || a:move | let l:done += 1 | endif
+    let l:keys[l:id] = get(l:keys, l:id, []) + [s:anchor_key(l:t)]
   endfor
-  for l:id in uniq(sort(map(copy(a:items), 'v:val[1]')))
+  for [l:id, l:ks] in items(l:keys)
+    if s:exists(l:id) | call s:update_marks(l:id, l:ks) | endif
+  endfor
+  for l:id in uniq(sort(map(filter(copy(a:items), 'v:val[0] ==# "note"'), 'v:val[1]')))
     if s:exists(l:id) | call s:update(l:id) | endif
   endfor
   return l:done
@@ -2857,7 +2914,7 @@ endfunction
 
 function! the_note#add_mark_to_group(group, id, text) abort
   let l:r = s:list_mark(a:group, a:id, a:text)
-  if l:r | call s:update(a:id) | endif
+  if l:r | call s:update_marks(a:id, [s:anchor_key(a:text)]) | endif
   return l:r
 endfunction
 
