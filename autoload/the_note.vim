@@ -272,12 +272,17 @@ function! s:sec_links(lines, ...) abort
   " ブロック（---）が変われば、上の名前は引き継がない。名前の無いブロックは「@代表の文」（リンクだけの行を飛ばした最初の文）
   let l:pat = a:0 ? '^###\|^---$\|' . escape(a:1, '\.*$^~[]') : '](\|^###\|^---$'
   let l:body = s:body_in(a:lines)
+  " 先頭のブロックは、題（# …）と空行の次から
   let l:bstart = 0
+  while l:bstart < len(l:body) && l:body[l:bstart] =~# '^\(#\s.*\)\=$'
+    let l:bstart += 1
+  endwhile
   let l:named = 0
+  let l:first_block = 1
   for l:i in s:match_all(l:body, l:pat, 0)
     let l:line = l:body[l:i]
     if l:line ==# '---'
-      let [l:sec, l:named, l:bstart] = ['', 0, l:i + 1]
+      let [l:sec, l:named, l:bstart, l:first_block] = ['', 0, l:i + 1, 0]
       continue
     endif
     let l:t = s:mark_text(l:line)
@@ -286,8 +291,11 @@ function! s:sec_links(lines, ...) abort
       let l:named = 1
       continue
     endif
-    if !l:named && l:sec ==# '' && l:bstart > 0
-      let l:sec = '@' . s:rep_label(l:body, l:bstart)
+    if !l:named && l:sec ==# ''
+      " 先頭のブロックで文が無い（リンクだけ）なら、ノートの題のまま（リンク先の名前を自分の名前にしない）
+      if !l:first_block || index(l:body, s:rep_line(l:body, l:bstart)) >= 0
+        let l:sec = '@' . s:rep_label(l:body, l:bstart)
+      endif
     endif
     let l:start = 0
     while 1

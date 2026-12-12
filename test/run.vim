@@ -798,6 +798,13 @@ execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:rp . '.md')
 silent write
 call the_note#rebuild()
 call Ok(join(Body(s:mv)) =~# '\[何の目的があるのか。続き\](' . s:rp . '.md)', 'バックリンク: 名前の無いブロックからは代表の文（リンク先と同じ名前にならない）: ' . string(Body(s:mv)))
+" 先頭のブロック（前に --- が無い）も、名前が無ければ代表の文
+let s:rq = '20000606000002'
+call writefile(['# 2000-06-06', '', '冷笑について議論した', '[別](' . s:rp . '.md)', '', '[移す印](' . s:mv . '.md#移す印)', '感想。続き'], g:the_note_dir . '/' . s:rq . '.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:rq . '.md')
+silent write
+call the_note#rebuild()
+call Ok(join(Body(s:mv)) =~# '\[冷笑について議論した\](' . s:rq . '.md)', 'バックリンク: 先頭のブロックも代表の文（日付の題にしない）: ' . string(Body(s:mv)))
 call delete(s:rs)
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
 " 11b. 印そのものがリンクなら、同じノートを印の下の down: に重ねない
