@@ -1267,10 +1267,21 @@ def bar_of(s):
     return f'{path_of(notes, s)}{deep} ｜ {view} > ', ctrl_bar(ctrl, [('Tab', '表示'), ('S-Tab', '関係')])
 
 
+MODE_INS = '\x1b[1;30;42m インサート \x1b[0m'
+MODE_NOR = '\x1b[1;97;44m ノーマル \x1b[0m'
+
+
 def do_header(s):
     """fzf の transform が実行する: 入力欄の左（今の状態）と下のバーを入れ替える。上の説明は使わない"""
     prompt, bar = bar_of(s)
-    print('change-prompt' + fzf_arg(prompt) + '+change-header' + fzf_arg(bar))
+    extra = ''
+    if s.get('special') == BLOCKS:
+        # 今のモードを、Vim と同じ言葉で色付きに（GUI の prompt はそのまま）
+        ins = s.get('mode', 'input') == 'input' or bool(s.get('naming'))
+        label = MODE_INS if ins else MODE_NOR
+        prompt = label + ' ' + re.sub(r'^［(入力|一覧)］', '', prompt)
+        extra = '+change-ghost' + fzf_arg(('名前を入力（Enter で決める・Esc でやめる）' if s.get('naming') else 'ここに入力（Esc でノーマル）') if ins else 'ノーマル: 文字は入りません（i で入力）')
+    print('change-prompt' + fzf_arg(prompt) + '+change-header' + fzf_arg(bar) + extra)
 
 
 def do_act(s, a, arg):
@@ -1399,17 +1410,21 @@ def start_naming(s, st, i, line, via):
     b = unit_at(n, int(line))
     if not b:
         return
-    s['naming'] = {'id': i, 'k': int(line), 'via': via, 'old': b['name'], 'default': auto_name(n, b)}
+    s['naming'] = {'id': i, 'k': int(line), 'via': via, 'old': b['name'], 'default': auto_name(n, b),
+                   'was': s.get('mode', 'input')}
     s['name'] = ''
+    acts = mode_actions(s, 'input')   # 名前を打つ間はインサート（一覧の1文字のキーを外す）
     save_state(st, s)
-    print(reload_actions(st) + ('+change-query' + fzf_arg(b['name']) if b['name'] else ''))
+    print(acts + '+' + reload_actions(st) + ('+change-query' + fzf_arg(b['name']) if b['name'] else ''))
 
 
 def stop_naming(s, st):
+    was = (s.get('naming') or {}).get('was') or 'list'
     s['naming'] = None
     s['name'] = ''
+    acts = mode_actions(s, was)
     save_state(st, s)
-    print(reload_actions(st))
+    print(acts + '+' + reload_actions(st))
 
 
 def do_block_key(s, st, name, kind, i, line):
@@ -1571,7 +1586,8 @@ def do_preview(s, kind, i, line, q):
 # dest（行き先を選ぶ間: op・items・from・back）・help（? の一覧）。
 # 一覧の状態の1文字のキーは fzf で bind しておき、入力の状態では unbind する（文字として入るように）。
 
-LIST_KEYS = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'bspace', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's',
+LIST_KEYS = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's',
+             'a', 'f', 'p', 'w', 'y', 'z', '5', '6', '7', '8', '9', '0',
              '1', '2', '3', '4', 'e']
 VIEW_NAMES = {'unc': '未分類', 'excl': '除外済み', 'all': 'すべて'}
 OP_NAMES = {'merge': '統合先', 'classify': '分類先', 'move': '移す先', 'add': '追加先'}
@@ -1595,8 +1611,9 @@ KEYDEFS = [
     ('x', '解体', 'list_org', 6),
     ('r', '名前・印', 'list_go list_link list_gc list_unc list_excl list_org', 5),
     ('b', '戻る', 'list_unc list_excl list_groups dest_list', 7),
-    ('Esc', '一覧', 'input dest_in', 5),
+    ('Esc', 'ノーマルへ', 'input dest_in', 5),
     ('C+Q', '閉じる', 'input dest_in', 6),
+    ('i', '入力へ', 'list_go list_link list_gc list_unc list_excl list_groups list_org dest_list', 1),
     ('?', '他', 'list_go list_link list_gc list_unc list_excl list_groups list_org dest_list', 9),
 ]
 HELP = [
@@ -1612,7 +1629,7 @@ HELP = [
                       ('g', '選んだグループを1つに統合'), ('n', '今の階層に新しいグループ'), ('x', 'グループを解体（y で実行）'),
                       ('c', 'チェック機能 ON ⇔ OFF・中ではチェックの入り切り')]),
     ('そのほか', [('e', '結果の下に、入っているグループとリンク先（↳）を出す ⇔ 隠す（覚えておく）'), ('u', '直前の操作を取り消す'), ('o', '個別ノートの中も探す ⇔ 題だけ'), ('t', '決めたあと続ける ⇔ 1回でやめる'),
-              ('/ i', '検索の入力へ'), ('Esc', '入力 → 一覧（一覧では何もしない）'), ('q', '閉じる'), ('Ctrl+Q / Ctrl+C', 'どこからでも閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
+              ('/ i', '検索の入力へ'), ('i / Esc', 'i でインサート（文字を打つ）・Esc でノーマル（1文字のキーで操作）。左下に今のモード'), ('q', '閉じる'), ('Ctrl+Q / Ctrl+C', 'どこからでも閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
 ]
 
 
@@ -2141,6 +2158,8 @@ def go_back(s, st):
 def do_modal_key(s, st, name, kind, i, line):
     """一覧・入力の状態でのキー（fzf の transform がこの出力を実行する）"""
     s = norm(s)
+    if name == 'bspace' and s.get('mode', 'input') == 'input':
+        return print('backward-delete-char')   # 入力の間は文字を消す（一覧では b と同じ）
     pos = os.environ.get('FZF_POS', '')
     nm = s.get('naming')
     act = s.get('act', 'go')
@@ -2280,16 +2299,19 @@ def do_modal_key(s, st, name, kind, i, line):
             return start_naming(s, st, i, line, 'rename')
         if kind == 'group' and act == 'org' and i and i != 'index':
             notes = tn.load(s['vault'])
-            s['naming'] = {'id': i, 'k': 1, 'via': 'group', 'old': notes[i].title, 'default': notes[i].title}
+            s['naming'] = {'id': i, 'k': 1, 'via': 'group', 'old': notes[i].title, 'default': notes[i].title,
+                           'was': s.get('mode', 'input')}
+            acts = mode_actions(s, 'input')
             save_state(st, s)
-            print(reload_actions(st) + '+change-query' + fzf_arg(notes[i].title))
+            print(acts + '+' + reload_actions(st) + '+change-query' + fzf_arg(notes[i].title))
         return
     if name == 'n':
         if act == 'org' and kd == 'groups':
             cur = (s.get('gstack') or ['index'])[-1]
-            s['naming'] = {'id': cur, 'k': 1, 'via': 'newgroup', 'old': '', 'default': ''}
+            s['naming'] = {'id': cur, 'k': 1, 'via': 'newgroup', 'old': '', 'default': '', 'was': s.get('mode', 'input')}
+            acts = mode_actions(s, 'input')
             save_state(st, s)
-            print(reload_actions(st))
+            print(acts + '+' + reload_actions(st))
         return
     if name in ('m', 'd', 'g'):
         if act != 'org' or kd != 'groups':

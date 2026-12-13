@@ -115,7 +115,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
   let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . l:q . ' ' . a . ')+' . l:list . '+' . l:head}
   let l:Key = {k -> 'transform(' . l:py . 'key ' . l:q . ' ' . shellescape(k) . ' {1} {2} {3})'}
   " 一覧の状態の1文字のキー（入力の状態では unbind して、文字として入るように）
-  let l:letters = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'bspace', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's', '1', '2', '3', '4', 'e']
+  let l:letters = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's', 'a', 'f', 'p', 'w', 'y', 'z', '5', '6', '7', '8', '9', '0', '1', '2', '3', '4', 'e']
   let l:start = (get(l:s, 'mode', 'input') ==# 'input' ? 'unbind(' . join(l:letters, ',') . ')+' : '') . l:list . '+' . l:head
   let l:opts = ['--ansi', '--disabled', '--read0', '--delimiter=\t', '--with-nth=4', '--print-query',
         \ '--layout=default', '--scroll-off=999', '--gap',
@@ -127,7 +127,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--bind=change:' . l:list,
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
         \ '--bind=j:down', '--bind=k:up']
-  for l:k in ['enter', 'right', 'left', 'esc'] + filter(copy(l:letters), 'v:val !~# "^[jk]$"')
+  for l:k in ['enter', 'right', 'left', 'esc', 'bspace'] + filter(copy(l:letters), 'v:val !~# "^[jk]$"')
     call add(l:opts, '--bind=' . l:k . ':' . l:Key(l:k))
   endfor
   " 範囲・種類の切り替え（Tab）は 2026-12-13 に廃止
