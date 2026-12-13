@@ -679,7 +679,9 @@ endfunction
 function! s:rel_args(id) abort
   let s:grep_memo = {}
   try
-    return [s:children(a:id), s:backlinks_of(a:id), s:mark_rel(a:id)]
+    " 日記はノートそのものを引くことは無いので、題の下の backlinks: は付けない（印の下の分は付ける）
+    let l:diary = match(s:read(a:id)[: 20], '^diary:') >= 0
+    return [s:children(a:id), l:diary ? [] : s:backlinks_of(a:id), s:mark_rel(a:id)]
   finally
     let s:grep_memo = v:null
   endtry

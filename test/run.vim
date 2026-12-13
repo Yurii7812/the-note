@@ -1059,6 +1059,15 @@ call system(s:py . ' key ' . shellescape(s:ms) . ' e')
 call Ok(join(BList(s:ms, 'つぎの行')) !~# '↳', 'e で隠す')
 call system(s:py . ' key ' . shellescape(s:ms) . ' e')
 call delete(s:ms)
+" 日記には、題の下の backlinks: を付けない（日記そのものは引かない）
+let s:dj = '20000911000001'
+call writefile(['---', 'diary: 2000-09-11', '---', '# 2000-09-11', '', '日記の本文'], g:the_note_dir . '/' . s:dj . '.md')
+call writefile(['# 日記を引くノート', '', '[2000-09-11](' . s:dj . '.md)'], g:the_note_dir . '/20000911000002.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:dj . '.md')
+call setline('$', '日記の本文（直した）')
+silent write
+call Ok(index(readfile(g:the_note_dir . '/' . s:dj . '.md'), 'backlinks:') < 0, '日記: 題の下に backlinks: を付けない: ' . string(readfile(g:the_note_dir . '/' . s:dj . '.md')))
+
 " go（2026-12-13 実装仕様）: 押しても画面は変わらない整理モード。Tab / Space / v 行 / V スレッド / o / s / c / x / Esc / u
 let s:ga = '20000909000001'
 let s:gb = '20000910000001'
