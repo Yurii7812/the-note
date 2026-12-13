@@ -8,7 +8,7 @@
 
 highlight default TheNoteGoSel ctermbg=238 guibg=#3a3f4b
 
-let s:bar = 'Tab ブロック  Space 選ぶ  v/V→Space 足す  c 分類  x 不要  Esc 解除  u 戻す  ga 名前  go 終わる'
+let s:bar = 'Tab 移動 Space 選ぶ v→Space 足す c 分類 x 不要 Esc 解除 u 戻す ga 名前 go 終了'
 let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'c', 'x', '<Esc>', 'u']
 let s:xkeys = ['<Space>', 'c', 'x']
 
@@ -98,20 +98,25 @@ function! s:detach() abort
 endfunction
 
 " いちばん下のコマンドの行の左に出す（窓の高さは変わらない。ほかの知らせのあとは、少し止まると戻る）
+" 「続けるには ENTER」を出さないように、使える幅（v:echospace）に切り、ほかの知らせと重ならないよう少しあとで出す
 function! s:show() abort
+  call timer_start(0, {-> s:show_now()})
+endfunction
+
+function! s:show_now() abort
   if !exists('b:the_note_go') || mode() !=# 'n' | return | endif
   let l:t = get(b:the_note_go, 'bar', '')
-  while strdisplaywidth(l:t) > &columns - 2
+  let l:w = max([0, v:echospace - 1])
+  while strdisplaywidth(l:t) > l:w
     let l:t = strcharpart(l:t, 0, strchars(l:t) - 1)
   endwhile
-  redraw
   echo l:t
 endfunction
 
 function! s:status() abort
   let l:st = b:the_note_go
   let l:n = len(l:st.sel)
-  let l:t = ' go ｜ ' . (l:st.order ==# 'thread' ? 'スレッド優先' : '時系列') . (l:n ? ' ｜ 選択 ' . l:n : '') . ' ｜ ' . s:bar
+  let l:t = 'go｜' . (l:st.order ==# 'thread' ? 'スレッド優先' : '時系列') . (l:n ? '｜選択 ' . l:n : '') . '｜' . s:bar
   let b:the_note_go.bar = l:t
   call s:show()
 endfunction

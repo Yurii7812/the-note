@@ -1069,7 +1069,7 @@ call cursor(index(the_note#lines(), '三') + 1, 1)
 let s:before = [getline(1, '$'), line('.'), col('.')]
 call the_note#go#open()
 call Ok([getline(1, '$'), line('.'), col('.')] == s:before && &modifiable, 'go: 押しても何も変わらない（本文・カーソル・直せる。スクロールは画面の試験で）')
-call Ok(b:the_note_go.bar =~# 'go ｜ 時系列' && b:the_note_go.bar =~# 'c 分類' && maparg('c', 'n') =~# 'classify' && maparg('j', 'n') !~# 'go#' && maparg('<Up>', 'n') !~# 'go#', 'go: コマンドの行に「go ｜ 時系列」と操作・c は分類・上下はそのまま')
+call Ok(b:the_note_go.bar =~# 'go｜時系列' && b:the_note_go.bar =~# 'c 分類' && maparg('c', 'n') =~# 'classify' && maparg('j', 'n') !~# 'go#' && maparg('<Up>', 'n') !~# 'go#', 'go: コマンドの行に「go ｜ 時系列」と操作・c は分類・上下はそのまま')
 call the_note#go#t('jump', 1)
 call Ok(getline('.') ==# '最後のブロック', 'go Tab: 次のブロック: ' . getline('.'))
 call the_note#go#t('jump', -1)
@@ -1119,7 +1119,7 @@ call Ok(index(json_decode(join(readfile(g:the_note_dir . '/.the-note/excluded.js
 " 別のノートへ移っても go のまま・選択は持ち越さない
 call the_note#go#t('toggle')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:gb . '.md')
-call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && b:the_note_go.bar =~# 'go ｜', 'go: ほかのノートでも go のまま・選択は持ち越さない')
+call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && b:the_note_go.bar =~# 'go｜', 'go: ほかのノートでも go のまま・選択は持ち越さない')
 call the_note#go#open()
 call Ok(!exists('b:the_note_go') && maparg('c', 'n') ==# '' && 1, 'go: もう一度 go で普通に戻る')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:ga . '.md')
