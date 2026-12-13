@@ -1,13 +1,12 @@
 " go: 整理の状態。今のノートの画面のまま入る（文字も直せる）。もう一度 go か q で普通に戻る。
-"   Tab 次・Space 選ぶ・v 続きを含むまとまり・V で行を選んで Space・Enter 分類先・x 分類不要・r 名前・u 取り消し・Esc 選択を消す
-"   f 未分類 → 分類不要 → このノート・t 続きをまとめる。この2つは、いくつものノートを連ねるので別の画面（読むだけ）。
+"   Tab 次・Space 選ぶ・v 続きを含むスレッド・V で行を選んで Space・Enter 分類先・x 分類不要・r 名前・u 取り消し・Esc 選択を消す
+"   f 未分類 → 分類不要 → このノート・t スレッドで見る。この2つは、いくつものノートを連ねるので別の画面（読むだけ）。
 "   そこで q を押すと、元のノートのその行へ（整理の状態のまま）。
 " 選んだだけではノートを変えない。分類を決めたときに、名前の無い所には自動の名前で印を付ける。
 
 highlight default TheNoteGoSel ctermbg=238 guibg=#3a3f4b
-highlight default link TheNoteGoBar StatusLine
 
-let s:bar = ' Tab 次  Space 選ぶ  v まとまり  V 行  Enter 分類  x 不要  r 名前  u 戻す  f 未分類  t まとめ  Esc 選択を消す  q 出る '
+let s:bar = ' Tab 次  Space 選ぶ  v スレッド  V 行  Enter 分類  x 不要  r 名前  u 戻す  f 未分類  t スレッド  Esc 選択を消す  q 出る '
 let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'v', '<CR>', 'x', 'f', 't', 'r', 'u', '<Esc>', 'q']
 let s:xkeys = ['<Space>', '<CR>']
 
@@ -91,8 +90,9 @@ function! s:maps() abort
   nnoremap <buffer><silent><nowait> q       :call <SID>quit()<CR>
 endfunction
 
-" 連ねた画面（未分類・分類不要・まとめ）を開く。読むだけ
+" 連ねた画面（未分類・分類不要・スレッド）を開く。読むだけ
 function! s:open_view(st) abort
+  let l:ft = &filetype
   if get(a:st, 'real', 0)
     call s:leave_real()
   endif
@@ -104,7 +104,11 @@ function! s:open_view(st) abort
   let b:the_note_go_ls = &laststatus
   set laststatus=2
   autocmd BufWipeout <buffer> let &laststatus = getbufvar(str2nr(expand('<abuf>')), 'the_note_go_ls', 1)
-  call the_note#syntax()
+  " 色の付け方もノートと同じに
+  let &l:filetype = l:ft !=# '' ? l:ft : 'markdown'
+  call the_note#syntax(1)
+  " ファイルの種類を決め直すと色の設定がやり直されるので、ノートと同じ色を最後にもう一度
+  autocmd Syntax <buffer> call the_note#syntax(1)
   call s:maps()
   nnoremap <buffer><silent> go :call <SID>quit()<CR>
   for l:k in ['i', 'a', 'o', 'O', 'I', 'A', 'c', 'C', 's', 'S', 'd', 'D', 'p', 'P', 'R', '<C-r>', 'J', '.', 'gs']
@@ -174,7 +178,7 @@ function! s:render(keep) abort
   call setline(1, l:r.lines)
   setlocal nomodifiable nomodified
   let l:names = {'note': '', 'unc': '未分類', 'excl': '分類不要'}
-  let l:st.tag = l:names[l:st.view] . (l:st.chain ? (l:st.view ==# 'note' ? '' : '・') . 'まとめ' : '')
+  let l:st.tag = l:names[l:st.view] . (l:st.chain ? (l:st.view ==# 'note' ? '' : '・') . 'スレッド' : '')
   silent! execute 'file ' . fnameescape('整理: ［' . l:st.tag . '］' . l:r.title . ' ' . bufnr('%'))
   call s:status()
   call cursor(1, 1)
@@ -284,7 +288,7 @@ function! s:toggle() abort
   call s:after_sel()
 endfunction
 
-" v: 続きを含むまとまり全体（ほかの日のブロックも）
+" v: 続きを含むスレッド全体（ほかの日のブロックも）
 function! s:chain() abort
   call s:fresh()
   let l:it = s:item_at(line('.'))
@@ -330,7 +334,7 @@ endfunction
 
 function! s:status() abort
   let l:st = b:the_note_go
-  let &l:statusline = '%#TheNoteGoBar# 整理' . (get(l:st, 'tag', '') !=# '' ? '［' . l:st.tag . '］' : '') . ' ｜' . s:bar
+  let &l:statusline = '%#Normal# 整理' . (get(l:st, 'tag', '') !=# '' ? '［' . l:st.tag . '］' : '') . ' ｜' . s:bar
         \ . (len(l:st.sel) ? '｜ 選択 ' . len(l:st.sel) . ' ' : '') . '%='
 endfunction
 
@@ -456,7 +460,7 @@ function! s:cycle() abort
   call cursor(1, 1)
 endfunction
 
-" t: 続きをまとめる ⇔ 戻す（覚えておく）
+" t: スレッドで見る ⇔ 戻す（覚えておく）
 function! s:toggle_chain() abort
   let l:st = b:the_note_go
   let l:s = s:src(line('.'))

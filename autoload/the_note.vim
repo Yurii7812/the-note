@@ -3653,8 +3653,9 @@ highlight default TheNoteURL ctermfg=75 cterm=NONE guifg=#5fafff gui=NONE
 highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
-function! the_note#syntax() abort
-  if !s:is_note(expand('%:p')) | return | endif
+function! the_note#syntax(...) abort
+  " a:1 が 1 なら、ノートのファイルでなくても（go の未分類・スレッドの画面）
+  if !(a:0 && a:1) && !s:is_note(expand('%:p')) | return | endif
   for l:g in ['TheNoteLink', 'TheNoteLinkOpen', 'TheNoteLinkTail', 'TheNoteURL', 'TheNoteFile', 'TheNoteFileTail', 'TheNoteImage']
     if hlexists(l:g) | silent! execute 'syntax clear' l:g | endif
   endfor
