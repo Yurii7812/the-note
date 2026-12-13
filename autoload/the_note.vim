@@ -1143,13 +1143,12 @@ function! the_note#setup() abort
   inoremap <buffer><silent> <C-j> <Cmd>call the_note#divider_end()<CR>
   inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
   nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
-  nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
+  nnoremap <buffer><silent> go :call the_note#go#open()<CR>
   nnoremap <buffer><silent> gz :call the_note#blocks('org')<CR>
   nnoremap <buffer><silent> gu :call the_note#go_up()<CR>
   nnoremap <buffer><silent> gx :call the_note#squeeze_blanks()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
   nnoremap <buffer><silent> g. :call the_note#go_forward()<CR>
-  nnoremap <buffer><silent> gt :call the_note#panel_toggle()<CR>
   nnoremap <buffer><silent> gp :call the_note#paste_clipboard('p')<CR>
   nnoremap <buffer><silent> gP :call the_note#paste_clipboard('P')<CR>
   " Ctrl+V: クリップボードを貼る（画像・ファイルも）。the-note の窓では Konsole が Ctrl+V を Vim に渡す
@@ -2992,11 +2991,12 @@ function! s:apply_result(ctx, res) abort
     call s:update(l:x)
   endfor
   let l:verb = {'classify': 'に入れました', 'add': 'に追加しました', 'move': 'に移しました', 'remove': 'から外しました'}[l:op]
-  echo l:n . ' 件を ' . (l:op ==# 'remove' ? s:title(l:from) : join(map(copy(l:gs), 's:title(v:val)'), '・')) . ' ' . l:verb . '（一覧の u で取り消し）'
+  echo l:n . ' 件を ' . (l:op ==# 'remove' ? s:title(l:from) : join(map(copy(l:gs), 's:title(v:val)'), '・')) . ' ' . l:verb . '（u で取り消し）'
   " 戻る所: m / a / d は元の画面、未分類から分類したら未分類へ（分類したものは閉じるまで「→ グループ」で残す）
   " 戻る所: gz の m / d と、未分類から分類したら元の画面（未分類は、分類したものを閉じるまで「→ グループ」で残す）。
   " gc の一覧から分類したら、続ける設定（t）なら一覧へ・そうでなければ閉じる
   let l:back = get(a:res, 'back', v:null)
+  if has_key(a:ctx, 'after') | return | endif   " go から: go の画面に戻る（s:done が ctx.after を呼ぶ）
   if !get(a:res, 'stay', 0) && !s:cont() | return | endif
   if type(l:back) == v:t_dict
     call extend(l:st, filter(copy(l:back), 'v:key !=# "q"'))
@@ -3879,3 +3879,8 @@ function! s:put_clip(text, linewise, how) abort
 endfunction
 
 " ---------------------------------------------------------------- zl / zL リンクの表示名を変える
+
+" go（autoload/the_note/go.vim）から、この中の部品を使う
+function! the_note#call(f, ...) abort
+  return call('s:' . a:f, a:000)
+endfunction

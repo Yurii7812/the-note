@@ -189,6 +189,15 @@ function! s:done(ctx, status, tries) abort
   call delete(a:ctx.st)
   " 一覧の中の操作（u 取り消し・D 解体・グループの名前・x 除外）はファイルを直接変える。開いているノートを読み直す
   if a:ctx.purpose ==# 'blocks' | silent! checktime | endif
+  if has_key(a:ctx, 'after')
+    " go から開いた分類先: 決めたら分類してから、やめたらそのまま go の画面へ
+    let l:ok = !(a:status == 130 || empty(l:lines))
+    if l:ok
+      call the_note#browse_done(a:ctx, l:lines[0], filter(map(l:lines[1:], 'split(v:val, "\t")[0:2]'), 'len(v:val) == 3'))
+    endif
+    call a:ctx.after(l:ok)
+    return
+  endif
   if a:status == 130 || empty(l:lines) | return | endif
   let l:key = ''
   if a:ctx.purpose ==# 'blocks'

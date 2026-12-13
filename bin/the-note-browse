@@ -1676,11 +1676,28 @@ def item_key(notes, kind, i, line):
 UNDO = ('.the-note-backups', 'undo')
 
 
-def undo_snap(v):
-    """取り消し用の写し（1つだけ）: ノート全部と除外の一覧"""
-    import shutil
+UNDO_KEEP = 20
+
+
+def undo_dirs(v):
+    """取り消し用の写し（古い順）。前の1つだけの形（undo/manifest.json）も1つとして数える"""
     d = os.path.join(v, *UNDO)
-    shutil.rmtree(d, ignore_errors=True)
+    if not os.path.isdir(d):
+        return []
+    out = sorted(os.path.join(d, x) for x in os.listdir(d) if os.path.isdir(os.path.join(d, x)))
+    if os.path.exists(os.path.join(d, 'manifest.json')):
+        out.insert(0, d)
+    return out
+
+
+def undo_snap(v):
+    """取り消し用の写し（最新 20 個まで重ねる）: ノート全部と除外の一覧"""
+    import shutil
+    import datetime
+    root = os.path.join(v, *UNDO)
+    if os.path.exists(os.path.join(root, 'manifest.json')):
+        shutil.rmtree(root, ignore_errors=True)   # 前の形の写しは捨てる
+    d = os.path.join(root, datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
     os.makedirs(d)
     names = [f for f in os.listdir(v) if f.endswith('.md')]
     for f in names:
@@ -1688,17 +1705,23 @@ def undo_snap(v):
     if os.path.exists(excl_path(v)):
         shutil.copy2(excl_path(v), os.path.join(d, 'excluded.json'))
     tn.write_lines(os.path.join(d, 'manifest.json'), [json.dumps(names)])
+    for old in undo_dirs(v)[:-UNDO_KEEP]:
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def undo_restore(v):
-    """写しへ戻す。戻す前の今の中身も .the-note-backups/undo-前-日時 に残す"""
+    """一番新しい写しへ戻し、その写しを消す（もう一度 u でその前へ）。戻す前の今の中身も .the-note-backups/undo-前-日時 に残す"""
     import shutil
     import datetime
-    d = os.path.join(v, *UNDO)
+    ds = undo_dirs(v)
+    if not ds:
+        return '取り消せる操作がありません'
+    d = ds[-1]
     try:
         with open(os.path.join(d, 'manifest.json'), encoding='utf-8') as f:
             names = json.load(f)
     except (OSError, ValueError):
+        shutil.rmtree(d, ignore_errors=True)
         return '取り消せる操作がありません'
     keep = os.path.join(v, '.the-note-backups', 'undo-前-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
     os.makedirs(keep, exist_ok=True)
@@ -1718,7 +1741,8 @@ def undo_restore(v):
     elif os.path.exists(excl_path(v)):
         os.unlink(excl_path(v))
     shutil.rmtree(d, ignore_errors=True)
-    return '取り消しました'
+    left = len(undo_dirs(v))
+    return '取り消しました' + (f'（あと {left} 回戻せます）' if left else '')
 
 
 def target_block(s, notes):
@@ -2593,8 +2617,231 @@ def do_org(a):
     print('MSG ' + msg)
 
 
+# ---------------------------------------------------------------- go: 整理の画面（見た目はノートと同じ・読むだけ）
+
+GO_VIEWS = ('note', 'unc', 'excl')
+
+
+def cont_target(notes, n, b):
+    """続きのブロックか: ブロックの最初の文の行が内部リンクだけで、そのすぐ後に文が続くとき、リンク先 (ID, 印の key)。違えば None"""
+    ls = [(k, l) for k, l in b['lines'] if not tn.META.match(l)]
+    if len(ls) < 2:
+        return None
+    k, l = ls[0]
+    m = tn.LINK.search(l)
+    if not m or not link_only(l) or m.group(2) not in notes or not m.group(3):
+        return None
+    if link_only(ls[1][1]):
+        return None
+    return m.group(2), tn.anchor_key(m.group(3))
+
+
+def chain_index(notes):
+    """全部のブロックの続きの関係: parent[(ID, k)] = (ID, k)、kids[(ID, k)] = [(ID, k)…]（書いた順）"""
+    where = {}   # (ID, 印の key) → ブロックの (ID, k)
+    blocks = {}
+    for n in notes.values():
+        if n.is_group:
+            continue
+        for b in blocks_of(n):
+            blocks[(n.id, b['k'])] = (n, b)
+            for u in [b] + b['marks']:
+                if u['name']:
+                    where[(n.id, block_key(u))] = (n.id, b['k'])
+    parent, kids = {}, {}
+    for key, (n, b) in blocks.items():
+        t = cont_target(notes, n, b)
+        if t and t in where and where[t] != key:
+            parent[key] = where[t]
+            kids.setdefault(where[t], []).append(key)
+    for v in kids.values():
+        v.sort()
+    return blocks, parent, kids
+
+
+def chain_of(key, parent, kids):
+    """key を含む続きのまとまり（根から、枝は書いた順に1本ずつ）。循環しても1回ずつ"""
+    root, seen = key, {key}
+    while root in parent and parent[root] not in seen:
+        root = parent[root]
+        seen.add(root)
+    out, done = [], set()
+
+    def walk(k):
+        if k in done:
+            return
+        done.add(k)
+        out.append(k)
+        for c in kids.get(k, []):
+            walk(c)
+    walk(root)
+    return out
+
+
+def block_view_lines(n, b, skip_link=False):
+    """ブロックの行（ファイルの行番号 1 から, 文）。前後の空行と、印の下の関係の行は除く。skip_link: 続きの先頭のリンクの行も除く"""
+    out = []
+    k = b['lo']
+    while k < b['hi']:
+        l = n.lines[k]
+        if tn.MARK.match(l) and not tn.in_meta(n.lines, k):
+            out.append((k + 1, l))
+            k = tn.meta_end(n.lines, k) + 1
+            continue
+        out.append((k + 1, l))
+        k += 1
+    while out and not out[0][1].strip():
+        out.pop(0)
+    while out and not out[-1][1].strip():
+        out.pop()
+    if skip_link:
+        first = next((j for j, (_, l) in enumerate(out) if l.strip() and not tn.MARK.match(l)), None)
+        if first is not None and link_only(out[first][1]):
+            out.pop(first)
+    return out
+
+
+def go_render(v, nid, view, chain):
+    """整理の画面の中身: {'lines', 'src': [[ID, 行] か None], 'items': [{'s','e','kind','id','k','chain'}], 'title'}"""
+    notes = tn.load(v)
+    blocks, parent, kids = chain_index(notes)
+    lines, src, items = [], [], []
+
+    def emit(text, s=None):
+        lines.append(text)
+        src.append(s)
+
+    def chain_keys(key):
+        return [list(x) for x in chain_of(key, parent, kids)] if key in blocks else [[key[0], key[1]]]
+
+    def put_block(n, b, skip_link=False):
+        ls = block_view_lines(n, b, skip_link)
+        if not ls:
+            return
+        s = len(lines) + 1
+        for k, l in ls:
+            emit(l, [n.id, k])
+        items.append({'s': s, 'e': len(lines), 'kind': 'block', 'id': n.id, 'k': b['k'],
+                      'chain': chain_keys((n.id, b['k']))})
+
+    def put_seq(seq):
+        """[(n, b)…] を並べる。chain なら続きのまとまりごとに --- 、まとまりの中は -"""
+        if not chain:
+            for j, (n, b) in enumerate(seq):
+                if j:
+                    emit(''), emit('---'), emit('')
+                put_block(n, b)
+            return
+        keys = [(n.id, b['k']) for n, b in seq]
+        want = set(keys)
+        shown, first = set(), True
+        for key in keys:
+            if key in shown:
+                continue
+            grp = [k for k in chain_of(key, parent, kids) if k in want or view == 'note'] or [key]
+            if not first:
+                emit(''), emit('---'), emit('')
+            first = False
+            for j, k in enumerate(x for x in grp if x not in shown):
+                shown.add(k)
+                if j:
+                    emit(''), emit('-'), emit('')
+                n2, b2 = blocks[k]
+                put_block(n2, b2, skip_link=k in parent)
+
+    if view == 'note':
+        n = notes.get(nid)
+        if not n:
+            return {'lines': ['（ノートがありません）'], 'src': [None], 'items': [], 'title': ''}
+        title = n.title
+        if n.is_group or not chain or not blocks_of(n):
+            for k in range(n.ylen, len(n.lines)):
+                emit(n.lines[k], [n.id, k + 1])
+            if n.is_group:
+                bk = tn._back_at(n.lines)
+                d = tn._down_at(n.lines, bk)
+                for k in range(d if d is not None else bk, bk):
+                    m = tn.LINK.search(n.lines[k])
+                    if not m or not n.lines[k].lstrip().startswith('['):
+                        continue
+                    t = notes.get(m.group(2))
+                    kind = 'block' if m.group(3) else ('group' if t and t.is_group else 'note')
+                    kk = 1
+                    if m.group(3) and t:
+                        u = next((u for u in units_of(t) if u['name'] and block_key(u) == tn.anchor_key(m.group(3))), None)
+                        if not u:
+                            continue
+                        kk = u['k']
+                    items.append({'s': k + 1 - n.ylen, 'e': k + 1 - n.ylen, 'kind': kind, 'id': m.group(2), 'k': kk,
+                                  'chain': [[m.group(2), kk]]})
+            else:
+                for b in blocks_of(n):
+                    ls = block_view_lines(n, b)
+                    if ls:
+                        items.append({'s': ls[0][0] - n.ylen, 'e': ls[-1][0] - n.ylen, 'kind': 'block', 'id': n.id,
+                                      'k': b['k'], 'chain': chain_keys((n.id, b['k']))})
+        else:
+            # 続きをまとめる: このノートのブロックの順に、続きのまとまりを連ねる（ほかの日のブロックも）
+            emit('# ' + n.title)
+            emit('')
+            put_seq([(n, b) for b in blocks_of(n)])
+        return {'lines': lines, 'src': src, 'items': items, 'title': title}
+
+    mgroups = relations(notes)[0]
+    ex = load_excl(v)
+    seq = []
+    for n in sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True):
+        if not (inner_pref() or is_journal(n)):
+            continue
+        for b in blocks_of(n):
+            key = f'{n.id}#{block_key(b)}'
+            classified = bool(b['name']) and bool(mgroups.get((n.id, block_key(b))))
+            if view == 'unc' and (classified or key in ex):
+                continue
+            if view == 'excl' and key not in ex:
+                continue
+            seq.append((n, b))
+    put_seq(seq)
+    if not lines:
+        emit('（未分類のブロックはありません）' if view == 'unc' else '（分類不要にしたブロックはありません）')
+    return {'lines': lines, 'src': src, 'items': items, 'title': {'unc': '未分類', 'excl': '分類不要'}[view]}
+
+
+def go_excl(v, items):
+    """x: 分類不要 ⇔ 戻す（ブロックごと）。items: [[kind, ID, 行]]。全部が除外済みなら戻す、そうでなければ除外"""
+    notes = tn.load(v)
+    keys = []
+    for kind, i, line in items:
+        n = notes.get(i)
+        b = block_of_line(n, line) if n else None
+        if b:
+            keys.append(f'{i}#{block_key(b)}')
+    if not keys:
+        return 0
+    ex = load_excl(v)
+    undo_snap(v)
+    if all(k in ex for k in keys):
+        ex -= set(keys)
+        save_excl(v, ex)
+        return -len(keys)
+    ex |= set(keys)
+    save_excl(v, ex)
+    return len(keys)
+
+
 def main():
     a = sys.argv[1:]
+    if a and a[0] == 'go':
+        o = json.loads(a[2])
+        pr = load_prefs()
+        view = o.get('view') or 'note'
+        chain = o.get('chain')
+        if chain is None:
+            chain = bool(pr.get('go_chain', False))
+        save_prefs('go_chain', bool(chain))
+        return print(json.dumps(go_render(a[1], o.get('id', ''), view, bool(chain)), ensure_ascii=False))
+    if a and a[0] == 'go-excl':
+        return print(go_excl(a[1], json.loads(a[2])))
     if a and a[0] == 'org':
         return do_org(a[1:])
     if a and a[0] == 'check':
