@@ -816,8 +816,7 @@ function! s:put_backs(lines, entries) abort
   return extend(l:lines, l:blk, l:at)
 endfunction
 
-" 印（ブロックの名前）: 名前はブロック（--- で区切った所）の先頭だけに付く。
-" 途中の「### 名前」は、その上に --- を入れて、新しいブロックの名前にする（ノートの最初のブロックは --- なし）。
+" 印: ブロック（--- で区切った所）の先頭の「### 名前」はブロックの名前、途中の「### 名前」はブロックの中の印（分けない。2026-12-13）。
 " 名前と --- の上と下は空行で区切る。印へのリンクの # は記号なし・小文字・空白 - の形に
 function! s:convert_marks(lines) abort
   let l:d = s:down_start(a:lines)
@@ -1203,8 +1202,8 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['gw / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', '今のページのブロックをグループに入れる（打つと全体から・Space で複数・v で未分類）'], ['gz', 'グループ編集（m 移す・g 統合・n 新規・r 改名・x 解体・c チェック・d 外す）'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
-        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ → ノート ／ Ctrl+O ノート内ブロック ON ⇔ OFF ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['gw / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルの上の一番近い印（無ければブロックの名前）を付ける・変える'], ['gc', '今のページのブロックをグループに入れる（打つと全体から・Space で複数・v で未分類）'], ['gz', 'グループ編集（m 移す・g 統合・n 新規・r 改名・x 解体・c チェック・d 外す）'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
+        \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → ブロックの中へ（Enter・r その行に印 ／ s 分ける） ／ b・BS 戻る ／ r 名前・印 ／ 1〜4 すべて・印・ブロック・ライン ／ o 個別ノートの中も ／ t 続けて ⇔ 1回で ／ q・Ctrl+Q 閉じる ／ ? ほかのキー']]],
         \ ['編集・表示', [['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
@@ -2765,6 +2764,13 @@ function! the_note#name_block() abort
   let l:lines = s:lines()
   let [l:top, l:h, l:first] = s:block_at(l:lines, line('.') - 1)
   let l:k = l:h >= 0 ? l:h : l:first
+  " カーソルの上で一番近い印（ブロックの中の印も）。無ければブロックの名前
+  for l:j in range(min([line('.') - 1, len(l:lines) - 1]), max([l:top, 0]), -1)
+    if s:mark_text(l:lines[l:j]) !=# '' && !s:in_meta(l:lines, l:j)
+      let l:k = l:j
+      break
+    endif
+  endfor
   if l:k < 0
     echohl WarningMsg | echo 'このブロックには、まだ文がありません' | echohl None
     return
@@ -2806,7 +2812,9 @@ function! s:blocks_done(ctx, rows) abort
   let l:st.auto = 0
   let l:st.jump = v:null
   if type(l:nm) == v:t_dict && get(l:nm, 'via', '') ==# 'rename'
-    if l:kind ==# 'block' && bufnr('%') == a:ctx.buf && l:name !=# ''
+    " 名前を付ける・変える（ブロック・中の印・ライン・ブロックの中の行。名前の無い所なら、その行の上に印）
+    let l:st.split = v:null
+    if (l:kind ==# 'block' || l:kind ==# 'split') && bufnr('%') == a:ctx.buf && l:name !=# ''
       if l:nm.old !=# ''
         if !s:rename_mark(l:id, l:k, l:name)
           echohl WarningMsg | echo '名前を変えられませんでした（同じ名前のブロックがあるかもしれません）' | echohl None
@@ -2816,13 +2824,15 @@ function! s:blocks_done(ctx, rows) abort
       else
         call s:put_mark(l:id, l:k, l:name)
       endif
-      let l:st.focus = {'id': l:id, 'line': l:k}
+      " 印の行は k か k+1（上に空行が入ったとき）。どちらでも、その印が選ばれる
+      let l:st.focus = {'id': l:id, 'line': l:k + 1}
     endif
     call timer_start(10, {-> the_note#blocks(l:act, l:st, l:more)})
     return
   endif
   if l:kind ==# 'split'
-    if bufnr('%') != a:ctx.buf | return | endif
+    if bufnr('%') != a:ctx.buf || !get(l:st, 'do_split', 0) | return | endif
+    let l:st.do_split = v:false
     let l:at = s:split_block(l:id, l:k)
     let l:st.split = v:null
     let l:st.focus = {'id': l:id, 'line': l:at > 0 ? l:at : l:k}

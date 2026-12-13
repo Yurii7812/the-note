@@ -297,7 +297,7 @@ call Ok(the_note#gl(1) ==# '# ' . strftime('%Y-%m-%d') && s:jid ==# s:day, '\j �
 call append(match(the_note#lines(), '^$') + 1, ['### りんごの理由', 'あかいから', '', '### みかん(の)話', 'すっぱい', ''])
 silent update
 call Ok(index(the_note#lines(), '### りんごの理由') > 0 && index(the_note#lines(), '### みかん(の)話') > 0, '名前は ### のまま: ' . string(the_note#lines()))
-call Ok(the_note#lines()[index(the_note#lines(), '### みかん(の)話') - 2 : index(the_note#lines(), '### みかん(の)話') - 1] ==# ['---', ''], '途中の名前の上に --- が入る: ' . string(the_note#lines()))
+call Ok(the_note#lines()[index(the_note#lines(), '### みかん(の)話') - 2 : index(the_note#lines(), '### みかん(の)話') - 1] ==# ['あかいから', ''], '途中の名前はブロックの中の印（--- を入れない）: ' . string(the_note#lines()))
 let s:journal_count = len(glob(g:the_note_dir . '/*.md', 0, 1))
 TheNoteIndex
 call the_note#journal()
@@ -481,6 +481,12 @@ function! BState(st, extra) abort
   call writefile([json_encode(extend({'vault': g:the_note_dir, 'special': 'blocks', 'act': 'link', 'self': '20000101000097', 'cur': 11,
         \ 'scope': 'note', 'gstack': [], 'unc': v:false, 'split': v:null, 'focus': v:null, 'focus_on': v:true}, a:extra))], a:st)
 endfunction
+function! BRead(st) abort
+  return json_decode(join(readfile(a:st), ''))
+endfunction
+function! BSet(st, extra) abort
+  call writefile([json_encode(extend(BRead(a:st), a:extra))], a:st)
+endfunction
 function! BList(st, q) abort
   return filter(split(system(s:py . ' list ' . shellescape(a:st) . ' ' . shellescape(a:q)), "\x01"), 'v:val !=# ""')
 endfunction
@@ -505,8 +511,11 @@ call Ok(len(filter(BList(s:st, ''), 'v:val =~# "^note\t" . s:bid')) == 1, '未�
 call BState(s:st, {})
 call Ok(system(s:py . ' key ' . shellescape(s:st) . ' right block ' . s:bid . ' 8') =~# 'reload', '→ でブロックの中へ')
 let s:bl = reverse(BList(s:st, ''))
-call Ok(len(s:bl) == 2 && s:bl[0] =~# "^split\t" . s:bid . "\t11\t" && s:bl[1] =~# "^split\t" . s:bid . "\t12\t", 'ブロックの中は行の一覧（最初の行の上では分けない）: ' . string(s:bl))
-call Ok(system(s:py . ' key ' . shellescape(s:st) . ' enter split ' . s:bid . ' 11') =~# 'accept', '行で Enter は決める')
+call Ok(len(s:bl) == 3 && s:bl[0] =~# "^split\t" . s:bid . "\t10\t" && s:bl[2] =~# "^split\t" . s:bid . "\t12\t", 'ブロックの中は行の一覧（最初の行も。印を付けられる）: ' . string(s:bl))
+call Ok(system(s:py . ' key ' . shellescape(s:st) . ' s split ' . s:bid . ' 11') =~# 'accept' && BRead(s:st)['do_split'], 'ブロックの中の s は分ける')
+call BSet(s:st, {'do_split': v:false})
+call Ok(system(s:py . ' key ' . shellescape(s:st) . ' enter split ' . s:bid . ' 11') !~# 'accept' && type(BRead(s:st)['naming']) == v:t_dict, 'ブロックの中の Enter は、その行に印（名前を打つ）')
+call BSet(s:st, {'naming': v:null})
 call system(s:py . ' key ' . shellescape(s:st) . ' left')
 call Ok(BList(s:st, '')[0] =~# "^block\t", '← で戻る')
 call delete(s:st)
@@ -612,7 +621,7 @@ call Ok(line('.') == 8, 'Backspace で元の行に戻る: ' . line('.'))
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:bid . '.md')
 " 分ける: 選んだ行の上に ---
 let s:k = index(the_note#lines(), '二つ目の続き') + 1
-call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {}}, '', [['split', s:bid, s:k]])
+call the_note#browse_done({'purpose': 'blocks', 'act': 'go', 'buf': bufnr('%'), 'lnum': 1, 'self': s:bid, 'state': {'do_split': 1}}, '', [['split', s:bid, s:k]])
 let s:k = index(the_note#lines(), '二つ目の続き')
 call Ok(the_note#lines()[s:k - 4 : s:k] == ['二つ目の文', '', '---', '', '二つ目の続き'], '→ で分ける（上と下に空行）: ' . string(the_note#lines()))
 " ga: ブロックのどこからでも名前を付ける・変える
@@ -998,6 +1007,39 @@ call the_note#go_up()
 call Ok(!empty(popup_list()), 'gu: 複数ならポップ')
 call feedkeys('2', 'x')
 call Ok(expand('%:t:r') ==# '20200101000002', 'gu: 数字で選ぶ: ' . expand('%:t:r'))
+" ブロックの中の印（2026-12-13）: 途中の ### は分けない・検索では印・ブロック・印の中・ラインの順・1〜4 で絞る・ラインに印
+let s:mi = '20000808000001'
+call writefile(['---', 'diary: 2000-08-08', '---', '# 2000-08-08', '', '### 大きな話', '', '最初の段落でうみうし', '', '### 小さな印', '', '印の中のうみうし', '', '---', '', '名前の無い所のうみうし', 'つぎの行'], g:the_note_dir . '/' . s:mi . '.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:mi . '.md')
+silent write
+call Ok(index(the_note#lines(), '---', 6) == index(the_note#lines(), '名前の無い所のうみうし') - 2, '保存しても途中の印で分けない: ' . string(the_note#lines()))
+let s:ms = tempname()
+call writefile([json_encode({'vault': g:the_note_dir, 'special': 'blocks', 'act': 'go', 'self': '', 'kind': 'blocks', 'mode': 'input'})], s:ms)
+let s:r = BList(s:ms, 'うみうし')
+let s:ks = map(filter(copy(s:r), 'v:val =~# "\t" . s:mi . "\t"'), 'str2nr(split(v:val, "\t")[2])')
+let s:Body = readfile(g:the_note_dir . '/' . s:mi . '.md')
+let s:want = [index(s:Body, '### 大きな話') + 1, index(s:Body, '### 小さな印') + 1, index(s:Body, '名前の無い所のうみうし') + 1]
+call Ok(s:ks == s:want, '検索: 名前のあるブロック → ブロックの中の印 → ライン: ' . string(s:ks) . string(s:want) . string(s:r))
+call Ok(len(filter(copy(s:r), 'v:val =~# "◆ "')) == 1, '中の印は ◆ で出る: ' . string(s:r))
+call Ok(system(s:py . ' key ' . shellescape(s:ms) . ' 2') =~# 'reload' && BRead(s:ms)['filter'] ==# 'mark', '2 で印だけ')
+call Ok(len(filter(BList(s:ms, 'うみうし'), 'v:val =~# "\t" . s:mi . "\t"')) == 2, '印だけ: ブロックの名前と中の印')
+call system(s:py . ' key ' . shellescape(s:ms) . ' 4')
+call Ok(len(filter(BList(s:ms, 'うみうし'), 'v:val =~# "\t" . s:mi . "\t"')) == 3, 'ラインだけ: 当たった行が1件ずつ')
+call system(s:py . ' key ' . shellescape(s:ms) . ' 4')
+call Ok(get(BRead(s:ms), 'filter', '') ==# 'all', '同じ数字でもう一度: すべて')
+call system(s:py . ' key ' . shellescape(s:ms) . ' 3')
+call Ok(len(filter(BList(s:ms, 'うみうし'), 'v:val =~# "\t" . s:mi . "\t"')) == 2, 'ブロックだけ: ブロック2つ')
+call BSet(s:ms, {'kind': 'groups', 'gstack': ['x']})
+call Ok(system(s:py . ' key ' . shellescape(s:ms) . ' bspace') =~# 'reload', 'Backspace は b と同じ（戻る）')
+call delete(s:ms)
+" gc でラインを選ぶと、その行に印（自動の名前・--- は入れない）を付けてグループへ
+let s:k = index(readfile(g:the_note_dir . '/' . s:mi . '.md'), 'つぎの行') + 1
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': s:mi,
+      \ 'state': {'result': {'op': 'classify', 'items': [['block', s:mi, s:k]], 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
+let s:L = readfile(g:the_note_dir . '/' . s:mi . '.md')
+let s:at = index(s:L, '### つぎの行')
+call Ok(s:at > 0 && s:L[s:at - 2] ==# '名前の無い所のうみうし' && index(s:L, '---', 6) < s:at && count(s:L, '---') == 3, 'ラインに印: ブロックは分けない: ' . string(s:L))
+call Ok(join(Body(s:g1)) =~# s:mi . '.md#つぎの行', 'ラインの印がグループに入る: ' . string(Body(s:g1)))
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else

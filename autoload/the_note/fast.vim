@@ -19,13 +19,8 @@ export def ConvertMarks(lines: list<string>, end: number, r0: number, r1: number
         add(out, '')
       endif
       seen = false
-    elseif mark && seen
-      while !empty(out) && out[-1] =~# '^\s*$'
-        remove(out, -1)
-      endwhile
-      extend(out, ['', '---'])
-      seen = false
     endif
+    # 途中の「### 名前」はブロックの中の印（ブロックは分けない。2026-12-13）
     if mark && !empty(out) && out[-1] !~# '^\s*$' && out[-1] !~# '^\(context\|from\|group\|up\):$' && out[-1] !~# '^# '
       add(out, '')
     endif

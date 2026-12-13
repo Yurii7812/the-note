@@ -350,7 +350,7 @@ def check_key(notes, i, line, kind):
     if kind == 'note':
         return i
     n = notes.get(i)
-    b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
+    b = unit_at(n, int(line))
     return f'{i}#{block_key(b)}' if b else ''
 
 
@@ -549,7 +549,7 @@ def group_blocks(notes, gid):
         if m and m.group(3) and m.group(2) in notes:
             n = notes[m.group(2)]
             key = tn.anchor_key(m.group(3))
-            b = next((b for b in blocks_of(n) if block_key(b) == key), None)
+            b = next((b for b in units_of(n) if b['name'] and block_key(b) == key), None)
             if b:
                 out.append((n, b))
     return out
@@ -593,12 +593,74 @@ def blocks_of(n):
             k += 1
         if not name and not lines:
             continue
-        out.append({'k': nk + 1 if nk is not None else lines[0][0], 'name': name, 'lines': lines, 'lo': lo, 'hi': hi})
+        out.append({'k': nk + 1 if nk is not None else lines[0][0], 'name': name, 'lines': lines, 'lo': lo, 'hi': hi,
+                    'marks': inner_marks(n, lo, hi, nk)})
     return out
 
 
+def inner_marks(n, lo, hi, nk):
+    """ブロックの中の印（先頭の名前以外の「### 名前」）: [{'k', 'name', 'lines': 印から次の印か --- まで, 'inner'}]"""
+    out = []
+    k = lo
+    while k < hi:
+        m = tn.MARK.match(n.lines[k])
+        if m and k != nk and not tn.in_meta(n.lines, k):
+            out.append({'k': k + 1, 'name': tn.mark_label(m.group(1)), 'lines': [], 'lo': k, 'hi': hi, 'inner': True, 'marks': []})
+            k = tn.meta_end(n.lines, k) + 1
+            continue
+        if m:
+            k = tn.meta_end(n.lines, k) + 1
+            continue
+        if out and n.lines[k].strip() and not n.lines[k].startswith('# '):
+            out[-1]['lines'].append((k + 1, n.lines[k]))
+        k += 1
+    for a, b in zip(out, out[1:]):
+        a['hi'] = b['k'] - 1
+    return out
+
+
+def units_of(n):
+    """名前を付けられる単位: ブロックと、その中の印（本文の順）"""
+    out = []
+    for b in blocks_of(n):
+        out.append(b)
+        out += b['marks']
+    return out
+
+
+def head_lines(b):
+    """ブロックの行のうち、中の印より前の所"""
+    first = b['marks'][0]['k'] if b['marks'] else None
+    return [(k, l) for k, l in b['lines'] if first is None or k < first]
+
+
+def unit_at(n, k):
+    """k 行目（1 から）の単位: ブロック・中の印。それ以外の行なら、その行から次の印か --- までの名前の無い単位（ライン）"""
+    if not n:
+        return None
+    k = int(k)
+    for b in blocks_of(n):
+        if b['k'] == k:
+            return b
+        for m in b['marks']:
+            if m['k'] == k:
+                return m
+    for b in blocks_of(n):
+        if b['lo'] <= k - 1 < b['hi'] and any(ln == k for ln, _ in b['lines']):
+            stop = next((m['k'] for m in b['marks'] if m['k'] > k), None)
+            return {'k': k, 'name': '', 'lines': [(ln, l) for ln, l in b['lines'] if ln >= k and (stop is None or ln < stop)],
+                    'lo': k - 1, 'hi': b['hi'], 'line': True, 'marks': []}
+    return None
+
+
+def block_of_line(n, k):
+    """k 行目を含むブロック"""
+    k = int(k)
+    return next((b for b in blocks_of(n) if b['k'] == k or b['lo'] <= k - 1 < b['hi']), None) if n else None
+
+
 def block_item(n, b, pos, where, group=None):
-    """一覧の1件（複数行）。名前があれば名前の行、その下に本文2行（検索に当たったら当たった行と次の行）。
+    """一覧の1件（複数行）。名前があれば名前の行（ブロックの中の印は ◆）、その下に本文2行（検索に当たったら当たった行と次の行）。
     名前の無いブロックは本文2行だけ（最初の文を特別な見出しにしない）。group: グループの中で当たったとき、上にグループ名"""
     texts = [plain(l) for _, l in b['lines']]
     j = 0
@@ -606,13 +668,13 @@ def block_item(n, b, pos, where, group=None):
         j = next((i for i, t in enumerate(texts) if any(w.lower() in t.lower() for w in pos)), -1)
         if j < 0:
             j = 0 if not b['name'] else None
-    show = texts[j:j + 2] if j is not None else []
+    show = texts[j:j + (1 if b.get('inner') else 2)] if j is not None else []
     tail = f'  {DIM}{n.title}  {date_of(n.id)}{OFF}' if where and not group else ''
     out = []
     if group:
         out.append(f'{YEL}▣ {group.title}{OFF}  {DIM}{date_of(n.id)}{OFF}')
     if b['name']:
-        out.append(f'{YEL}{BLD}{hl(b["name"], pos)}{OFF}{tail}')
+        out.append(f'{YEL}{BLD}{"◆ " if b.get("inner") else ""}{hl(b["name"], pos)}{OFF}{tail}')
         tail = ''
     body = [f'   {DIM}│{OFF} {hl(t[:100], pos)}' for t in show]
     if body and tail:
@@ -622,19 +684,64 @@ def block_item(n, b, pos, where, group=None):
     return '\n'.join(out + body)
 
 
+def line_item(n, k, l, pos, where):
+    """ライン（ふつうの1行）の1件"""
+    tail = f'  {DIM}{n.title}  {date_of(n.id)}{OFF}' if where else ''
+    return f'   {DIM}·{OFF} {hl(plain(l)[:120], pos)}{tail}'
+
+
 def block_hit(n, b, first, pos, neg):
     text = '\n'.join([b['name']] + [l for _, l in b['lines']] + ([n.title] if first else []))
     return hit(text, pos, neg)
 
 
-def block_rows_of(n, pos, neg, where, unc=None):
+FILTERS = {'1': 'all', '2': 'mark', '3': 'block', '4': 'line'}
+FILTER_NAMES = {'mark': '印', 'block': 'ブロック', 'line': 'ライン'}
+
+
+def unit_rows(n, pos, neg, where, filt='all'):
+    """1つのノートの結果: [(順位の小分け, 行)]。順位: 0 印の名前・1 名前のあるブロックの中の文・2 印の中の文・3 ライン。
+    打っていないとき（pos も neg も無い）は本文の順に全部。filt: all / mark / block / line"""
+    q = bool(pos or neg)
     out = []
-    for j, b in enumerate(blocks_of(n)):
-        if (pos or neg) and not block_hit(n, b, j == 0, pos, neg):
+
+    def row(u):
+        return ('block', n.id, u['k'], block_item(n, u, pos, where))
+
+    for b in blocks_of(n):
+        if filt == 'line':
+            for k, l in b['lines']:
+                if not q or hit(l, pos, neg):
+                    out.append((3, ('block', n.id, k, line_item(n, k, l, pos, where))))
             continue
-        if unc is not None and unc.get((n.id, block_key(b))):
+        if filt == 'block':
+            if not q or block_hit(n, b, False, pos, neg):
+                out.append((1, row(b)))
             continue
-        out.append(('block', n.id, b['k'], block_item(n, b, pos, where)))
+        units = [b] + b['marks']
+        if not q:
+            out += [(0, row(u)) for u in units if filt == 'all' or u['name']]
+            continue
+        for u in units:
+            if u['name'] and hit(u['name'], pos, neg):
+                out.append((0, row(u)))
+            elif u is b and b['name'] and hit('\n'.join(l for _, l in head_lines(b)), pos, neg):
+                out.append((1, row(b)))
+            elif u is not b and hit('\n'.join(l for _, l in u['lines']), pos, neg):
+                out.append((2, row(u)))
+            elif u is b and filt == 'all':
+                out += [(3, ('block', n.id, k, line_item(n, k, l, pos, where))) for k, l in head_lines(b) if hit(l, pos, neg)]
+    return out
+
+
+def block_rows_of(n, pos, neg, where, unc=None, filt='all'):
+    out = []
+    for _, r in unit_rows(n, pos, neg, where, filt):
+        if unc is not None:
+            u = unit_at(n, r[2])
+            if u and unc.get((n.id, block_key(u))):
+                continue
+        out.append(r)
     return out
 
 
@@ -676,14 +783,21 @@ def block_rows(s, q, notes):
 
 
 def split_rows(s, notes, pos, neg):
+    """ブロックの中（→）: 本文の行と中の印。Enter・r でその行に印、s でその行の上で分ける"""
     sp = s['split']
     n = notes.get(sp['id'])
-    b = next((b for b in blocks_of(n) if b['k'] == sp['k']), None) if n else None
+    b = block_of_line(n, sp['k']) if n else None
     if not b:
         return []
-    # 最初の行の上では分けられない（2行目から）
-    return [('split', n.id, k, f'   {hl(plain(l)[:160], pos)}') for k, l in b['lines'][1:]
-            if not pos or hit(l, pos, neg)]
+    out = []
+    marks = {m['k']: m for m in b['marks']}
+    rows_ = sorted([(k, l) for k, l in b['lines']] + [(k, None) for k in marks])
+    for k, l in rows_:
+        if l is None:
+            out.append(('split', n.id, k, f'{YEL}{BLD}◆ {hl(marks[k]["name"], pos)}{OFF}'))
+        elif not pos or hit(l, pos, neg):
+            out.append(('split', n.id, k, f'   {hl(plain(l)[:160], pos)}'))
+    return out
 
 
 def page_rows(s, notes):
@@ -693,11 +807,12 @@ def page_rows(s, notes):
     if n and n.is_group:
         return group_inside(s, notes, n.id, [], [])
     if n:
-        head = [] if is_journal(n) else [('note', n.id, 1, note_item(n, [], body=False))]
-        return head + block_rows_of(n, [], [], False)
+        filt = s.get('filter') or 'all'
+        head = [] if is_journal(n) or filt != 'all' else [('note', n.id, 1, note_item(n, [], body=False))]
+        return head + block_rows_of(n, [], [], False, filt=filt)
     out = []
     for n in sorted((n for n in notes.values() if not n.is_group and is_journal(n)), key=lambda n: n.id, reverse=True):
-        out += block_rows_of(n, [], [], True)
+        out += block_rows_of(n, [], [], True, filt=s.get('filter') or 'all')
         if len(out) >= 500:
             break
     return out
@@ -706,9 +821,11 @@ def page_rows(s, notes):
 def search_rows(s, q, notes):
     """打ったとき: 全体から。並び（先＝検索欄に近い所）:
     gl・gc は今のページ → 完全一致 → グループ名（gc は出さない）→ グループの中身（グループ名と名前の2行）→ ノートの題・印の名前
-    → 日記のブロックの本文 → 個別ノートの中（o で ON のときだけ）。同じブロック・ノートは1回だけ"""
+    → 日記の本文（名前のあるブロックの中 → 印の中 → ライン）→ 個別ノートの中（o で ON のときだけ）。同じ所は1回だけ。
+    1〜4 の絞り込み（すべて・印・ブロック・ライン）"""
     pos, neg = terms(q)
     act = s.get('act', 'go')
+    filt = s.get('filter') or 'all'
     exact = q.strip()
     inner = inner_pref()
     me = s.get('self', '')
@@ -720,44 +837,50 @@ def search_rows(s, q, notes):
         seen.add(key)
         ranked.append((rank, len(ranked), row))
 
+    def exact_of(row):
+        u = unit_at(notes[row[1]], row[2]) if row[1] in notes else None
+        return bool(u and u['name'] and u['name'] == exact)
+
     if act in ('link', 'group') and me in notes and not notes[me].is_group:
         n = notes[me]
-        for j, b in enumerate(blocks_of(n)):
-            if block_hit(n, b, j == 0, pos, neg):
-                add(-2, ('block', n.id, b['k'], block_item(n, b, pos, False)), (n.id, b['k']))
+        for sub, row in unit_rows(n, pos, neg, False, filt):
+            add(-2, row, (n.id, int(row[2])))
     groups = sorted((g for g in notes.values() if g.is_group and g.id != 'index'), key=lambda n: n.id, reverse=True)
-    if act != 'group':
+    if act != 'group' and filt == 'all':
         for g in groups:
             if hit(g.title, pos, neg):
                 path = paths_of(notes, g.id)[:1]
                 tail = f'  {DIM}{path[0]}{OFF}' if path and ' › ' in path[0] else ''
                 add(-1 if g.title == exact else 1, ('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}{tail}'), ('g', g.id))
     ch = children_map(notes)
-    for g in groups:
-        for n, b in group_blocks(notes, g.id):
-            name_hit = bool(b['name']) and hit(b['name'], pos, neg)
-            if name_hit or block_hit(n, b, False, pos, neg):
-                add(-1 if b['name'] == exact else 2,
-                    ('block', n.id, b['k'], block_item(n, b, pos if not name_hit else pos, True, group=g)), (n.id, b['k']))
-        for c in ch.get(g.id, []):
-            n = notes.get(c)
-            if not n or n.is_group:
+    if filt in ('all', 'mark'):
+        for g in groups:
+            for n, b in group_blocks(notes, g.id):
+                name_hit = bool(b['name']) and hit(b['name'], pos, neg)
+                if name_hit or block_hit(n, b, False, pos, neg):
+                    add(-1 if b['name'] == exact else 2,
+                        ('block', n.id, b['k'], block_item(n, b, pos, True, group=g)), (n.id, b['k']))
+            if filt != 'all':
                 continue
-            lo, hi = body_range(n)
-            if hit(n.title, pos, neg) or (inner and hit('\n'.join(n.lines[lo:hi]), pos, neg)):
-                add(-1 if n.title == exact else 2, ('note', n.id, 1, note_item(n, pos, group=g, body=inner)), ('n', n.id))
+            for c in ch.get(g.id, []):
+                n = notes.get(c)
+                if not n or n.is_group:
+                    continue
+                lo, hi = body_range(n)
+                if hit(n.title, pos, neg) or (inner and hit('\n'.join(n.lines[lo:hi]), pos, neg)):
+                    add(-1 if n.title == exact else 2, ('note', n.id, 1, note_item(n, pos, group=g, body=inner)), ('n', n.id))
     later = []
     for n in sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True):
         jr = is_journal(n)
-        if hit(n.title, pos, neg) and not (jr and act == 'group'):
+        if filt == 'all' and hit(n.title, pos, neg) and not (jr and act == 'group'):
             add(-1 if n.title == exact else 3, ('note', n.id, 1, note_item(n, pos, body=False)), ('n', n.id))
         if not (jr or inner):
             continue
-        for j, b in enumerate(blocks_of(n)):
-            if b['name'] and hit(b['name'], pos, neg):
-                add(-1 if b['name'] == exact else 3, ('block', n.id, b['k'], block_item(n, b, pos, True)), (n.id, b['k']))
-            elif block_hit(n, b, False, pos, neg):
-                later.append((4 if jr else 5, ('block', n.id, b['k'], block_item(n, b, pos, True)), (n.id, b['k'])))
+        for sub, row in unit_rows(n, pos, neg, True, filt):
+            if sub == 0:
+                add(-1 if exact_of(row) else 3, row, (n.id, int(row[2])))
+            else:
+                later.append(((4 if jr else 5) + sub / 10, row, (n.id, int(row[2]))))
         if len(ranked) + len(later) >= 3000:
             break
     for rank, row, key in later:
@@ -846,9 +969,11 @@ def block_focus(s, rs, notes):
     if s.get('split'):
         return next((j for j, r in enumerate(rs) if r[1] == f['id'] and int(r[2]) >= f['line']), None)
     want = None
-    for b in blocks_of(notes[f['id']]):
+    for b in units_of(notes[f['id']]):
         if b['lo'] <= f['line'] - 1:
             want = b['k']
+    if f.get('exact') or s.get('filter') == 'line':
+        want = next((int(r[2]) for r in rs if r[1] == f['id'] and int(r[2]) == f['line']), want)
     if want is None:
         return next((j for j, r in enumerate(rs) if r[1] == f['id']), None)
     return next((j for j, r in enumerate(rs) if r[1] == f['id'] and int(r[2]) == want), None)
@@ -1230,14 +1355,14 @@ def naming_target(s):
     if not nm:
         return None, None
     n = tn.load(s['vault']).get(nm['id'])
-    b = next((b for b in blocks_of(n) if b['k'] == nm['k']), None) if n else None
+    b = unit_at(n, nm['k'])
     return n, b
 
 
 def start_naming(s, st, i, line, via):
     """一覧の中で名前を付ける・変える（一覧は閉じない。入力欄が「名前>」になる）"""
     n = tn.load(s['vault']).get(i)
-    b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
+    b = unit_at(n, int(line))
     if not b:
         return
     s['naming'] = {'id': i, 'k': int(line), 'via': via, 'old': b['name'], 'default': auto_name(n, b)}
@@ -1282,7 +1407,7 @@ def do_block_key(s, st, name, kind, i, line):
         return
     if name == 'enter' and kind == 'block' and s.get('act') in ('link', 'group') and not s.get('split'):
         n = tn.load(s['vault']).get(i)
-        b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
+        b = unit_at(n, int(line))
         if b and not b['name']:
             start_naming(s, st, i, line, 'enter')
             return
@@ -1412,7 +1537,8 @@ def do_preview(s, kind, i, line, q):
 # dest（行き先を選ぶ間: op・items・from・back）・help（? の一覧）。
 # 一覧の状態の1文字のキーは fzf で bind しておき、入力の状態では unbind する（文字として入るように）。
 
-LIST_KEYS = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n']
+LIST_KEYS = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'bspace', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's',
+             '1', '2', '3', '4']
 VIEW_NAMES = {'unc': '未分類', 'excl': '除外済み', 'all': 'すべて'}
 OP_NAMES = {'merge': '統合先', 'classify': '分類先', 'move': '移す先', 'add': '追加先'}
 
@@ -1422,7 +1548,8 @@ KEYDEFS = [
     ('Enter', '{enter}', 'input list_go list_link list_gc list_unc list_excl list_groups list_org dest_in dest_list', 1),
     ('Space', '選択', 'list_gc list_unc list_excl list_org dest_list', 0),
     ('←→', '階層', 'dest_list list_groups list_org', 2),
-    ('→', '中へ', 'list_go list_link', 2),
+    ('→', '中へ', 'list_go list_link list_gc', 2),
+    ('1-4', '絞る', 'list_go list_link list_gc', 4),
     ('v', '未分類', 'list_gc', 3),
     ('x', '除外', 'list_unc', 2),
     ('x', '戻す', 'list_excl', 2),
@@ -1431,22 +1558,26 @@ KEYDEFS = [
     ('g', '統合', 'list_org', 4),
     ('n', '新規', 'list_org', 5),
     ('x', '解体', 'list_org', 6),
-    ('r', '名前', 'list_go list_link list_gc list_unc list_excl list_org', 5),
+    ('r', '名前・印', 'list_go list_link list_gc list_unc list_excl list_org', 5),
     ('b', '戻る', 'list_unc list_excl list_groups dest_list', 7),
     ('Esc', '一覧', 'input dest_in', 5),
+    ('C+Q', '閉じる', 'input dest_in', 6),
     ('?', '他', 'list_go list_link list_gc list_unc list_excl list_groups list_org dest_list', 9),
 ]
 HELP = [
     ('動く', [('j / ↓', '下へ'), ('k / ↑', '上へ'), ('l / →', '中に入る（グループの中・ブロックは分ける所）'), ('h / ←', '上の階層へ'),
-            ('b', '戻る（行き先・未分類・グループの中から、前の画面へ）')]),
+            ('b / BS', '戻る（行き先・未分類・グループ・ブロックの中から、前の画面へ）')]),
     ('決める', [('Enter', '移動 / リンク / 分類先へ / 行き先の決定 / グループを開く'), ('Space', '選ぶ ⇔ 外す（gc・行き先・gz。位置は変わらない）')]),
-    ('名前', [('r', '名前を付ける・変える（gz ではグループの改名）')]),
+    ('名前・印', [('r', '名前を付ける・変える。ライン（ふつうの行）なら、その行に印（gz ではグループの改名）'),
+               ('→ / l', 'ブロックの中へ: Enter・r でその行に印、s でその行の上で分ける')]),
+    ('絞り込み', [('1', 'すべて'), ('2', '印（名前の付いた所）'), ('3', 'ブロック'), ('4', 'ライン（1行ずつ）'),
+               ('', '同じ数字をもう一度で、すべてに戻る。開き直すと、すべて')]),
     ('gc', [('v', '未分類の一覧 / 未分類 → 除外済み → すべて'), ('x', '未分類の一覧から外す ⇔ 戻す')]),
     ('gz（グループ編集）', [('m', '移す（グループの中の印・ノートは、そのグループからだけ外して移す）'), ('d', '今いるグループから外す'),
                       ('g', '選んだグループを1つに統合'), ('n', '今の階層に新しいグループ'), ('x', 'グループを解体（y で実行）'),
                       ('c', 'チェック機能 ON ⇔ OFF・中ではチェックの入り切り')]),
     ('そのほか', [('u', '直前の操作を取り消す'), ('o', '個別ノートの中も探す ⇔ 題だけ'), ('t', '決めたあと続ける ⇔ 1回でやめる'),
-              ('/ i', '検索の入力へ'), ('Esc', '入力 → 一覧（一覧では何もしない）'), ('q', '閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
+              ('/ i', '検索の入力へ'), ('Esc', '入力 → 一覧（一覧では何もしない）'), ('q', '閉じる'), ('Ctrl+Q / Ctrl+C', 'どこからでも閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
 ]
 
 
@@ -1486,7 +1617,7 @@ def item_key(notes, kind, i, line):
     if kind == 'note':
         return i
     n = notes.get(i)
-    b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
+    b = unit_at(n, int(line))
     return f'{i}#{block_key(b)}' if b else ''
 
 
@@ -1560,7 +1691,7 @@ def item_label(notes, it):
         return ''
     if kind in ('note', 'group'):
         return n.title
-    b = next((b for b in blocks_of(n) if b['k'] == line), None)
+    b = unit_at(n, line)
     if not b:
         return ''
     return rep_text(b)
@@ -1662,7 +1793,7 @@ def unc_block_rows(s, q, notes):
     out = []
     for n in ns:
         if inner or is_journal(n):
-            for j, b in enumerate(blocks_of(n)):
+            for j, b in enumerate(units_of(n)):
                 key = f'{n.id}#{block_key(b)}'
                 if not keep(key, bool(b['name']) and bool(mgroups.get((n.id, block_key(b))))):
                     continue
@@ -1720,7 +1851,7 @@ def key_bar(s):
             return f'{BLD}Enter{OFF} 作る   {BLD}Esc{OFF} やめる'
         return f'{BLD}Enter{OFF} 決める（空なら「{nm.get("default", "")[:24]}」）   {BLD}Esc{OFF} やめる'
     if c == 'split':
-        return f'{BLD}Enter{OFF} 選んだ行の上で分ける   {BLD}←{OFF} {BLD}b{OFF} 戻る'
+        return f'{BLD}Enter{OFF} {BLD}r{OFF} この行に印   {BLD}s{OFF} この行の上で分ける   {BLD}←{OFF} {BLD}b{OFF} 戻る'
     if c == 'help':
         return f'{BLD}?{OFF} 元の一覧へ   {BLD}q{OFF} 閉じる'
     act = s.get('act', 'go')
@@ -1782,6 +1913,8 @@ def state_prompt(s, notes):
         parts.append(VIEW_NAMES.get(s.get('view', 'unc'), '未分類'))
     elif s.get('self') in notes:
         parts.append(notes[s['self']].title[:16])
+    if s.get('filter') in FILTER_NAMES and kind == 'blocks':
+        parts.append(FILTER_NAMES[s['filter']] + 'だけ')
     if inner_pref():
         parts.append('中身も')
     if cont_pref():
@@ -1843,7 +1976,7 @@ def unnamed_items(notes, items):
         if it[0] != 'block':
             continue
         n = notes.get(it[1])
-        b = next((b for b in blocks_of(n) if b['k'] == int(it[2])), None) if n else None
+        b = unit_at(n, int(it[2]))
         if b and not b['name']:
             out.append(it)
     return out
@@ -1880,7 +2013,7 @@ def finish_dest(s, st, kind, i):
     names, auto = {}, []
     for it in unnamed_items(notes, items):
         n = notes[it[1]]
-        b = next(b for b in blocks_of(n) if b['k'] == int(it[2]))
+        b = unit_at(n, it[2])
         names[f'{it[1]}:{int(it[2])}'] = auto_name(n, b)
         auto.append(f'{it[1]}:{int(it[2])}')
     s['result'] = {'op': d.get('op'), 'items': items, 'from': d.get('from') or '', 'groups': groups, 'group': '',
@@ -2028,8 +2161,16 @@ def do_modal_key(s, st, name, kind, i, line):
         save_state(st, s)
         print(redraw(st))
         return
-    if name == 'b':
+    if name in ('b', 'bspace'):
         return go_back(s, st)
+    if name in FILTERS:
+        if kd != 'blocks' or s.get('split'):
+            return
+        f = FILTERS[name]
+        s['filter'] = 'all' if s.get('filter', 'all') == f else f
+        save_state(st, s)
+        print(again)
+        return
     if name == 'space':
         if kd == 'dest':
             if kind != 'group' or i == 'index':
@@ -2095,7 +2236,8 @@ def do_modal_key(s, st, name, kind, i, line):
             print(f'execute({py} dissolve {shlex.quote(st)} {i})+{again}')
         return
     if name == 'r':
-        if kind == 'block' and not s.get('split') and kd != 'dest':
+        if kind in ('block', 'split') and kd != 'dest':
+            # ライン・ブロックの中の行なら、その行に印を付ける
             return start_naming(s, st, i, line, 'rename')
         if kind == 'group' and act == 'org' and i and i != 'index':
             notes = tn.load(s['vault'])
@@ -2157,6 +2299,11 @@ def do_modal_key(s, st, name, kind, i, line):
         if name == 'left':
             return go_back(s, st)
         if name == 'enter' and kind == 'split':
+            # Enter: その行に印（名前を打つ。何も打たなければ自動の名前）
+            return start_naming(s, st, i, line, 'rename')
+        if name == 's' and kind == 'split':
+            s['do_split'] = True
+            save_state(st, s)
             print('accept')
         return
     if name == 'left':
@@ -2171,6 +2318,7 @@ def do_modal_key(s, st, name, kind, i, line):
             s.setdefault('gstack', []).append(i)
         elif kind == 'block' and kd == 'blocks' and act != 'org':
             s['split'] = {'id': i, 'k': int(line)}
+            s['focus'] = {'id': i, 'line': int(line)}
         else:
             return
         s['sel'] = [] if kind == 'group' else s.get('sel', [])
@@ -2186,7 +2334,7 @@ def do_modal_key(s, st, name, kind, i, line):
         return open_dest(s, st, 'classify', items, '', review=kd == 'unc')
     notes = tn.load(s['vault'])
     n = notes.get(i)
-    b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n and kind == 'block' else None
+    b = unit_at(n, int(line)) if kind == 'block' else None
     if act == 'link' and b and not b['name']:
         s['name'] = auto_name(n, b)
         s['auto'] = True
@@ -2401,7 +2549,7 @@ def main():
     if a and a[0] == 'autoname':
         notes = tn.load(a[1])
         n = notes.get(a[2])
-        b = next((b for b in blocks_of(n) if b['lo'] <= int(a[3]) - 1 < max(b['hi'], b['lo'] + 1)), None) if n else None
+        b = unit_at(n, a[3]) or next((b for b in blocks_of(n) if b['lo'] <= int(a[3]) - 1 < max(b['hi'], b['lo'] + 1)), None) if n else None
         return print(auto_name(n, b) if b else '')
     if a and a[0] == 'confirm-off':
         return do_confirm_off(a[1], a[2])

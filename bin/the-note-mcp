@@ -349,17 +349,8 @@ def mark_lines(n, text, before):
         if not ks:
             raise ValueError(f'その行がありません: {before.strip()}')
         k = ks[0]
-    # 印はブロック（--- で区切った所）の名前。話の途中なら、上に --- を入れて新しいブロックにする。上下は空行で区切る
-    start = n.head[1] if n.head != (0, 0) else next(
-        (j + 1 for j in range(n.ylen, end) if n.lines[j].startswith('# ')), n.ylen)
-    j = k - 1
-    while j >= start and not lines[j].strip():
-        j -= 1
-    sep = j >= start and lines[j].strip() != '---'
-    while sep and k > 0 and not lines[k - 1].strip():
-        k -= 1
-        del lines[k]
-    top = (['', '---', ''] if sep else ([''] if k > 0 and lines[k - 1].strip() else []))
+    # 印は文の入口（2026-12-13 利用者決定）: ブロックの先頭ならブロックの名前、途中ならブロックの中の印。ブロックは分けない。上下は空行で区切る
+    top = [''] if k > 0 and lines[k - 1].strip() else []
     lines[k:k] = top + ['### ' + text] + ([''] if k < len(lines) and lines[k].strip() else [])
     return lines
 
@@ -984,7 +975,7 @@ TOOLS = [
     ('add_related', 'ノートの本文の最後に「関連 AI: [題](ID.md) …」の1行を足す（利用者のノートに AI がリンクを足す唯一の方法）', {'id': S('ノートの ID'), 'links': L('リンク先の ID')}, ['id', 'links'], t_add_related, False),
     ('edit_ai_note', 'AI が作ったノート（YAML に ai:）の題・本文を直す。利用者のノートは直せない', {'id': S('ノートの ID'), 'title': S('新しい題'), 'body': S('新しい本文（親と down は変わらない）')}, ['id'], t_edit_ai_note, False),
     ('delete_ai_note', 'AI が作ったノート（YAML に ai:）を消す。利用者のノートは消せない', {'id': S('ノートの ID')}, ['id'], t_delete_ai_note, False),
-    ('add_mark', '利用者のノートに「印」（ブロックの名前）を足す: 印になる短い文を1行（「### 文」の見出しになる）を before の行（話の最初の行）のすぐ上に差し込む。話の途中なら、その上に --- を入れて新しいブロックにする。まとめノートへつなぐ印は、text に `[題](ID.md)` を渡して印そのものをリンクにする（down: や本文の重複リンクは作らない）。印は話の終わりに置き、手前の本文を指す目印。利用者の文は変えない', {'id': S('ノートの ID'), 'before': S('印を置く場所: この行（話の最初の行・文そのまま）のすぐ上'), 'text': S('印の文（短く。### は自動で付く）')}, ['id', 'before', 'text'], t_add_mark, False),
+    ('add_mark', '利用者のノートに「印」（ブロックの名前）を足す: 印になる短い文を1行（「### 文」の見出しになる）を before の行（話の最初の行）のすぐ上に差し込む。話の途中なら、ブロックを分けずにブロックの中の印になる。まとめノートへつなぐ印は、text に `[題](ID.md)` を渡して印そのものをリンクにする（down: や本文の重複リンクは作らない）。印は話の終わりに置き、手前の本文を指す目印。利用者の文は変えない', {'id': S('ノートの ID'), 'before': S('印を置く場所: この行（話の最初の行・文そのまま）のすぐ上'), 'text': S('印の文（短く。### は自動で付く）')}, ['id', 'before', 'text'], t_add_mark, False),
     ('add_mark_to_group', '印をグループに載せる（グループの down に [印](ID.md#印) が入る）。切り抜きの代わりにこれを使う', {'group': S('グループの ID'), 'id': S('印のあるノートの ID'), 'mark': S('印の文字（### は無くてよい）')}, ['group', 'id', 'mark'], t_add_mark_to_group, False),
 
     ('set_parents', 'ノート・グループの親を指定した一覧に置き換える。空の配列で親を解除。親の印も指定できる。本文は変えない。利用者の指示に従う', {'id': S('対象ID'), 'parents': L('新しい親IDの全一覧'), 'parent_marks': {'type': 'object', 'additionalProperties': {'type': 'string'}, 'description': '親IDと印名の対応。空文字で印参照だけ解除。省略された既存の印参照は保持'}}, ['id', 'parents'], t_set_parents, False),
