@@ -115,7 +115,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
   let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . l:q . ' ' . a . ')+' . l:list . '+' . l:head}
   let l:Key = {k -> 'transform(' . l:py . 'key ' . l:q . ' ' . shellescape(k) . ' {1} {2} {3})'}
   " 一覧の状態の1文字のキー（入力の状態では unbind して、文字として入るように）
-  let l:letters = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'bspace', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's', '1', '2', '3', '4']
+  let l:letters = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'bspace', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's', '1', '2', '3', '4', 'e']
   let l:start = (get(l:s, 'mode', 'input') ==# 'input' ? 'unbind(' . join(l:letters, ',') . ')+' : '') . l:list . '+' . l:head
   let l:opts = ['--ansi', '--disabled', '--read0', '--delimiter=\t', '--with-nth=4', '--print-query',
         \ '--layout=default', '--scroll-off=999', '--gap',

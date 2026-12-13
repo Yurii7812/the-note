@@ -202,6 +202,7 @@ def rel_rows(notes, n, pos, ch, mgroups, mbacks, mark_kids, ms, full=True):
 GROUP_SPECIALS = ('groupadd', 'grouporg')
 HIDDEN_GROUPS = ('日記', 'トピックインデックス')
 GRN = '\x1b[32;1m'
+CYN = '\x1b[36m'
 
 
 def group_ok(g, hidden):
@@ -415,6 +416,35 @@ def do_confirm_off(st, gid):
         os.close(fd)
     if ch == b'y':
         save_check(g, False)
+
+
+def links_pref():
+    """検索の結果の下に、入っているグループとリンク先を出すか（e で切り替え・覚えておく。最初は ON）"""
+    return bool(load_prefs().get('links', True))
+
+
+REL = {}
+
+
+def rel_line(n, b):
+    """「↳ ▣ グループ  → リンク先」の1行（無ければ ''）。REL は rows() が作る"""
+    if not REL:
+        return ''
+    notes, mgroups = REL['notes'], REL['mgroups']
+    gs = [notes[g].title for g in mgroups.get((n.id, block_key(b)), []) if g in notes] if b.get('name') else []
+    ls = []
+    for _, l in b['lines']:
+        for m in tn.LINK.finditer(l):
+            t = notes[m.group(2)].title if m.group(2) in notes else ''
+            name = m.group(3) and re.sub(r'%20', ' ', m.group(1)) or t
+            if name and name not in ls:
+                ls.append(name)
+    parts = []
+    if gs:
+        parts.append('▣ ' + '・'.join(gs))
+    if ls:
+        parts.append('→ ' + '・'.join(x[:20] for x in ls[:4]) + ('…' if len(ls) > 4 else ''))
+    return f'   {CYN}↳ {"   ".join(parts)}{OFF}' if parts else ''
 
 
 def inner_pref():
@@ -681,7 +711,8 @@ def block_item(n, b, pos, where, group=None):
         body[0] += tail
     elif tail:
         out.append(tail.strip())
-    return '\n'.join(out + body)
+    rl = rel_line(n, b)
+    return '\n'.join(out + body + ([rl] if rl else []))
 
 
 def line_item(n, k, l, pos, where):
@@ -986,6 +1017,9 @@ def rows(s, q, notes=None):
     query = bool(pos or neg)
     special = s.get('special')
     if special == BLOCKS:
+        REL.clear()
+        if links_pref():
+            REL.update(notes=notes, mgroups=relations(notes)[0])
         rs = block_rows(s, q, notes)
         return rs[::-1] if reading_order(norm(s), q) else rs
     if special in GROUP_SPECIALS:
@@ -1538,7 +1572,7 @@ def do_preview(s, kind, i, line, q):
 # 一覧の状態の1文字のキーは fzf で bind しておき、入力の状態では unbind する（文字として入るように）。
 
 LIST_KEYS = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'bspace', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n', 's',
-             '1', '2', '3', '4']
+             '1', '2', '3', '4', 'e']
 VIEW_NAMES = {'unc': '未分類', 'excl': '除外済み', 'all': 'すべて'}
 OP_NAMES = {'merge': '統合先', 'classify': '分類先', 'move': '移す先', 'add': '追加先'}
 
@@ -1550,6 +1584,7 @@ KEYDEFS = [
     ('←→', '階層', 'dest_list list_groups list_org', 2),
     ('→', '中へ', 'list_go list_link list_gc', 2),
     ('1-4', '絞る', 'list_go list_link list_gc', 4),
+    ('e', 'リンク先', 'list_go list_link list_gc', 6),
     ('v', '未分類', 'list_gc', 3),
     ('x', '除外', 'list_unc', 2),
     ('x', '戻す', 'list_excl', 2),
@@ -1576,7 +1611,7 @@ HELP = [
     ('gz（グループ編集）', [('m', '移す（グループの中の印・ノートは、そのグループからだけ外して移す）'), ('d', '今いるグループから外す'),
                       ('g', '選んだグループを1つに統合'), ('n', '今の階層に新しいグループ'), ('x', 'グループを解体（y で実行）'),
                       ('c', 'チェック機能 ON ⇔ OFF・中ではチェックの入り切り')]),
-    ('そのほか', [('u', '直前の操作を取り消す'), ('o', '個別ノートの中も探す ⇔ 題だけ'), ('t', '決めたあと続ける ⇔ 1回でやめる'),
+    ('そのほか', [('e', '結果の下に、入っているグループとリンク先（↳）を出す ⇔ 隠す（覚えておく）'), ('u', '直前の操作を取り消す'), ('o', '個別ノートの中も探す ⇔ 題だけ'), ('t', '決めたあと続ける ⇔ 1回でやめる'),
               ('/ i', '検索の入力へ'), ('Esc', '入力 → 一覧（一覧では何もしない）'), ('q', '閉じる'), ('Ctrl+Q / Ctrl+C', 'どこからでも閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
 ]
 
@@ -2188,6 +2223,10 @@ def do_modal_key(s, st, name, kind, i, line):
         sel = s.setdefault('sel', [])
         sel.remove(it) if it in sel else sel.append(it)
         save_state(st, s)
+        print(again)
+        return
+    if name == 'e':
+        save_prefs('links', not links_pref())
         print(again)
         return
     if name in ('o', 't'):
