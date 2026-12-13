@@ -103,11 +103,10 @@ endfunction
 
 " gs / gl / gc: ブロックの画面。状態は Vim が書いて渡す（ctx.state: 前の画面の続き）
 function! s:start_blocks(vault, ctx, st, out, pre) abort
-  let l:s = extend({'vault': a:vault, 'special': 'blocks', 'kind': 'blocks', 'rng': 'note', 'mode': 'input', 'gstack': [],
+  let l:s = extend({'vault': a:vault, 'special': 'blocks', 'kind': 'blocks', 'rng': 'all', 'mode': 'input', 'gstack': [],
         \ 'view': 'unc', 'sel': [], 'split': v:null, 'focus': v:null, 'focus_on': v:true, 'stack': []},
         \ get(a:ctx, 'state', {}))
   call extend(l:s, {'vault': a:vault, 'special': 'blocks', 'act': a:ctx.act, 'self': get(a:ctx, 'self', ''), 'cur': get(a:ctx, 'flnum', 0)})
-  if l:s.rng ==# 'note' && get(a:ctx, 'self', '') ==# '' | let l:s.rng = 'all' | endif
   call writefile([json_encode(l:s)], a:st)
   let l:py = s:py() . ' '
   let l:q = shellescape(a:st)
@@ -116,10 +115,10 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
   let l:Act = {a -> 'execute-silent(' . l:py . 'act ' . l:q . ' ' . a . ')+' . l:list . '+' . l:head}
   let l:Key = {k -> 'transform(' . l:py . 'key ' . l:q . ' ' . shellescape(k) . ' {1} {2} {3})'}
   " 一覧の状態の1文字のキー（入力の状態では unbind して、文字として入るように）
-  let l:letters = ['j', 'k', 'h', 'l', 'space', 'm', 'a', 'd', 'r', 'x', 'v', 'u', 'D', 'q', '?', '/', 'i', 'c', 'o', 't']
+  let l:letters = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n']
   let l:start = (get(l:s, 'mode', 'input') ==# 'input' ? 'unbind(' . join(l:letters, ',') . ')+' : '') . l:list . '+' . l:head
   let l:opts = ['--ansi', '--disabled', '--read0', '--delimiter=\t', '--with-nth=4', '--print-query',
-        \ '--layout=reverse-list', '--scroll-off=999', '--gap',
+        \ '--layout=default', '--scroll-off=999', '--gap',
         \ '--prompt=> ',
         \ '--color=hl:red:bold,hl+:red:bold,header:italic',
         \ '--preview=' . l:py . 'preview ' . l:q . ' {1} {2} {3} {q}',
@@ -128,9 +127,11 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--bind=change:' . l:list,
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
         \ '--bind=j:down', '--bind=k:up']
-  for l:k in ['enter', 'right', 'left', 'esc', 'tab', 'btab'] + filter(copy(l:letters), 'v:val !~# "^[jk]$"')
-    call add(l:opts, '--bind=' . l:k . ':' . l:Key(l:k ==# 'btab' ? 'btab' : l:k))
+  for l:k in ['enter', 'right', 'left', 'esc'] + filter(copy(l:letters), 'v:val !~# "^[jk]$"')
+    call add(l:opts, '--bind=' . l:k . ':' . l:Key(l:k))
   endfor
+  " 範囲・種類の切り替え（Tab）は 2026-12-13 に廃止
+  call extend(l:opts, ['--bind=tab:ignore', '--bind=btab:ignore'])
   if has_key(l:s, 'query') && l:s.query !=# '' | call add(l:opts, '--query=' . l:s.query) | endif
   let l:ready = tempname()
   call s:ready_bind(l:opts, l:ready)

@@ -321,7 +321,7 @@ def group_rows(s, q, notes, pos, neg, query):
 
 
 BLOCKS = 'blocks'
-ACTS = {'go': '移動', 'link': 'リンク', 'group': '分類'}
+ACTS = {'go': '移動', 'link': 'リンク', 'group': '分類', 'org': 'グループ編集'}
 SCOPES = ['note', 'all', 'groups', 'notes']
 SCOPE_NAMES = {'note': 'このノート', 'all': '全体', 'groups': 'グループ', 'notes': 'ノート'}
 
@@ -371,7 +371,7 @@ def do_check(st, kind, i, line, pos):
         return
     notes = tn.load(s['vault'])
     stack = s.get('gstack') or []
-    cur = notes.get(stack[-1]) if stack and s.get('scope') == 'groups' else None
+    cur = notes.get(stack[-1]) if stack and norm(s).get('kind') == 'groups' else None
     again = reload_actions(st, keep=False) + (f'+pos({pos})' if pos else '')
     if kind == 'group' and i in notes and i != 'index':
         g = notes[i]
@@ -427,17 +427,18 @@ def note_classified(notes, n):
     return any(p in notes and p != 'index' and notes[p].is_group for p in n.parents)
 
 
-def note_item(n, pos):
-    """ノートそのものを1件で出す: 題と、本文の最初の2行（検索に当たったら当たった行と次の行）"""
+def note_item(n, pos, group=None, body=True):
+    """ノートそのもの（▤）を1件で: 題と、本文の最初の2行（検索に当たったら当たった行と次の行）。body=False なら題だけ"""
     start, end = body_range(n)
     texts = [plain(l) for l in n.lines[start:end] if l.strip() and not tn.MARK.match(l) and l.strip() != '---'
-             and not tn.META.match(l)]
+             and not tn.META.match(l)] if body else []
     j = 0
-    if pos:
+    if pos and texts:
         j = next((i for i, t in enumerate(texts) if any(w.lower() in t.lower() for w in pos)), 0)
     show = texts[j:j + 2]
-    head = f'{GRN}{BLD}{hl(n.title, pos)}{OFF}  {DIM}{date_of(n.id)}{OFF}'
-    return '\n'.join([head] + [f'   {DIM}│{OFF} {hl(t[:100], pos)}' for t in show])
+    head = f'{GRN}{BLD}▤ {hl(n.title, pos)}{OFF}  {DIM}{date_of(n.id)}{OFF}'
+    out = ([f'{YEL}▣ {group.title}{OFF}'] if group else []) + [head]
+    return '\n'.join(out + [f'   {DIM}│{OFF} {hl(t[:100], pos)}' for t in show])
 
 
 def note_rows(notes, pos, neg, unc):
@@ -487,6 +488,49 @@ def rep_text(b):
     if link_only(l):
         return tn.LINK.search(l).group(1)
     return plain(l)
+
+
+AUTO_LEN = 40
+MDLINK = re.compile(r'!?\[[^\]]*\]\([^)]*\)')
+
+
+def auto_name(n, b):
+    """自動の名前: 本文の先頭から 40 文字（改行・空行・URL・リンク（表示文字も）・画像・管理の行・装飾は数えない）。
+    40 文字を超えるときは、40 文字の中の最後の「。」まで（無いか短すぎれば最後の「、」まで。それも短すぎれば 40 文字）。
+    文が無くリンクだけなら「→ 最初のリンクの表示名」。それも無ければ「画像（ノートの題）」。空にはしない"""
+    if b['name']:
+        return b['name']
+    parts = []
+    for _, l in b['lines']:
+        if tn.META.match(l):
+            continue
+        t = re.sub(r'<!--.*?-->', '', l)
+        t = MDLINK.sub('', t)
+        t = re.sub(r'https?://\S+', '', t)
+        t = re.sub(r'^\s*(?:#+\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)', '', t)
+        t = re.sub(r'(\*\*|__|~~|`)', '', t)
+        t = re.sub(r'[\[\]#|]', '', t).strip()
+        if t:
+            parts.append(t)
+    text = ''
+    for t in parts:
+        if text and re.match(r'[A-Za-z0-9]', t[0]) and re.match(r'[A-Za-z0-9.,!?]', text[-1]):
+            text += ' '
+        text += t
+    if len(text) > AUTO_LEN:
+        cut = text[:AUTO_LEN]
+        k = cut.rfind('。')
+        if k + 1 < AUTO_LEN // 3:
+            k = cut.rfind('、')
+        text = cut[:k + 1] if k + 1 >= AUTO_LEN // 3 else cut
+    text = text.rstrip('、 ').strip()
+    if text:
+        return text
+    for _, l in b['lines']:
+        m = re.search(r'(?<!!)\[([^\]]+)\]\([^)]*\)', l)
+        if m and m.group(1).strip():
+            return '→ ' + re.sub(r'[\[\]#|]', '', m.group(1)).strip()
+    return f'画像（{n.title}）'
 
 
 def block_key(b):
@@ -553,23 +597,29 @@ def blocks_of(n):
     return out
 
 
-def block_item(n, b, pos, where):
-    """一覧の1件（複数行）: 名前（無ければ最初の文）と本文2行。検索に当たったら、当たった行と次の行"""
+def block_item(n, b, pos, where, group=None):
+    """一覧の1件（複数行）。名前があれば名前の行、その下に本文2行（検索に当たったら当たった行と次の行）。
+    名前の無いブロックは本文2行だけ（最初の文を特別な見出しにしない）。group: グループの中で当たったとき、上にグループ名"""
     texts = [plain(l) for _, l in b['lines']]
-    j = 0 if b['name'] else rep_index(b)
+    j = 0
     if pos:
-        j = next((i for i, t in enumerate(texts) if any(w.lower() in t.lower() for w in pos)), j)
-    show = texts[j:j + 2]
-    if show and not b['name'] and j == rep_index(b):
-        show[0] = rep_text(b)
-    tail = f'  {DIM}{n.title}  {date_of(n.id)}{OFF}' if where else ''
+        j = next((i for i, t in enumerate(texts) if any(w.lower() in t.lower() for w in pos)), -1)
+        if j < 0:
+            j = 0 if not b['name'] else None
+    show = texts[j:j + 2] if j is not None else []
+    tail = f'  {DIM}{n.title}  {date_of(n.id)}{OFF}' if where and not group else ''
+    out = []
+    if group:
+        out.append(f'{YEL}▣ {group.title}{OFF}  {DIM}{date_of(n.id)}{OFF}')
     if b['name']:
-        head = f'{YEL}{BLD}{hl(b["name"], pos)}{OFF}{tail}'
-        rest = show
-    else:
-        head = (hl(show[0][:100], pos) if show else '') + tail
-        rest = show[1:]
-    return '\n'.join([head] + [f'   {DIM}│{OFF} {hl(t[:100], pos)}' for t in rest])
+        out.append(f'{YEL}{BLD}{hl(b["name"], pos)}{OFF}{tail}')
+        tail = ''
+    body = [f'   {DIM}│{OFF} {hl(t[:100], pos)}' for t in show]
+    if body and tail:
+        body[0] += tail
+    elif tail:
+        out.append(tail.strip())
+    return '\n'.join(out + body)
 
 
 def block_hit(n, b, first, pos, neg):
@@ -588,86 +638,138 @@ def block_rows_of(n, pos, neg, where, unc=None):
     return out
 
 
+def reading_order(s, q):
+    """上から読む順に出す一覧（fzf は下から上が基本。今のページの本文の順・ヘルプ・ブロックの中は上から下へ）"""
+    if s.get('help') or s.get('split'):
+        return True
+    return s.get('kind') == 'blocks' and not q.strip() and not s.get('naming')
+
+
 def block_rows(s, q, notes):
     s = norm(s)
     if s.get('help'):
         return help_rows()
-    if s.get('naming') and s['naming'].get('via') == 'group':
+    if s.get('naming') and s['naming'].get('via') in ('group', 'newgroup'):
         return []
     if s.get('naming'):
         n, b = naming_target(s)
         return [('block', n.id, b['k'], block_item(n, b, [], True))] if b else []
-    if s.get('kind') == 'dest':
+    pos, neg = terms(q)
+    kd = s.get('kind')
+    if s.get('split'):
+        rs = split_rows(s, notes, pos, neg)
+    elif kd == 'dest':
         return dest_rows(s, q, notes)
-    if s.get('act') == 'group' and s.get('kind') == 'blocks' and not s.get('split'):
+    elif kd == 'unc':
         rs = unc_block_rows(s, q, notes)
+    elif kd == 'groups':
+        rs = group_view_rows(s, q, notes)
+    elif pos or neg:
+        rs = search_rows(s, q, notes)
     else:
-        rs = block_rows_main(s, q, notes)
+        rs = page_rows(s, notes)
     sel = {(k, i, int(ln)) for k, i, ln in s.get('sel') or []}
     if sel and not s.get('split'):
-        # Space で選んだ行の頭に ● を付ける
+        # Space で選んだ行の頭に ●（並び・位置は変えない）
         rs = [(k, i, ln, (f'{GRN}{BLD}● {OFF}' + it) if (k, i, int(ln)) in sel else it) for k, i, ln, it in rs]
     return rs
 
 
-def do_pick(st, kind, i, line, pos):
-    """Ctrl+A（gc）: 行を選ぶ ⇔ 外す。選んでから Enter で、まとめてグループに入れる"""
-    s = load_state(st)
-    if s.get('special') != BLOCKS or s.get('naming') or s.get('split') or kind not in ('block', 'note'):
-        return
-    item = [kind, i, int(line)]
-    sel = s.setdefault('sel', [])
-    if item in sel:
-        sel.remove(item)
-    else:
-        sel.append(item)
-    save_state(st, s)
-    print(reload_actions(st, keep=False) + (f'+pos({pos})' if pos else '') + '+down')
+def split_rows(s, notes, pos, neg):
+    sp = s['split']
+    n = notes.get(sp['id'])
+    b = next((b for b in blocks_of(n) if b['k'] == sp['k']), None) if n else None
+    if not b:
+        return []
+    # 最初の行の上では分けられない（2行目から）
+    return [('split', n.id, k, f'   {hl(plain(l)[:160], pos)}') for k, l in b['lines'][1:]
+            if not pos or hit(l, pos, neg)]
 
 
-def block_rows_main(s, q, notes):
-    """gs / gl / gc の一覧。Tab: このノート → 全体 → グループ。→ でブロックの中（分ける所を選ぶ）"""
-    pos, neg = terms(q)
-    me = s.get('self', '')
-    if s.get('split'):
-        sp = s['split']
-        n = notes.get(sp['id'])
-        b = next((b for b in blocks_of(n) if b['k'] == sp['k']), None) if n else None
-        if not b:
-            return []
-        # 最初の行の上では分けられない（2行目から）
-        return [('split', n.id, k, f'   {hl(plain(l)[:160], pos)}') for k, l in b['lines'][1:]
-                if not pos or hit(l, pos, neg)]
-    unc = relations(notes)[0] if s.get('unc') else None
-    scope = 'groups' if s.get('kind') == 'groups' else s.get('rng', 'note')
-    if scope == 'note':
-        n = notes.get(me)
-        return block_rows_of(n, pos, neg, False, unc) if n else []
-    inner = inner_pref()
-    if scope == 'all':
-        # ジャーナリングはブロックごと。ほかのノートは、ノート内ブロックが OFF なら1件ずつ（o で ON にするとブロックごと）
-        ns = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
-        out = []
-        for n in ns:
-            if inner or is_journal(n):
-                out += block_rows_of(n, pos, neg, True, unc)
-            elif not unc or not note_classified(notes, n):
-                lo, hi = body_range(n)
-                if not (pos or neg) or hit('\n'.join([n.title] + n.lines[lo:hi]), pos, neg):
-                    out.append(('note', n.id, 1, note_item(n, pos)))
-            if len(out) >= 3000:
-                break
-        return out
-    # グループ: 小グループと、載っている印（ブロック）・属するノートのブロック
-    stack = s.get('gstack') or []
-    cur = stack[-1] if stack else 'index'
-    ch = children_map(notes)
+def page_rows(s, notes):
+    """打っていないとき: 今開いているページのブロック（本文の順）。ジャーナリングでない個別ノートなら、先頭にノート全体（▤）。
+    ページが無ければ、新しい日記のブロック"""
+    n = notes.get(s.get('self', ''))
+    if n and n.is_group:
+        return group_inside(s, notes, n.id, [], [])
+    if n:
+        head = [] if is_journal(n) else [('note', n.id, 1, note_item(n, [], body=False))]
+        return head + block_rows_of(n, [], [], False)
     out = []
-    if not stack and (pos or neg):
-        for g in sorted(notes.values(), key=lambda n: n.id, reverse=True):
-            if g.is_group and g.id != 'index' and hit(g.title, pos, neg):
-                out.append(('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}  {DIM}{" › ".join(paths_of(notes, g.id)[:1])}{OFF}'))
-        return out
+    for n in sorted((n for n in notes.values() if not n.is_group and is_journal(n)), key=lambda n: n.id, reverse=True):
+        out += block_rows_of(n, [], [], True)
+        if len(out) >= 500:
+            break
+    return out
+
+
+def search_rows(s, q, notes):
+    """打ったとき: 全体から。並び（先＝検索欄に近い所）:
+    gl・gc は今のページ → 完全一致 → グループ名（gc は出さない）→ グループの中身（グループ名と名前の2行）→ ノートの題・印の名前
+    → 日記のブロックの本文 → 個別ノートの中（o で ON のときだけ）。同じブロック・ノートは1回だけ"""
+    pos, neg = terms(q)
+    act = s.get('act', 'go')
+    exact = q.strip()
+    inner = inner_pref()
+    me = s.get('self', '')
+    ranked, seen = [], set()
+
+    def add(rank, row, key):
+        if key in seen:
+            return
+        seen.add(key)
+        ranked.append((rank, len(ranked), row))
+
+    if act in ('link', 'group') and me in notes and not notes[me].is_group:
+        n = notes[me]
+        for j, b in enumerate(blocks_of(n)):
+            if block_hit(n, b, j == 0, pos, neg):
+                add(-2, ('block', n.id, b['k'], block_item(n, b, pos, False)), (n.id, b['k']))
+    groups = sorted((g for g in notes.values() if g.is_group and g.id != 'index'), key=lambda n: n.id, reverse=True)
+    if act != 'group':
+        for g in groups:
+            if hit(g.title, pos, neg):
+                path = paths_of(notes, g.id)[:1]
+                tail = f'  {DIM}{path[0]}{OFF}' if path and ' › ' in path[0] else ''
+                add(-1 if g.title == exact else 1, ('group', g.id, 1, f'{YEL}▣ {hl(g.title, pos)}{OFF}{tail}'), ('g', g.id))
+    ch = children_map(notes)
+    for g in groups:
+        for n, b in group_blocks(notes, g.id):
+            name_hit = bool(b['name']) and hit(b['name'], pos, neg)
+            if name_hit or block_hit(n, b, False, pos, neg):
+                add(-1 if b['name'] == exact else 2,
+                    ('block', n.id, b['k'], block_item(n, b, pos if not name_hit else pos, True, group=g)), (n.id, b['k']))
+        for c in ch.get(g.id, []):
+            n = notes.get(c)
+            if not n or n.is_group:
+                continue
+            lo, hi = body_range(n)
+            if hit(n.title, pos, neg) or (inner and hit('\n'.join(n.lines[lo:hi]), pos, neg)):
+                add(-1 if n.title == exact else 2, ('note', n.id, 1, note_item(n, pos, group=g, body=inner)), ('n', n.id))
+    later = []
+    for n in sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True):
+        jr = is_journal(n)
+        if hit(n.title, pos, neg) and not (jr and act == 'group'):
+            add(-1 if n.title == exact else 3, ('note', n.id, 1, note_item(n, pos, body=False)), ('n', n.id))
+        if not (jr or inner):
+            continue
+        for j, b in enumerate(blocks_of(n)):
+            if b['name'] and hit(b['name'], pos, neg):
+                add(-1 if b['name'] == exact else 3, ('block', n.id, b['k'], block_item(n, b, pos, True)), (n.id, b['k']))
+            elif block_hit(n, b, False, pos, neg):
+                later.append((4 if jr else 5, ('block', n.id, b['k'], block_item(n, b, pos, True)), (n.id, b['k'])))
+        if len(ranked) + len(later) >= 3000:
+            break
+    for rank, row, key in later:
+        add(rank, row, key)
+    return [r for _, _, r in sorted(ranked, key=lambda x: (x[0], x[1]))]
+
+
+def group_inside(s, notes, cur, pos, neg):
+    """グループの中: 小グループと、載っている印（ブロック）・属するノート。チェック付きなら ☐ / ☑"""
+    ch = children_map(notes)
+    inner = inner_pref()
+    out = []
     for c in sorted(ch.get(cur, []), reverse=True):
         g = notes.get(c)
         if g and g.is_group and (not (pos or neg) or hit(g.title, pos, neg)):
@@ -692,19 +794,53 @@ def block_rows_main(s, q, notes):
     for c in sorted(ch.get(cur, []), reverse=True):
         n = notes.get(c)
         if n and not n.is_group:
-            if inner or is_journal(n):
-                out += [(k, i, ln, boxed('block', n, next((b for b in blocks_of(n) if b['k'] == ln), None), it)
-                         if boxes else it) for k, i, ln, it in block_rows_of(n, pos, neg, True)]
-            elif not (pos or neg) or hit('\n'.join([n.title] + n.lines), pos, neg):
+            lo, hi = body_range(n)
+            if not (pos or neg) or hit(n.title, pos, neg) or (inner and hit('\n'.join(n.lines[lo:hi]), pos, neg)):
                 out.append(('note', n.id, 1, boxed('note', n, None, note_item(n, pos))))
     return out
 
 
+def group_view_rows(s, q, notes):
+    """グループの中（gs の →・gz）。gz で打ったら、全部の階層のグループから（場所も出す）"""
+    pos, neg = terms(q)
+    stack = s.get('gstack') or []
+    if s.get('act') == 'org' and (pos or neg) and not stack:
+        out = []
+        for g in sorted(notes.values(), key=lambda n: n.id, reverse=True):
+            if g.is_group and g.id != 'index' and hit(g.title, pos, neg):
+                path = paths_of(notes, g.id)[:1]
+                tail = f'  {DIM}{path[0]}{OFF}' if path and ' › ' in path[0] else ''
+                box = f'{GRN}☑{OFF} ' if group_check(g) else ''
+                out.append(('group', g.id, 1, f'{box}{YEL}▣ {hl(g.title, pos)}{OFF}{tail}'))
+        return out
+    return group_inside(s, notes, stack[-1] if stack else 'index', pos, neg)
+
+
+def do_pick(st, kind, i, line, pos):
+    """Ctrl+A（gc）: 行を選ぶ ⇔ 外す。選んでから Enter で、まとめてグループに入れる"""
+    s = load_state(st)
+    if s.get('special') != BLOCKS or s.get('naming') or s.get('split') or kind not in ('block', 'note'):
+        return
+    item = [kind, i, int(line)]
+    sel = s.setdefault('sel', [])
+    if item in sel:
+        sel.remove(item)
+    else:
+        sel.append(item)
+    save_state(st, s)
+    print(reload_actions(st, keep=False) + (f'+pos({pos})' if pos else '') + '+down')
+
+
+def block_rows_main(s, q, notes):
+    """（古い呼び方。GUI のため）"""
+    return block_rows(s, q, notes)
+
+
 def block_focus(s, rs, notes):
-    """最初に選んでおく行: 言われた所（focus）か、カーソルのあるブロック"""
+    """最初に選んでおく行: 言われた所（focus）か、今のページのカーソルのあるブロック"""
     s = norm(s)
     f = s.get('focus') or ({'id': s.get('self', ''), 'line': int(s.get('cur') or 0)}
-                           if s.get('rng') == 'note' and s.get('kind') == 'blocks' else None)
+                           if s.get('kind') == 'blocks' else None)
     if not f or f['id'] not in notes:
         return None
     if s.get('split'):
@@ -725,7 +861,8 @@ def rows(s, q, notes=None):
     query = bool(pos or neg)
     special = s.get('special')
     if special == BLOCKS:
-        return block_rows(s, q, notes)
+        rs = block_rows(s, q, notes)
+        return rs[::-1] if reading_order(norm(s), q) else rs
     if special in GROUP_SPECIALS:
         return group_rows(s, q, notes, pos, neg, query)
     if special == 'ownmarks':
@@ -1103,8 +1240,7 @@ def start_naming(s, st, i, line, via):
     b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n else None
     if not b:
         return
-    first = rep_text(b) if b['lines'] else ''
-    s['naming'] = {'id': i, 'k': int(line), 'via': via, 'old': b['name'], 'default': default_name(first)}
+    s['naming'] = {'id': i, 'k': int(line), 'via': via, 'old': b['name'], 'default': auto_name(n, b)}
     s['name'] = ''
     save_state(st, s)
     print(reload_actions(st) + ('+change-query' + fzf_arg(b['name']) if b['name'] else ''))
@@ -1276,37 +1412,41 @@ def do_preview(s, kind, i, line, q):
 # dest（行き先を選ぶ間: op・items・from・back）・help（? の一覧）。
 # 一覧の状態の1文字のキーは fzf で bind しておき、入力の状態では unbind する（文字として入るように）。
 
-LIST_KEYS = ['j', 'k', 'h', 'l', 'space', 'm', 'a', 'd', 'r', 'x', 'v', 'u', 'D', 'q', '?', '/', 'i', 'c', 'o', 't']
+LIST_KEYS = ['j', 'k', 'h', 'l', 'space', 'r', 'u', 'b', 'q', '?', '/', 'i', 'c', 'o', 't', 'v', 'x', 'm', 'd', 'g', 'n']
 VIEW_NAMES = {'unc': '未分類', 'excl': '除外済み', 'all': 'すべて'}
-OP_NAMES = {'classify': '分類先', 'move': '移す先', 'add': '追加先'}
+OP_NAMES = {'merge': '統合先', 'classify': '分類先', 'move': '移す先', 'add': '追加先'}
 
 # キーの定義（下のバーは、ここから作る）: (キー, 説明, 出す所, 優先度 小さいほど先)
 KEYDEFS = [
     ('↑↓', '選択', 'input dest_in', 0),
-    ('Enter', '{enter}', 'input list_blocks list_groups list_unc list_excl dest_in dest_list', 1),
-    ('Space', '選択', 'list_blocks list_groups list_unc list_excl', 0),
-    ('←→', '階層', 'dest_in dest_list', 2),
-    ('m', '移動', 'list_blocks list_groups', 2),
-    ('a', '追加', 'list_blocks list_groups', 3),
-    ('d', '解除', 'list_groups', 4),
-    ('x', '{x}', 'list_unc list_excl', 2),
+    ('Enter', '{enter}', 'input list_go list_link list_gc list_unc list_excl list_groups list_org dest_in dest_list', 1),
+    ('Space', '選択', 'list_gc list_unc list_excl list_org dest_list', 0),
+    ('←→', '階層', 'dest_list list_groups list_org', 2),
+    ('→', '中へ', 'list_go list_link', 2),
+    ('v', '未分類', 'list_gc', 3),
+    ('x', '除外', 'list_unc', 2),
+    ('x', '戻す', 'list_excl', 2),
     ('v', '表示', 'list_unc list_excl', 3),
-    ('r', '名前', 'list_blocks list_groups list_unc list_excl', 5),
-    ('Tab', '{tab}', 'input', 3),
-    ('S-Tab', '範囲', 'input', 4),
+    ('m', '移す', 'list_org', 3),
+    ('g', '統合', 'list_org', 4),
+    ('n', '新規', 'list_org', 5),
+    ('x', '解体', 'list_org', 6),
+    ('r', '名前', 'list_go list_link list_gc list_unc list_excl list_org', 5),
+    ('b', '戻る', 'list_unc list_excl list_groups dest_list', 7),
     ('Esc', '一覧', 'input dest_in', 5),
-    ('?', '他', 'list_blocks list_groups list_unc list_excl dest_list', 9),
+    ('?', '他', 'list_go list_link list_gc list_unc list_excl list_groups list_org dest_list', 9),
 ]
 HELP = [
-    ('移動', [('j / ↓', '下へ'), ('k / ↑', '上へ'), ('h / ←', '戻る・上の階層'), ('l / →', '中に入る（ブロックは分ける所を選ぶ）')]),
-    ('選ぶ', [('Space', '選ぶ ⇔ 外す（次の行へ）'), ('Enter', '移動 / リンク / 分類 / 行き先の決定')]),
-    ('整理', [('m', '移す（今いるグループからだけ外す）'), ('a', '追加（元にも残す）'), ('d', '今いるグループから外す'),
-            ('r', '名前を付ける・変える（グループは改名）'), ('D', 'グループを解体（y で実行）'), ('u', '直前の操作を取り消す')]),
-    ('未分類（gc の Tab）', [('x', '一覧から外す ⇔ 戻す'), ('v', '未分類 → 除外済み → すべて')]),
-    ('表示', [('Tab', '種類（ブロック ⇔ グループ／gc は分類先 ⇔ 未分類）'), ('S-Tab', '範囲（全体 ⇔ このノート）'),
-            ('o', 'ノートの中のブロックも探す ⇔ 探さない'), ('t', '決めたあと続ける ⇔ 1回でやめる'), ('c', 'チェック')]),
-    ('入力', [('/ i', '検索の入力へ'), ('Esc', '入力 → 一覧（一覧では何もしない）'),
-            ('q', '閉じる（行き先を選んでいる間は、やめて戻る）'), ('?', 'この一覧 ⇔ 元の一覧')]),
+    ('動く', [('j / ↓', '下へ'), ('k / ↑', '上へ'), ('l / →', '中に入る（グループの中・ブロックは分ける所）'), ('h / ←', '上の階層へ'),
+            ('b', '戻る（行き先・未分類・グループの中から、前の画面へ）')]),
+    ('決める', [('Enter', '移動 / リンク / 分類先へ / 行き先の決定 / グループを開く'), ('Space', '選ぶ ⇔ 外す（gc・行き先・gz。位置は変わらない）')]),
+    ('名前', [('r', '名前を付ける・変える（gz ではグループの改名）')]),
+    ('gc', [('v', '未分類の一覧 / 未分類 → 除外済み → すべて'), ('x', '未分類の一覧から外す ⇔ 戻す')]),
+    ('gz（グループ編集）', [('m', '移す（グループの中の印・ノートは、そのグループからだけ外して移す）'), ('d', '今いるグループから外す'),
+                      ('g', '選んだグループを1つに統合'), ('n', '今の階層に新しいグループ'), ('x', 'グループを解体（y で実行）'),
+                      ('c', 'チェック機能 ON ⇔ OFF・中ではチェックの入り切り')]),
+    ('そのほか', [('u', '直前の操作を取り消す'), ('o', '個別ノートの中も探す ⇔ 題だけ'), ('t', '決めたあと続ける ⇔ 1回でやめる'),
+              ('/ i', '検索の入力へ'), ('Esc', '入力 → 一覧（一覧では何もしない）'), ('q', '閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
 ]
 
 
@@ -1445,8 +1585,14 @@ def dest_rows(s, q, notes):
     sc = stack[-1] if stack else 'index'
     hidden = dest_hidden(notes, d)
     ch = children_map(notes)
+    dsel = set(d.get('sel') or [])
+
+    def mark(r):
+        return (r[0], r[1], r[2], f'{GRN}{BLD}● {OFF}' + r[3]) if r[0] == 'group' and r[1] in dsel else r
     if not (pos or neg):
         out = []
+        if not stack and d.get('items') and all(it[0] == 'group' for it in d['items']) and d.get('op') == 'move':
+            out.append(('group', 'index', 1, f'{YEL}▣ 一番上（index の直下）{OFF}'))
         for c in sorted(ch.get(sc, []), reverse=True):
             g = notes.get(c)
             if g and group_ok(g, hidden):
@@ -1454,7 +1600,7 @@ def dest_rows(s, q, notes):
                 cnt = len(ch.get(c, [])) + len(group_marks(notes, c))
                 more = f' {DIM}›{subs}{OFF}' if subs else ''
                 out.append(('group', c, 1, f'{YEL}▣ {g.title}{OFF}  {DIM}{cnt}{OFF}{more}'))
-        return out
+        return [mark(r) for r in out]
     scored = []
     for g in sorted(notes.values(), key=lambda n: n.id, reverse=True):
         if not group_ok(g, hidden):
@@ -1478,10 +1624,10 @@ def dest_rows(s, q, notes):
         label = '   '.join(hl(x, pos) for x in path) if len(path) > 1 or ' › ' in path[0] else hl(g.title, pos)
         tail = f'  {DIM}（中身で一致）{OFF}' if rank == 2 else ''
         scored.append((rank, ('group', g.id, 1, f'{YEL}▣ {label}{OFF}{tail}')))
-    out = [r for _, r in sorted(scored, key=lambda x: x[0])]
+    out = [mark(r) for _, r in sorted(scored, key=lambda x: x[0])]
     name = q.strip()
     exact = any(g.title == name for g in notes.values() if g.is_group and g.id != 'index')
-    if name and not exact and not any(c in name for c in '[]'):
+    if name and not exact and not any(c in name for c in '[]') and d.get('op') != 'merge':
         where = notes[sc].title if sc in notes and sc != 'index' else 'index'
         new = ('new', sc, 1, f'{GRN}＋ 新しいグループ「{name}」を作る{OFF}  {DIM}（{where} の下）{OFF}')
         out = out + [new] if out else [new]
@@ -1511,27 +1657,24 @@ def unc_block_rows(s, q, notes):
             return f'{DIM}（除外）{OFF}' + item
         return item
 
-    if s.get('rng') == 'note':
-        ns = [notes[s['self']]] if s.get('self') in notes else []
-    else:
-        ns = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
+    ns = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
     inner = inner_pref()
     out = []
     for n in ns:
-        if s.get('rng') == 'note' or inner or is_journal(n):
+        if inner or is_journal(n):
             for j, b in enumerate(blocks_of(n)):
                 key = f'{n.id}#{block_key(b)}'
                 if not keep(key, bool(b['name']) and bool(mgroups.get((n.id, block_key(b))))):
                     continue
                 if (pos or neg) and not block_hit(n, b, j == 0, pos, neg):
                     continue
-                out.append(('block', n.id, b['k'], tag(key, block_item(n, b, pos, s.get('rng') != 'note'))))
+                out.append(('block', n.id, b['k'], tag(key, block_item(n, b, pos, True))))
         else:
             if not keep(n.id, note_classified(notes, n)):
                 continue
-            if (pos or neg) and not hit('\n'.join([n.title] + n.lines), pos, neg):
+            if (pos or neg) and not hit(n.title, pos, neg):
                 continue
-            out.append(('note', n.id, 1, tag(n.id, note_item(n, pos))))
+            out.append(('note', n.id, 1, tag(n.id, note_item(n, pos, body=False))))
         if len(out) >= 3000:
             break
     return out
@@ -1559,11 +1702,11 @@ def ctx_name(s):
         return 'dest_in' if inp else 'dest_list'
     if inp:
         return 'input'
-    if kind == 'groups':
-        return 'list_groups' if s.get('gstack') else 'list_blocks'
-    if s.get('act') == 'group':
+    if kind == 'unc':
         return 'list_excl' if s.get('view') == 'excl' else 'list_unc'
-    return 'list_blocks'
+    if kind == 'groups':
+        return 'list_org' if s.get('act') == 'org' else 'list_groups'
+    return {'group': 'list_gc', 'link': 'list_link'}.get(s.get('act'), 'list_go')
 
 
 def key_bar(s):
@@ -1573,19 +1716,23 @@ def key_bar(s):
         nm = s['naming']
         if nm.get('old'):
             return f'{DIM}今: {nm["old"][:30]}{OFF}   {BLD}Enter{OFF} 決める   {BLD}Esc{OFF} やめる'
+        if nm.get('via') == 'newgroup':
+            return f'{BLD}Enter{OFF} 作る   {BLD}Esc{OFF} やめる'
         return f'{BLD}Enter{OFF} 決める（空なら「{nm.get("default", "")[:24]}」）   {BLD}Esc{OFF} やめる'
     if c == 'split':
-        return f'{BLD}Enter{OFF} 選んだ行の上で分ける   {BLD}←{OFF} 戻る'
+        return f'{BLD}Enter{OFF} 選んだ行の上で分ける   {BLD}←{OFF} {BLD}b{OFF} 戻る'
     if c == 'help':
         return f'{BLD}?{OFF} 元の一覧へ   {BLD}q{OFF} 閉じる'
     act = s.get('act', 'go')
-    enter = '決める' if c.startswith('dest') else ACTS.get(act, '移動')
-    if act == 'group':
-        tab = '未分類' if s.get('kind') == 'dest' else '分類先'
+    if c.startswith('dest'):
+        enter = '決める'
+    elif act == 'group' or s.get('kind') == 'unc':
+        enter = '分類先'
+    elif act == 'org':
+        enter = '開く'
     else:
-        tab = 'グループ' if s.get('kind') == 'blocks' else 'ブロック'
-    x = '復帰' if s.get('view') == 'excl' else '除外'
-    items = sorted([(p, k, d.format(enter=enter, tab=tab, x=x)) for k, d, where, p in KEYDEFS if c in where.split()],
+        enter = ACTS.get(act, '移動')
+    items = sorted([(p, k, d.format(enter=enter)) for k, d, where, p in KEYDEFS if c in where.split()],
                    key=lambda t: t[0])
     try:
         cols = int(os.environ.get('FZF_COLUMNS', '0')) or 100
@@ -1605,7 +1752,8 @@ def key_bar(s):
 def state_prompt(s, notes):
     """入力欄の左: ［入力］/［一覧］と、今の状態"""
     if s.get('naming'):
-        return 'グループの名前> ' if s['naming'].get('via') == 'group' else '名前> '
+        via = s['naming'].get('via')
+        return {'group': 'グループの名前> ', 'newgroup': '新しいグループ> '}.get(via, '名前> ')
     if s.get('split'):
         return '分ける> '
     tag = '［入力］' if s.get('mode', 'input') == 'input' else '［一覧］'
@@ -1622,25 +1770,25 @@ def state_prompt(s, notes):
         st = d.get('stack') or []
         if st:
             parts.append(' › '.join(notes[g].title[:12] for g in st if g in notes))
-    else:
-        parts.append(ACTS.get(s.get('act'), '移動'))
-        if kind == 'groups':
-            st = s.get('gstack') or []
-            parts.append('グループ' + ('：' + ' › '.join(notes[g].title[:12] for g in st if g in notes) if st else ''))
-        else:
-            if s.get('act') == 'group':
-                parts.append(VIEW_NAMES.get(s.get('view', 'unc'), '未分類'))
-            where = SCOPE_NAMES['note' if s.get('rng') == 'note' else 'all']
-            if s.get('rng') == 'note' and s.get('self') in notes:
-                where += '：' + notes[s['self']].title[:16]
-            parts.append(where)
-        if inner_pref() and s.get('rng') == 'all':
-            parts.append('中身も')
-        if cont_pref():
-            parts.append('続けて')
-        sel = s.get('sel') or []
-        if sel:
-            parts.append(f'選択 {len(sel)}')
+        if d.get('sel'):
+            parts.append(f'選択 {len(d["sel"])}')
+        return tag + ' ｜ '.join(parts) + ' > '
+    parts.append(ACTS.get(s.get('act'), '移動'))
+    if kind == 'groups':
+        st = s.get('gstack') or []
+        if st:
+            parts.append(' › '.join(notes[g].title[:12] for g in st if g in notes))
+    elif kind == 'unc':
+        parts.append(VIEW_NAMES.get(s.get('view', 'unc'), '未分類'))
+    elif s.get('self') in notes:
+        parts.append(notes[s['self']].title[:16])
+    if inner_pref():
+        parts.append('中身も')
+    if cont_pref():
+        parts.append('続けて')
+    sel = s.get('sel') or []
+    if sel:
+        parts.append(f'選択 {len(sel)}')
     return tag + ' ｜ '.join(parts) + ' > '
 
 
@@ -1664,10 +1812,10 @@ def cur_items(s, kind, i, line):
     return []
 
 
-def open_dest(s, st, op, items, frm):
-    back = {k: s.get(k) for k in ('kind', 'gstack', 'mode', 'rng', 'view')}
+def open_dest(s, st, op, items, frm, review=False):
+    back = {k: s.get(k) for k in ('kind', 'gstack', 'mode', 'view')}
     back['q'] = os.environ.get('FZF_QUERY', '')
-    s['dest'] = {'op': op, 'items': items, 'from': frm, 'stack': [], 'back': back}
+    s['dest'] = {'op': op, 'items': items, 'from': frm, 'stack': [], 'back': back, 'sel': [], 'review': review}
     s['kind'] = 'dest'
     s['sel'] = []
     acts = mode_actions(s, 'input')
@@ -1679,7 +1827,7 @@ def close_dest(s, st):
     """行き先を選ぶのをやめて、元の画面（種類・階層・検索の文字・入力/一覧）へ"""
     b = (s.get('dest') or {}).get('back') or {}
     s['dest'] = None
-    for k in ('kind', 'gstack', 'rng', 'view'):
+    for k in ('kind', 'gstack', 'view'):
         if b.get(k) is not None:
             s[k] = b[k]
     acts = mode_actions(s, b.get('mode') or 'list')
@@ -1702,24 +1850,42 @@ def unnamed_items(notes, items):
 
 
 def finish_dest(s, st, kind, i):
-    """行き先の Enter: 決める。名前の無いブロックがあれば、ここで順に名前を聞く（やめたら何も変えない）"""
+    """行き先の Enter: 決める。Space で選んだグループがあれば全部に。名前の無いブロックは自動の名前（聞かない）"""
     d = s.get('dest') or {}
-    q = os.environ.get('FZF_QUERY', '').strip()
-    if kind == 'group':
-        res = {'op': d.get('op'), 'items': d.get('items', []), 'from': d.get('from') or '', 'group': i}
+    q = re.sub(r'[][]', '', os.environ.get('FZF_QUERY', '')).strip()
+    groups = list(d.get('sel') or [])
+    new = None
+    if kind == 'group' and i not in groups:
+        groups.append(i)
     elif kind == 'new':
-        res = {'op': d.get('op'), 'items': d.get('items', []), 'from': d.get('from') or '', 'group': '',
-               'new': {'name': q, 'parent': i}}
-    else:
+        new = {'name': q, 'parent': i}
+    elif kind != 'group':
         return
-    res['review'] = bool(d.get('review'))
-    res['back'] = d.get('back')
-    res['names'] = {}
-    todo = unnamed_items(tn.load(s['vault']), res['items'])
-    if todo:
-        s['pending'] = res
-        return start_naming(s, st, todo[0][1], todo[0][2], 'pending')
-    s['result'] = res
+    items = d.get('items', [])
+    v = s['vault']
+    if d.get('op') == 'merge' or (d.get('op') == 'move' and items and all(it[0] == 'group' for it in items)):
+        # グループそのものの統合・移動は、ここで（gz）
+        if len(groups) != 1:
+            return
+        undo_snap(v)
+        try:
+            if d['op'] == 'merge':
+                quiet(org_merge, v, [it[1] for it in items if it[1] != groups[0]], groups[0])
+            else:
+                quiet(org_move, v, [it[1] for it in items], groups[0])
+        except OrgError:
+            pass
+        return close_dest(s, st)
+    notes = tn.load(v)
+    names, auto = {}, []
+    for it in unnamed_items(notes, items):
+        n = notes[it[1]]
+        b = next(b for b in blocks_of(n) if b['k'] == int(it[2]))
+        names[f'{it[1]}:{int(it[2])}'] = auto_name(n, b)
+        auto.append(f'{it[1]}:{int(it[2])}')
+    s['result'] = {'op': d.get('op'), 'items': items, 'from': d.get('from') or '', 'groups': groups, 'group': '',
+                   'new': new, 'names': names, 'auto': auto, 'back': d.get('back'),
+                   'review': bool(d.get('review')), 'stay': s.get('act') == 'org' or bool(d.get('review'))}
     save_state(st, s)
     print('accept')
 
@@ -1770,6 +1936,40 @@ def dissolve_confirm(st, gid):
             time.sleep(2)
 
 
+def quiet(fn, *a):
+    """整理の部品（org_*）を一覧の中から呼ぶ: 部品が書く文字は fzf への指示に混ぜない"""
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fn(*a)
+
+
+def go_back(s, st):
+    """b: 前の画面へ（分ける所 → ブロック、行き先 → 元の画面、未分類 → 元の一覧、グループの中 → 上の階層）"""
+    kd = s.get('kind', 'blocks')
+    if s.get('split'):
+        s['focus'] = {'id': s['split']['id'], 'line': s['split']['k']}
+        s['split'] = None
+        s['focus_on'] = True
+    elif kd == 'dest':
+        if (s.get('dest') or {}).get('back'):
+            return close_dest(s, st)
+        return
+    elif kd == 'unc':
+        s['kind'] = 'blocks'
+        s['focus_on'] = True
+    elif kd == 'groups' and s.get('gstack'):
+        s['gstack'].pop()
+        if not s['gstack'] and s.get('act') != 'org':
+            s['kind'] = 'blocks'
+            s['focus_on'] = True
+    else:
+        return
+    s['sel'] = []
+    save_state(st, s)
+    print(reload_actions(st))
+
+
 def do_modal_key(s, st, name, kind, i, line):
     """一覧・入力の状態でのキー（fzf の transform がこの出力を実行する）"""
     s = norm(s)
@@ -1781,13 +1981,14 @@ def do_modal_key(s, st, name, kind, i, line):
     if nm:
         if name == 'enter':
             q = re.sub(r'[][]', '', os.environ.get('FZF_QUERY', '')).strip()
-            if nm.get('via') == 'pending':
-                return pending_named(s, st, q or nm['default'])
-            if nm.get('via') == 'group':
-                if q and q != nm['old']:
+            if nm.get('via') in ('group', 'newgroup'):
+                if q and q != nm.get('old'):
                     undo_snap(s['vault'])
                     try:
-                        org_rename(s['vault'], nm['id'], q)
+                        if nm['via'] == 'group':
+                            quiet(org_rename, s['vault'], nm['id'], q)
+                        else:
+                            quiet(org_make, s['vault'], [], q, nm['id'])
                     except OrgError:
                         pass
                 return stop_naming(s, st)
@@ -1797,13 +1998,11 @@ def do_modal_key(s, st, name, kind, i, line):
             s['name'] = to
             save_state(st, s)
             print('accept')
-        elif name in ('esc', 'left'):
-            if nm.get('via') == 'pending':
-                s['pending'] = None
+        elif name in ('esc', 'left', 'b'):
             stop_naming(s, st)
         return
     if s.get('help'):
-        if name in ('?', 'esc'):
+        if name in ('?', 'esc', 'b'):
             s['help'] = False
             save_state(st, s)
             print(redraw(st))
@@ -1822,8 +2021,6 @@ def do_modal_key(s, st, name, kind, i, line):
         print(acts + '+' + redraw(st))
         return
     if name == 'q':
-        if kd == 'dest' and (s.get('dest') or {}).get('back'):
-            return close_dest(s, st)
         print('abort')
         return
     if name == '?':
@@ -1831,51 +2028,26 @@ def do_modal_key(s, st, name, kind, i, line):
         save_state(st, s)
         print(redraw(st))
         return
-    if name == 'tab':
-        if s.get('split'):
-            return
-        if act == 'group':
-            if kd == 'dest' and not (s.get('dest') or {}).get('back'):
-                s['kind'], s['dest'] = 'blocks', None
-                acts = mode_actions(s, 'list')
-            elif kd == 'blocks':
-                t = s.get('target') or target_block(s, tn.load(s['vault']))
-                if not t:
-                    return
-                s['kind'] = 'dest'
-                s['dest'] = {'op': 'classify', 'items': [t], 'from': '', 'stack': []}
-                acts = mode_actions(s, 'input')
-            else:
-                return
-        else:
-            if kd == 'dest':
-                return
-            s['kind'] = 'groups' if kd == 'blocks' else 'blocks'
-            s['gstack'] = []
-            acts = mode_actions(s, s.get('mode', 'input'))
-        s['sel'] = []
-        s['focus_on'] = True
-        save_state(st, s)
-        print(acts + '+' + reload_actions(st))
-        return
-    if name == 'btab':
-        if kd == 'blocks' and s.get('self'):
-            s['rng'] = 'all' if s.get('rng') == 'note' else 'note'
-            s['focus_on'] = s['rng'] == 'note'
-            save_state(st, s)
-            print(reload_actions(st))
-        return
+    if name == 'b':
+        return go_back(s, st)
     if name == 'space':
-        if kind not in ('block', 'note', 'group') or kd == 'dest' or s.get('split'):
+        if kd == 'dest':
+            if kind != 'group' or i == 'index':
+                return
+            dsel = s['dest'].setdefault('sel', [])
+            dsel.remove(i) if i in dsel else dsel.append(i)
+            save_state(st, s)
+            print(again)
+            return
+        if act not in ('group', 'org') or s.get('split') or kind not in ('block', 'note', 'group'):
+            return
+        if act == 'group' and kind == 'group':
             return
         it = [kind, i, int(line or 1)]
         sel = s.setdefault('sel', [])
-        if it in sel:
-            sel.remove(it)
-        else:
-            sel.append(it)
+        sel.remove(it) if it in sel else sel.append(it)
         save_state(st, s)
-        print(again + '+down')
+        print(again)
         return
     if name in ('o', 't'):
         save_prefs({'o': 'inner', 't': 'cont'}[name], not (inner_pref() if name == 'o' else cont_pref()))
@@ -1892,60 +2064,73 @@ def do_modal_key(s, st, name, kind, i, line):
         return
     if name == 'v':
         if act == 'group' and kd == 'blocks':
+            s['kind'], s['view'] = 'unc', 'unc'
+        elif kd == 'unc':
             s['view'] = {'unc': 'excl', 'excl': 'all', 'all': 'unc'}[s.get('view', 'unc')]
-            s['sel'] = []
-            save_state(st, s)
-            print(redraw(st))
-        return
-    if name == 'x':
-        if act != 'group' or kd != 'blocks':
-            return
-        notes = tn.load(s['vault'])
-        keys = [k for k in (item_key(notes, *it) for it in cur_items(s, kind, i, line) if it[0] in ('block', 'note')) if k]
-        if not keys:
-            return
-        undo_snap(s['vault'])
-        ex = load_excl(s['vault'])
-        if s.get('view') == 'excl' or (s.get('view') == 'all' and all(k in ex for k in keys)):
-            ex -= set(keys)
         else:
-            ex |= set(keys)
-        save_excl(s['vault'], ex)
+            return
         s['sel'] = []
         save_state(st, s)
-        print(again)
+        print(reload_actions(st))
         return
-    if name == 'D':
-        if kind == 'group' and i and i != 'index':
+    if name == 'x':
+        if kd == 'unc':
+            notes = tn.load(s['vault'])
+            keys = [k for k in (item_key(notes, *it) for it in cur_items(s, kind, i, line) if it[0] in ('block', 'note')) if k]
+            if not keys:
+                return
+            undo_snap(s['vault'])
+            ex = load_excl(s['vault'])
+            if s.get('view') == 'excl' or (s.get('view') == 'all' and all(k in ex for k in keys)):
+                ex -= set(keys)
+            else:
+                ex |= set(keys)
+            save_excl(s['vault'], ex)
+            s['sel'] = []
+            save_state(st, s)
+            print(again)
+        elif act == 'org' and kind == 'group' and i and i != 'index':
             import shlex
             py = 'python3 -I ' + shlex.quote(os.path.realpath(__file__))
             print(f'execute({py} dissolve {shlex.quote(st)} {i})+{again}')
         return
     if name == 'r':
-        if kind == 'block' and not s.get('split'):
+        if kind == 'block' and not s.get('split') and kd != 'dest':
             return start_naming(s, st, i, line, 'rename')
-        if kind == 'group' and i and i != 'index':
+        if kind == 'group' and act == 'org' and i and i != 'index':
             notes = tn.load(s['vault'])
             s['naming'] = {'id': i, 'k': 1, 'via': 'group', 'old': notes[i].title, 'default': notes[i].title}
             save_state(st, s)
             print(reload_actions(st) + '+change-query' + fzf_arg(notes[i].title))
         return
-    if name in ('m', 'a', 'd'):
-        if kd == 'dest' or s.get('split'):
+    if name == 'n':
+        if act == 'org' and kd == 'groups':
+            cur = (s.get('gstack') or ['index'])[-1]
+            s['naming'] = {'id': cur, 'k': 1, 'via': 'newgroup', 'old': '', 'default': ''}
+            save_state(st, s)
+            print(reload_actions(st))
+        return
+    if name in ('m', 'd', 'g'):
+        if act != 'org' or kd != 'groups':
             return
-        items = [it for it in cur_items(s, kind, i, line) if it[0] in ('block', 'note', 'group')]
+        items = [it for it in cur_items(s, kind, i, line) if it[0] in ('block', 'note', 'group') and it[1] != 'index']
         if not items:
             return
-        frm = (s.get('gstack') or [''])[-1] if kd == 'groups' else ''
-        if name == 'd':
-            if not frm:
+        frm = (s.get('gstack') or [''])[-1]
+        if name == 'g':
+            if not all(it[0] == 'group' for it in items):
                 return
-            s['result'] = {'op': 'remove', 'items': items, 'from': frm, 'group': '',
-                           'back': {k: s.get(k) for k in ('kind', 'gstack', 'mode', 'rng', 'view')}}
+            return open_dest(s, st, 'merge', items, frm)
+        if name == 'd':
+            items = [it for it in items if it[0] != 'group']
+            if not frm or not items:
+                return
+            s['result'] = {'op': 'remove', 'items': items, 'from': frm, 'group': '', 'groups': [], 'stay': True,
+                           'back': {k: s.get(k) for k in ('kind', 'gstack', 'mode', 'view')}}
             save_state(st, s)
             print('accept')
             return
-        return open_dest(s, st, 'move' if name == 'm' and frm else 'add', items, frm)
+        return open_dest(s, st, 'move', items, frm)
     # ---- Enter / → / ← / h / l
     if name == 'l':
         name = 'right'
@@ -1953,7 +2138,7 @@ def do_modal_key(s, st, name, kind, i, line):
         name = 'left'
     if kd == 'dest':
         d = s['dest']
-        if name == 'right' and kind == 'group':
+        if name == 'right' and kind == 'group' and i != 'index':
             d.setdefault('stack', []).append(i)
         elif name == 'left':
             if not d.get('stack'):
@@ -1966,22 +2151,54 @@ def do_modal_key(s, st, name, kind, i, line):
         save_state(st, s)
         print(reload_actions(st))
         return
-    if name == 'enter' and act == 'group' and kd == 'blocks' and not s.get('split'):
+    if kind == 'help':
+        return
+    if s.get('split'):
+        if name == 'left':
+            return go_back(s, st)
+        if name == 'enter' and kind == 'split':
+            print('accept')
+        return
+    if name == 'left':
+        if kd == 'groups':
+            return go_back(s, st)
+        return
+    if name == 'right':
+        if kind == 'group':
+            if kd != 'groups':
+                s['kind'] = 'groups'
+                s['gstack'] = []
+            s.setdefault('gstack', []).append(i)
+        elif kind == 'block' and kd == 'blocks' and act != 'org':
+            s['split'] = {'id': i, 'k': int(line)}
+        else:
+            return
+        s['sel'] = [] if kind == 'group' else s.get('sel', [])
+        save_state(st, s)
+        print(reload_actions(st))
+        return
+    if name != 'enter':
+        return
+    if act == 'group' or kd == 'unc':
         items = [it for it in cur_items(s, kind, i, line) if it[0] in ('block', 'note')]
         if not items:
             return
-        if len(items) == 1:
-            s['target'] = items[0]
-        s['kind'] = 'dest'
-        s['dest'] = {'op': 'classify', 'items': items, 'from': '', 'stack': [], 'review': True}
-        s['sel'] = []
-        acts = mode_actions(s, 'input')
+        return open_dest(s, st, 'classify', items, '', review=kd == 'unc')
+    notes = tn.load(s['vault'])
+    n = notes.get(i)
+    b = next((b for b in blocks_of(n) if b['k'] == int(line)), None) if n and kind == 'block' else None
+    if act == 'link' and b and not b['name']:
+        s['name'] = auto_name(n, b)
+        s['auto'] = True
+    if act in ('go', 'org') and b:
+        q = os.environ.get('FZF_QUERY', '')
+        p, _ = terms(q)
+        if p:
+            ln = next((k for k, l in b['lines'] if any(w.lower() in plain(l).lower() for w in p)), None)
+            s['jump'] = {'id': i, 'line': ln} if ln else None
+    if kind in ('block', 'note', 'group'):
         save_state(st, s)
-        print(acts + '+' + reload_actions(st))
-        return
-    if kind == 'help':
-        return
-    return do_block_key(s, st, name, kind, i, line)
+        print('accept')
 
 
 # ---------------------------------------------------------------- グループの整理（the-note-browse org）
@@ -2143,148 +2360,8 @@ def org_rename(v, i, title):
     return f'「{n.title}」を「{title}」に改名しました'
 
 
-TREE_HELP = [
-    '# グループの木。字下げ＝所属。:w で反映（直す前に .the-note-backups へ写しを取る）',
-    '# 移す＝行ごと字下げの位置を変える ／ 複数所属＝同じ行を別の親の下にも書く ／ 改名＝題を直す',
-    '# 新しい＝〔〕なしで題だけ書く ／ 行を全部消す＝解体（子と印は親へ） ／ 一番上は字下げなし ／ q で戻る',
-]
-
-
-def org_tree_dump(v):
-    notes = tn.load(v)
-    ch = children_map(notes)
-    out = list(TREE_HELP)
-    seen = set()
-
-    def walk(i, depth, path):
-        for c in sorted(ch.get(i, []), reverse=True):
-            g = notes.get(c)
-            if not g or not g.is_group or c in path or g.title in HIDDEN_GROUPS:
-                continue
-            out.append('  ' * depth + f'{g.title}  〔{c}〕')
-            if c not in seen:   # 中身は最初の所にだけ書く（同じグループの2回目は行だけ）
-                seen.add(c)
-                walk(c, depth + 1, path | {c})
-    walk('index', 0, {'index'})
-    return out
-
-
-def org_tree_parse(notes, text):
-    import re
-    ents, stack = [], []   # ents: (題, id|None, 親の行の添字|None)
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith('#'):
-            continue
-        ind = len(raw) - len(raw.lstrip(' \t'))
-        depth = len(raw[:ind].replace('\t', '  ')) // 2
-        body = raw.strip()
-        m = re.match(r'^(.*?)\s*〔(\d{14})〕$', body)
-        title, gid = (m.group(1).strip(), m.group(2)) if m else (body, None)
-        if gid and (gid not in notes or not notes[gid].is_group):
-            raise OrgError(f'知らないグループです: {title}')
-        if not title or any(c in title for c in '[]'):
-            raise OrgError(f'題が使えません: {body}')
-        while len(stack) > depth:
-            stack.pop()
-        if len(stack) < depth:
-            raise OrgError(f'字下げが深すぎます: {body}')
-        ents.append((title, gid, stack[-1] if stack else None))
-        stack.append(len(ents) - 1)
-    return ents
-
-
-def org_tree_apply(v, text, yes=False):
-    notes = tn.load(v)
-    ents = org_tree_parse(notes, text)
-    # 同一IDの複数所属は許すが、別IDの同名・既存名での新規作成は拒否する。
-    names, by_id = {}, {}
-    for title, gid, _ in ents:
-        key = gid or ('new:' + title)
-        if key in by_id and by_id[key] != title:
-            raise OrgError(f'同じIDの題が一致しません: {title}')
-        if title in names and names[title] != key:
-            raise OrgError(f'同じ名前のグループが既にあります: {title}')
-        if any(n.is_group and n.id != gid and n.title.strip() == title for n in notes.values()):
-            raise OrgError(f'同じ名前のグループが既にあります: {title}')
-        names[title], by_id[key] = key, title
-    shown = {e[1] for e in ents if e[1]}
-    missing = [i for i, n in notes.items() if n.is_group and i != 'index' and i not in shown and n.title not in HIDDEN_GROUPS]
-    if missing and not yes:
-        print('ASK ' + '、'.join(notes[i].title for i in missing))
-        return None
-    # 新しいグループ（同じ題は1つ）。作るのは後で、まず希望の親を集める
-    new_titles = []
-    for t, g, _ in ents:
-        if not g and t not in new_titles:
-            new_titles.append(t)
-    key = lambda e: e[1] or ('new:' + e[0])  # noqa: E731
-    want = {}
-    for t, g, par in ents:
-        k = g or 'new:' + t
-        want.setdefault(k, [])
-        pk = 'index' if par is None else key(ents[par])
-        if pk not in want[k]:
-            want[k].append(pk)
-    # 自分の下に入る（輪）を禁止
-    def up(k, seen):
-        for p in want.get(k, []):
-            if p == 'index':
-                continue
-            if p in seen:
-                return k
-            r = up(p, seen | {p})
-            if r:
-                return r
-        return None
-    for k in want:
-        if up(k, {k}):
-            name = notes[k].title if k in notes else k[4:]
-            raise OrgError(f'「{name}」が自分の中に入っています')
-    org_backup(v, notes.keys(), notes)
-    msgs = []
-    if missing:
-        for i in missing:
-            cur = tn.load(v)
-            if i in cur:
-                org_absorb(v, cur, i, [p for p in cur[i].parents if p in cur] or ['index'])
-        msgs.append(f'{len(missing)} 個を解体')
-    notes = tn.load(v)
-    ids = {}
-    for t in new_titles:
-        ids['new:' + t] = tn.create(v, notes, t, '', ['index'], {'type': 'group'})
-        notes = tn.load(v)
-    msgs.append(f'{len(new_titles)} 個を作成') if new_titles else None
-    ren = 0
-    for k, ps in want.items():
-        gid = ids.get(k, k)
-        n = notes.get(gid)
-        if not n:
-            continue
-        pids = [ids.get(p, p) for p in ps]
-        if sorted(pids) != sorted(p for p in n.parents if p in notes) or k in ids:
-            tn.set_parents(notes, n, pids, {})
-    tn.rebuild(v)
-    for t, g, _ in ents:
-        if g and g in notes and notes[g].title != t:
-            org_rename(v, g, t)
-            ren += 1
-    return '整理しました' + ('（' + '・'.join(m for m in msgs if m) + (f'・{ren} 個を改名' if ren else '') + '）' if (msgs or ren) else '')
-
-
 def do_org(a):
     v, op = a[0], a[1]
-    if op == 'tree-dump':
-        print('\n'.join(org_tree_dump(v)))
-        return
-    if op == 'tree-apply':
-        try:
-            msg = org_tree_apply(v, open(a[2], encoding='utf-8').read(), len(a) > 3 and a[3] == 'yes')
-        except OrgError as e:
-            print('ERR ' + str(e))
-            sys.exit(1)
-        if msg:
-            print('MSG ' + msg)
-        return
     ids = [x for x in (a[2] if len(a) > 2 else '').split(',') if x]
     try:
         if op == 'move':
@@ -2321,6 +2398,11 @@ def main():
         return undo_snap(a[1])
     if a and a[0] == 'undo':
         return print(undo_restore(a[1]))
+    if a and a[0] == 'autoname':
+        notes = tn.load(a[1])
+        n = notes.get(a[2])
+        b = next((b for b in blocks_of(n) if b['lo'] <= int(a[3]) - 1 < max(b['hi'], b['lo'] + 1)), None) if n else None
+        return print(auto_name(n, b) if b else '')
     if a and a[0] == 'confirm-off':
         return do_confirm_off(a[1], a[2])
     cmd, st = a[0], a[1]

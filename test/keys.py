@@ -49,27 +49,29 @@ keys('子の本文' + ESC, 1.8)        # Esc だけで即保存
 if not any('子の本文' in lines for _, lines in notes_by_title().values()):
     fail.append('Esc で即時保存されない')
 keys('gr新しい子' + CR)              # あとで題を付ける
-keys('gs', 1.2)                     # 探す画面（このノートから。S-Tab で全体）
-keys('\x1b[Z', 1.0)
+keys('gs', 1.2)                     # 探す画面（打つと全体から）
 keys('2026', 0.8)
 keys(CR, 0.8)                       # 日付ノートを開く
-keys('gl', 1.5)                     # ブロックへのリンク: S-Tab で全体 → Esc（一覧）→ o でノート内ブロック ON → / で入力 → 探して Enter → 名前を聞かれて、そのまま Enter（最初の文が名前）
-keys('\x1b[Z', 1.0)
+keys('gl', 1.5)                     # ブロックへのリンク: Esc（一覧）→ o で個別ノートの中も → / で入力 → 探して Enter（名前は自動で付く）
 keys(ESC, 1.8)                      # -Nu NONE の Vim は Esc の後 1 秒、続きのキーを待つ
 keys('o', 1.0)
 keys('/', 1.0)
 keys('子の本文', 1.5)
 keys(CR, 1.5)
-keys(CR, 1.5)
 keys(':w' + CR)
 keys('gg\t' + CR)                   # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                        # ⌫ で戻る
-keys('gz', 1.5)                     # グループの木（テキスト）。最後に1行足して :w で作る
-keys('Go分類X' + ESC, 2.0)
-keys(':w' + CR, 1.5)
-keys('o  分類Y' + ESC, 2.0)          # 字下げ＝分類X の下の小グループ
-keys(':w' + CR, 1.5)
-keys('q', 1.0)                      # q で、gz の画面から前のノートへ戻る
+keys('gz', 1.5)                     # グループ編集: Esc（一覧）→ n で新しいグループ（今の階層＝index の下）
+keys(ESC, 1.8)
+keys('n', 1.0)
+keys('分類X' + CR, 1.5)
+keys('/', 1.0)                      # 探して → で中へ → n で中に小グループ
+keys('分類X', 1.0)
+keys(ESC, 1.8)
+keys('l', 1.0)
+keys('n', 1.0)
+keys('分類Y' + CR, 1.5)
+keys('q', 1.0)                      # q で閉じる
 keys('gj', 1.0)                     # 今日のノートを入力状態で開く
 keys('末尾の追記', 2.5)             # 入力中の自動保存のあとで改行して続けても、行が消えない
 keys(CR + '二行目', 2.5)
@@ -95,7 +97,7 @@ try:
     if group[0:3] != ['---', 'type: group', '---'] or group[4:6] != ['up:', '[index](index.md)']:
         fail.append(f'gz で作ったグループ: {group}')
     yid, ygroup = n['分類Y']
-    if ygroup[4:6] != ['up:', f'[分類X]({gid}.md)']: fail.append(f'Ctrl+O で 分類Y が 分類X の下へ移る: {ygroup}')
+    if ygroup[4:6] != ['up:', f'[分類X]({gid}.md)']: fail.append(f'分類X の中で n: 分類Y は 分類X の下: {ygroup}')
     index = open(notes + '/index.md', encoding='utf-8').read()
     if f'[分類X]({gid}.md)' not in index: fail.append('index の下にグループがない')
     for name, (_, lines) in n.items():

@@ -130,11 +130,33 @@ def t_list_notes(a):
     return f'{len(rows)} 件\n' + '\n'.join(rows[:lim])
 
 
+def auto_names(v):
+    """gc・gl で自動で付けた名前（.the-note/auto-names.json・{"ID#key": "名前"}）。AI があとで付け直してよい"""
+    try:
+        with open(os.path.join(v, '.the-note', 'auto-names.json'), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def drop_auto_name(v, i, name):
+    d = auto_names(v)
+    key = f'{i}#{tn.anchor_key(tn.mark_label(name))}'
+    if key in d:
+        del d[key]
+        os.makedirs(os.path.join(v, '.the-note'), exist_ok=True)
+        tn.write_lines(os.path.join(v, '.the-note', 'auto-names.json'), [json.dumps(d, ensure_ascii=False)])
+
+
 def t_read_note(a):
     notes = load()
     n = need(notes, a['id'])
     new, why = n.new_part()
     tail = '' if n.is_group or is_ai_note(n) or not n.body else f'\n\n---- 処理の状態: {why or "処理済み"}（未処理 {len(new)} 行）'
+    auto = [name for k, name in auto_names(vault()).items() if k.split('#', 1)[0] == n.id]
+    if auto:
+        tail += '\n---- 自動の名前（本文から機械的に付けた仮の名前。rename_mark で付け直してよい）: ' + ' / '.join(auto)
     return f'ファイル: {n.id}.md\n\n' + '\n'.join(n.lines) + tail
 
 
@@ -685,6 +707,7 @@ def t_rename_mark(a):
                 direct = tn.LINK.fullmatch(n.lines[j].strip())
                 if direct and direct.group(2) == target.id and not direct.group(3):
                     dup_rows.add(j)
+        drop_auto_name(vault(), n.id, old)
         for x in notes.values():
             lines = [tn.LINK.sub(repl, l) for l in x.lines]
             if x.id == n.id:

@@ -1,6 +1,7 @@
 """MCP structure operations against temporary notes; no personal vault access."""
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -32,7 +33,11 @@ def run():
         m.t_set_mark_groups({'id': day, 'mark': '旧名', 'groups': [group]})
         assert f'({day}.md#旧名)' in read(group)
         assert f'[分類]({group}.md)' in read(day)
+        os.makedirs(p / '.the-note', exist_ok=True)
+        (p / '.the-note' / 'auto-names.json').write_text(json.dumps({f'{day}#旧名': '旧名'}), encoding='utf-8')
+        assert '自動の名前' in m.t_read_note({'id': day}) and '旧名' in m.t_read_note({'id': day}).split('自動の名前')[1]
         m.t_rename_mark({'id': day, 'mark': '旧名', 'title': '新名'})
+        assert '自動の名前' not in m.t_read_note({'id': day}), '付け直したら自動の名前から外す'
         assert f'({day}.md#新名)' in read(group)
         assert f'({day}.md#新名)' in read(child)
         assert '### 新名' in read(day)

@@ -1129,7 +1129,6 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> <C-t>     a<C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-t>     <C-r>=strftime('%H:%M ')<CR>
   inoremap <buffer>         <C-d>     <C-r>=strftime('%Y-%m-%d')<CR>
-  nnoremap <buffer><silent> gw        :call the_note#write_at_end()<CR>
   " ノート操作は g で統一（Leader キーは使わない）。
   nnoremap <buffer><silent> gn :call the_note#new_note()<CR>
   xnoremap <buffer><silent> gn :<C-u>call the_note#new_from_selection()<CR>
@@ -1137,14 +1136,14 @@ function! the_note#setup() abort
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
   nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
-  " g- / Ctrl+J: ノートの最後に --- を入れて書き始める。入力中 Ctrl+L: 押した行の下で分ける
-  nnoremap <buffer><silent> g- :call the_note#divider_end()<CR>
+  " gw / Ctrl+J: ノートの最後に --- を入れて書き始める（g- は廃止。g- は文字を小さく）。入力中 Ctrl+L: 押した行の下で分ける
+  nnoremap <buffer><silent> gw :call the_note#divider_end()<CR>
   nnoremap <buffer><silent> <C-j> :call the_note#divider_end()<CR>
   inoremap <buffer><silent> <C-j> <Cmd>call the_note#divider_end()<CR>
   inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
   nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
   nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
-  nnoremap <buffer><silent> gz :call the_note#groups()<CR>
+  nnoremap <buffer><silent> gz :call the_note#blocks('org')<CR>
   nnoremap <buffer><silent> gu :call the_note#go_up()<CR>
   nnoremap <buffer><silent> gx :call the_note#squeeze_blanks()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
@@ -1202,9 +1201,9 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['g- / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', 'ブロックを探してグループに入れる（S-Tab で未分類だけ）'], ['gz', 'グループの整理（作る・移す・統合・解体・改名）'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['gw / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルのあるブロックに名前を付ける・変える'], ['gc', '今のページのブロックをグループに入れる（打つと全体から・Space で複数・v で未分類）'], ['gz', 'グループ編集（m 移す・g 統合・n 新規・r 改名・x 解体・c チェック・d 外す）'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → 中へ（選んだ行の上に --- を入れて分ける） ／ ← 戻る ／ Ctrl+R 名前 ／ Tab このノート → 全体 → グループ → ノート ／ Ctrl+O ノート内ブロック ON ⇔ OFF ／ Ctrl+T 続けて ⇔ 1回で（gs・gl・gc 共通。覚えておく）']]],
-        \ ['編集・表示', [['gw', '本文末尾から書く'], ['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
+        \ ['編集・表示', [['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
         \ ]
   let l:out = []
@@ -2515,7 +2514,8 @@ endfunction
 
 " バックリンクに出す、名前の無いブロックの代表の文（リンクは表示名だけ・長ければ切る）
 function! s:rep_label(body, k) abort
-  let l:t = trim(substitute(substitute(s:rep_line(a:body, a:k), s:link_pat, '\1', 'g'), '[][]', '', 'g'))
+  let l:t = substitute(s:rep_line(a:body, a:k), '!\[[^]]*\]([^)]*)', '', 'g')
+  let l:t = trim(substitute(substitute(l:t, s:link_pat, '\1', 'g'), '[][]', '', 'g'))
   return strchars(l:t) > 60 ? strcharpart(l:t, 0, 60) . '…' : l:t
 endfunction
 
@@ -2606,17 +2606,57 @@ function! s:block_name(id, k, ask) abort
       echohl WarningMsg | echo '名前を変えられませんでした（同じ名前のブロックがあるかもしれません）' | echohl None
       return l:t
     endif
+    call s:auto_set(a:id, l:t, 0)
     return l:to
   endif
-  let l:to = s:ask_new_name(s:rep_line(l:lines, a:k - 1))
+  let l:to = s:ask_new_name(s:auto_name(a:id, a:k))
   return l:to ==# '' ? '' : s:put_mark(a:id, a:k, l:to)
 endfunction
 
 " 名前のないブロック（最初の行 a:line）の名前を聞く。そのまま Enter なら最初の文。Esc なら ''
-function! s:ask_new_name(line) abort
-  let l:to = s:ask_name('名前（そのまま Enter で「' . s:default_name(a:line) . '」）: ')
+function! s:ask_new_name(def) abort
+  let l:to = s:ask_name('名前（そのまま Enter で「' . a:def . '」）: ')
   if l:to is v:none | return '' | endif
-  return l:to ==# '' ? s:default_name(a:line) : l:to
+  return l:to ==# '' ? a:def : l:to
+endfunction
+
+" 自動の名前: 本文の先頭から 40 文字（リンク・URL・画像・改行は数えない。最後の「。」「、」まで）。中身は bin/the-note-browse
+function! s:auto_name(id, flnum) abort
+  if a:id ==# expand('%:t:r') | silent! update | endif
+  return trim(system('python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' autoname '
+        \ . shellescape(s:dir()) . ' ' . a:id . ' ' . a:flnum))
+endfunction
+
+function! the_note#auto_name(id, flnum) abort
+  return s:auto_name(a:id, a:flnum)
+endfunction
+
+" 自動で付けた名前の記録（.the-note/auto-names.json。{"ID#key": "名前"}）。AI があとで付け直してよい印。本文には書かない
+function! s:auto_file() abort
+  return s:dir() . '/.the-note/auto-names.json'
+endfunction
+
+function! s:auto_names() abort
+  try
+    let l:d = json_decode(join(readfile(s:auto_file()), ''))
+    return type(l:d) == v:t_dict ? l:d : {}
+  catch
+    return {}
+  endtry
+endfunction
+
+function! s:auto_set(id, name, on) abort
+  let l:d = s:auto_names()
+  let l:key = a:id . '#' . s:anchor_key(a:name)
+  if a:on
+    let l:d[l:key] = a:name
+  elseif has_key(l:d, l:key)
+    call remove(l:d, l:key)
+  else
+    return
+  endif
+  call mkdir(fnamemodify(s:auto_file(), ':h'), 'p')
+  call writefile([json_encode(l:d)], s:auto_file())
 endfunction
 
 " ブロックを分ける: k 行目（ファイルの行）の上に --- を入れる。分けたあとのブロックの最初の行を返す（できなければ 0）
@@ -2648,17 +2688,9 @@ function! the_note#blocks(act, ...) abort
         \ 'self': s:is_note(expand('%:p')) ? expand('%:t:r') : ''}
   if a:0 && !empty(a:1)
     let l:ctx.state = a:1
-  elseif a:act ==# 'group'
-    " gc: カーソルのブロックの分類先から（入力）。ブロックが無ければ未分類の一覧（一覧）
-    let l:k = -1
-    if l:ctx.self !=# ''
-      let [l:top, l:h, l:first] = s:block_at(s:lines(), line('.') - 1)
-      let l:k = l:h >= 0 ? l:h : l:first
-    endif
-    let l:ctx.state = l:k >= 0
-          \ ? {'kind': 'dest', 'mode': 'input', 'dest': {'op': 'classify', 'items': [['block', l:ctx.self, l:k + 1 + s:yoff()]], 'from': '', 'stack': []},
-          \    'target': ['block', l:ctx.self, l:k + 1 + s:yoff()]}
-          \ : {'kind': 'blocks', 'mode': 'list', 'view': 'unc'}
+  elseif a:act ==# 'org'
+    " gz: グループ編集（index の直下から。入力の状態）
+    let l:ctx.state = {'kind': 'groups', 'gstack': [], 'mode': 'input'}
   endif
   if a:0 > 1 | call extend(l:ctx, a:2) | endif
   call the_note#browse#start('blocks', s:dir(), '', 0, 0, l:ctx)
@@ -2766,11 +2798,17 @@ function! s:blocks_done(ctx, rows) abort
   let l:name = get(l:st, 'name', '')
   let l:st.naming = v:null
   let l:st.name = ''
+  let l:auto = get(l:st, 'auto', 0)
+  let l:jump = get(l:st, 'jump', v:null)
+  let l:st.auto = 0
+  let l:st.jump = v:null
   if type(l:nm) == v:t_dict && get(l:nm, 'via', '') ==# 'rename'
     if l:kind ==# 'block' && bufnr('%') == a:ctx.buf && l:name !=# ''
       if l:nm.old !=# ''
         if !s:rename_mark(l:id, l:k, l:name)
           echohl WarningMsg | echo '名前を変えられませんでした（同じ名前のブロックがあるかもしれません）' | echohl None
+        else
+          call s:auto_set(l:id, l:nm.old, 0)
         endif
       else
         call s:put_mark(l:id, l:k, l:name)
@@ -2788,10 +2826,11 @@ function! s:blocks_done(ctx, rows) abort
     call timer_start(10, {-> the_note#blocks(l:act, l:st, l:more)})
     return
   endif
-  if l:act ==# 'go'
+  if l:act ==# 'go' || l:act ==# 'org'
     call s:open(l:id, '', l:kind ==# 'block')
     if l:kind ==# 'block'
-      call cursor(max([1, min([l:k - s:yoff(), line('$')])]), 1)
+      let l:to = type(l:jump) == v:t_dict && get(l:jump, 'id', '') ==# l:id ? l:jump.line : l:k
+      call cursor(max([1, min([l:to - s:yoff(), line('$')])]), 1)
       normal! zz
     endif
     call s:again(l:act, l:st, l:more)
@@ -2848,7 +2887,7 @@ function! s:blocks_done(ctx, rows) abort
     let l:line = get(s:read(l:id), l:k - 1, '')
     let l:t = s:mark_text(l:line)
     let l:new = l:t ==# ''
-    if l:new | let l:t = l:name !=# '' ? l:name : s:ask_new_name(s:rep_line(s:read(l:id), l:k - 1)) | endif
+    if l:new | let l:t = l:name !=# '' ? l:name : s:ask_new_name(s:auto_name(l:id, l:k)) | endif
     if l:t ==# '' | return | endif
     let l:st.focus = {'id': l:id, 'line': l:k}
     call the_note#browse#start('groupadd', s:dir(), '*', 0, 0,
@@ -2858,6 +2897,7 @@ function! s:blocks_done(ctx, rows) abort
   let l:t = l:name !=# '' && s:mark_text(get(s:read(l:id), l:k - 1, '')) ==# ''
         \ ? s:put_mark(l:id, l:k, l:name) : s:block_name(l:id, l:k, 0)
   if l:t ==# '' | return | endif
+  if l:auto && l:name !=# '' | call s:auto_set(l:id, l:t, 1) | endif
   if get(a:ctx, 'visual', 0)
     let l:ln = s:sel.lnum + (s:shift.n > 0 && s:shift.at <= s:sel.lnum ? s:shift.n : 0)
     let l:line = s:gl(l:ln)
@@ -2882,16 +2922,20 @@ function! s:apply_result(ctx, res) abort
   call system('python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' undo-snap ' . shellescape(s:dir()))
   let l:op = a:res.op
   let l:from = get(a:res, 'from', '')
-  let l:g = get(a:res, 'group', '')
+  let l:gs = copy(get(a:res, 'groups', []))
+  if get(a:res, 'group', '') !=# '' | call add(l:gs, a:res.group) | endif
   try
-    if !empty(get(a:res, 'new', {}))
-      let l:g = s:create(a:res.new.name, a:res.new.parent ==# '' ? 'index' : a:res.new.parent, 1)
+    if type(get(a:res, 'new', v:null)) == v:t_dict && !empty(a:res.new)
+      call add(l:gs, s:create(a:res.new.name, a:res.new.parent ==# '' ? 'index' : a:res.new.parent, 1))
     endif
   catch
     echohl ErrorMsg | echo v:exception | echohl None
     return
   endtry
-  if l:op !=# 'remove' && (l:g ==# '' || !s:is_group(l:g) || l:g ==# 'index') | return | endif
+  call filter(l:gs, 'v:val !=# "" && v:val !=# "index" && s:is_group(v:val)')
+  if l:op !=# 'remove' && empty(l:gs) | return | endif
+  let l:g = get(l:gs, 0, '')
+  let l:auto = get(a:res, 'auto', [])
   let l:keys = {}
   let l:done = {}
   let l:n = 0
@@ -2903,43 +2947,50 @@ function! s:apply_result(ctx, res) abort
       let l:t = s:mark_text(l:line)
       if l:t ==# ''
         if l:op ==# 'remove' | continue | endif
-        let l:t = s:put_mark(l:id, l:k, get(get(a:res, 'names', {}), l:id . ':' . l:k, s:default_name(s:rep_line(s:read(l:id), l:k - 1))))
+        let l:nk = l:id . ':' . l:k
+        let l:t = s:put_mark(l:id, l:k, get(get(a:res, 'names', {}), l:nk, s:auto_name(l:id, l:k)))
         if l:t ==# '' | continue | endif
+        call s:auto_set(l:id, l:t, 1)
       endif
       if l:op ==# 'move' || l:op ==# 'remove'
         call s:unlist_mark(l:from, l:id, s:anchor_key(s:anchor(l:t)))
       endif
-      if l:op !=# 'remove' | call s:list_mark(l:g, l:id, l:t) | endif
+      if l:op !=# 'remove'
+        for l:x in l:gs | call s:list_mark(l:x, l:id, l:t) | endfor
+      endif
       let l:keys[l:id] = get(l:keys, l:id, []) + [s:anchor_key(l:t)]
-      let l:done[l:id . '#' . s:anchor_key(l:t)] = l:op ==# 'remove' ? '' : s:title(l:g)
+      let l:done[l:id . '#' . s:anchor_key(l:t)] = l:op ==# 'remove' ? '' : join(map(copy(l:gs), 's:title(v:val)'), '・')
     else
-      if l:kind ==# 'group' && (l:id ==# l:g || index(s:descendants(l:id), l:g) >= 0) | continue | endif
-      call s:reparent(l:id, l:from, l:g, l:op)
-      let l:done[l:id] = l:op ==# 'remove' ? '' : s:title(l:g)
+      let l:first = 1
+      for l:x in l:gs
+        if l:kind ==# 'group' && (l:id ==# l:x || index(s:descendants(l:id), l:x) >= 0) | continue | endif
+        call s:reparent(l:id, l:from, l:x, l:first ? l:op : 'add')
+        let l:first = 0
+      endfor
+      if l:op ==# 'remove' | call s:reparent(l:id, l:from, '', 'remove') | endif
+      let l:done[l:id] = l:op ==# 'remove' ? '' : join(map(copy(l:gs), 's:title(v:val)'), '・')
     endif
     let l:n += 1
   endfor
   for [l:id, l:ks] in items(l:keys)
     call s:update_marks(l:id, l:ks)
   endfor
-  for l:x in filter([l:from, l:g], 'v:val !=# "" && v:val !=# "index"')
+  for l:x in uniq(sort(filter([l:from] + l:gs, 'v:val !=# "" && v:val !=# "index"')))
     call s:update(l:x)
   endfor
   let l:verb = {'classify': 'に入れました', 'add': 'に追加しました', 'move': 'に移しました', 'remove': 'から外しました'}[l:op]
-  echo l:n . ' 件を ' . s:title(l:op ==# 'remove' ? l:from : l:g) . ' ' . l:verb . '（一覧の u で取り消し）'
+  echo l:n . ' 件を ' . (l:op ==# 'remove' ? s:title(l:from) : join(map(copy(l:gs), 's:title(v:val)'), '・')) . ' ' . l:verb . '（一覧の u で取り消し）'
   " 戻る所: m / a / d は元の画面、未分類から分類したら未分類へ（分類したものは閉じるまで「→ グループ」で残す）
+  " 戻る所: gz の m / d と、未分類から分類したら元の画面（未分類は、分類したものを閉じるまで「→ グループ」で残す）。
+  " gc の一覧から分類したら、続ける設定（t）なら一覧へ・そうでなければ閉じる
   let l:back = get(a:res, 'back', v:null)
+  if !get(a:res, 'stay', 0) && !s:cont() | return | endif
   if type(l:back) == v:t_dict
     call extend(l:st, filter(copy(l:back), 'v:key !=# "q"'))
     let l:st.query = get(l:back, 'q', '')
-  elseif get(a:res, 'review', 0)
-    call extend(l:st, {'kind': 'blocks', 'mode': 'list', 'done': extend(get(l:st, 'done', {}), filter(l:done, 'v:val !=# ""'))})
-  elseif !s:cont()
-    return
-  else
-    let l:st.kind = 'dest'
-    let l:st.mode = 'input'
-    let l:st.dest = {'op': 'classify', 'items': [get(l:st, 'target', a:res.items[0])], 'from': '', 'stack': []}
+  endif
+  if get(a:res, 'review', 0)
+    let l:st.done = extend(get(l:st, 'done', {}), filter(l:done, 'v:val !=# ""'))
   endif
   let l:st.focus_on = v:true
   call timer_start(10, {-> the_note#blocks(a:ctx.act, l:st, {'visual': get(a:ctx, 'visual', 0)})})
@@ -3227,72 +3278,11 @@ function! s:list_mark(group, id, text) abort
 endfunction
 
 
-" ---------------------------------------------------------------- グループの整理（gz）
-" 画面（→中へ ←上へ・文字で全体検索・Ctrl+Space で複数）で選んだグループに、操作を選ぶ。
-" 中身は bin/the-note-browse org（直す前に .the-note-backups へ写しを取る）
-
+" ---------------------------------------------------------------- グループ編集（gz）
+" gs と同じ画面で、グループだけを階層で（→ 中へ・← 上へ）。m 移す・g 統合・n 新規・r 改名・x 解体・c チェック・d 外す。
+" 中身は bin/the-note-browse（直す前に取り消し用の写しを取る。一覧の u）。テキストの木は 2026-12-13 に廃止
 function! the_note#groups() abort
-  call s:autosave()
-  silent! wall
-  let l:dir = s:dir()
-  let l:bin = 'python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' org ' . shellescape(l:dir) . ' '
-  let l:text = systemlist(l:bin . 'tree-dump')
-  silent! execute 'edit ' . fnameescape('the-note-groups')
-  setlocal buftype=acwrite bufhidden=wipe noswapfile nobuflisted filetype=thenotegroups
-  setlocal expandtab shiftwidth=2 softtabstop=2 nowrap
-  let b:the_note_dir = l:dir
-  silent %delete _
-  call setline(1, l:text)
-  setlocal nomodified
-  syntax match Comment /^#.*/
-  syntax match Ignore /〔\d\{14}〕/
-  augroup the_note_groups
-    autocmd! * <buffer>
-    autocmd BufWriteCmd <buffer> call s:groups_write()
-  augroup END
-  nnoremap <buffer><silent> <BS> :call <SID>groups_close()<CR>
-  nnoremap <buffer><silent> q :call <SID>groups_close()<CR>
-  call cursor(4, 1)
-endfunction
-
-" 戻る（q / ⌫）: 直したままなら確認してから、前のノートへ
-function! s:groups_close() abort
-  if &modified && input('反映していない変更があります。捨てて戻る？ y で戻る: ') !=# 'y'
-    redraw | return
-  endif
-  redraw
-  setlocal nomodified
-  if bufexists(0) && bufnr('#') > 0 && buflisted(bufnr('#')) | buffer # | else | enew | endif
-endfunction
-
-function! s:groups_write() abort
-  let l:bin = 'python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' org ' . shellescape(b:the_note_dir) . ' '
-  let l:tmp = tempname()
-  call writefile(getline(1, '$'), l:tmp)
-  let l:out = systemlist(l:bin . 'tree-apply ' . shellescape(l:tmp))
-  let l:ask = filter(copy(l:out), 'v:val =~# "^ASK "')
-  if !empty(l:ask)
-    if input('消えたグループを解体する？（子と印は親へ）: ' . l:ask[0][4:] . '  y で実行: ') ==# 'y'
-      let l:out = systemlist(l:bin . 'tree-apply ' . shellescape(l:tmp) . ' yes')
-    else
-      redraw | echo '反映しませんでした' | call delete(l:tmp) | return
-    endif
-    redraw
-  endif
-  call delete(l:tmp)
-  let l:err = filter(copy(l:out), 'v:val =~# "^ERR "')
-  if !empty(l:err)
-    echohl ErrorMsg | echo l:err[0][4:] | echohl None
-    return
-  endif
-  let l:msg = filter(copy(l:out), 'v:val =~# "^MSG "')
-  let l:pos = line('.')
-  silent %delete _
-  call setline(1, systemlist(l:bin . 'tree-dump'))
-  call cursor(min([l:pos, line('$')]), 1)
-  setlocal nomodified
-  silent! checktime
-  echo empty(l:msg) ? '失敗しました: ' . join(l:out, ' ') : l:msg[0][4:]
+  call the_note#blocks('org')
 endfunction
 
 let s:root_dir = expand('<sfile>:p:h:h')
