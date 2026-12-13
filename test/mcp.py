@@ -32,7 +32,7 @@ def run():
         m.tn.rebuild(temp)
         m.t_set_mark_groups({'id': day, 'mark': '旧名', 'groups': [group]})
         assert f'({day}.md#旧名)' in read(group)
-        assert f'[分類]({group}.md)' in read(day)
+        assert f'[中間/分類]({group}.md)' in read(day)
         os.makedirs(p / '.the-note', exist_ok=True)
         (p / '.the-note' / 'auto-names.json').write_text(json.dumps({f'{day}#旧名': '旧名'}), encoding='utf-8')
         assert '自動の名前' in m.t_read_note({'id': day}) and '旧名' in m.t_read_note({'id': day}).split('自動の名前')[1]
@@ -45,7 +45,7 @@ def run():
         assert f'[{"新名"}]({day}.md#新名)' in read(child)
         assert f'({child}.md)' in read(day)
         m.t_rename_note({'id': group, 'title': '分類改名'})
-        assert f'[分類改名]({group}.md)' in read(day)
+        assert f'[中間/分類改名]({group}.md)' in read(day)
         try:
             m.t_set_parents({'id': middle, 'parents': [group]})
         except ValueError:
@@ -68,6 +68,7 @@ def run():
         assert not (p / (middle + '.md')).exists()
         assert '[index](index.md)' in read(group)
         assert f'({group}.md)' in read('index')
+        assert f'[分類改名]({group}.md)' in read(day)
         assert f'({day}.md#新名)' in read(group)
         assert list((p / '.the-note-backups').glob('*/' + middle + '.md'))
         m.t_set_mark_groups({'id': day, 'mark': '新名', 'groups': []})

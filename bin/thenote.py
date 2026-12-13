@@ -6,13 +6,20 @@ import re
 import sys
 
 LINK = re.compile(r'\[([^\]]*)\]\((\d{14}|index)\.md(?:#([^)]*))?\)')
-HEAD = re.compile(r'^(context|from|group|up|backlinks):\s*$')
-HEAD_G = re.compile(r'^(context|from|up|backlinks):\s*$')      # グループの group: は子の一覧
+TASK_BOX = re.compile(r'^\s*[-*+]\s+\[([ xX])\]\s+')
+
+
+def member_link(line):
+    return LINK.fullmatch(re.sub(r'^\s*[-*+]\s+(?:\[[ xX]\]\s+)?', '', line.strip()))
+
+
+HEAD = re.compile(r'^(context|from|group|up|parent|refparent|refgroup|backlinks):\s*$')
+HEAD_G = re.compile(r'^(context|from|up|parent|refparent|refgroup|backlinks):\s*$')      # グループの group: は子の一覧
 TAIL = re.compile(r'^(down|group|note):\s*$')
 MARK = re.compile(r'^###\s+(\S.*?)\s*$')
 
 
-META = re.compile(r'^(context|from|up|group|down|backlinks):\s*$')
+META = re.compile(r'^(context|from|up|parent|refparent|refgroup|group|down|backlinks):\s*$')
 
 
 def in_meta(lines, k):
@@ -69,7 +76,12 @@ def is_group_lines(lines):
     n = yaml_len(lines)
     if n and any(l.strip() == 'type: group' for l in lines[1:n - 1]):
         return True
-    return any(l == '# index' for l in lines[n:n + 4])
+    first = next((i for i in range(n, len(lines)) if lines[i].strip()), n)
+    head = first + 1
+    while head < len(lines) and not lines[head].strip():
+        head += 1
+    return (first < len(lines) and lines[first] == '# index') or (
+        head < len(lines) and re.fullmatch(r'parent:\s*', lines[head]) is not None)
 
 
 def head_range(lines):
@@ -79,7 +91,8 @@ def head_range(lines):
     while i < len(lines):
         if pat.match(lines[i]):
             j = i
-            while j + 1 < len(lines) and lines[j + 1].strip() and not re.match(r'^(down|note):\s*$', lines[j + 1]):
+            tail = r'^(down|group|note):\s*$' if is_group_lines(lines) else r'^(down|note):\s*$'
+            while j + 1 < len(lines) and lines[j + 1].strip() and not re.match(tail, lines[j + 1]):
                 j += 1
             return i, j
         if lines[i].strip() and not lines[i].startswith('# '):
@@ -188,24 +201,28 @@ class Note:
         # 親の見出し
         self.parents = []
         self.anchors = {}
-        i = self.ylen
-        while i < len(self.lines) and (self.lines[i].startswith('# ') or self.lines[i] == '#' or not self.lines[i].strip()):
-            i += 1
         self.head = (0, 0)
         self.back_at = None
-        if i < len(self.lines) and (HEAD_G if is_group_lines(self.lines) else HEAD).match(self.lines[i]):
-            j = i
-            while j + 1 < len(self.lines) and self.lines[j + 1].strip() and not re.match(r'^(down|note):\s*$', self.lines[j + 1]):
-                j += 1
-            # backlinks: から先はバックリンク（親ではない）
-            ups = self.lines[i:j + 1]
-            self.back_at = next((k for k, l in enumerate(ups) if l == 'backlinks:'), None)
-            if self.back_at is not None:
-                ups = ups[:self.back_at]
-            self.parents = [m.group(2) for l in ups for m in LINK.finditer(l)]
-            self.anchors = {m.group(2): (m.group(1), m.group(3)) for l in ups
-                            for m in LINK.finditer(l) if m.group(3)}
-            self.head = (i, j + 1)
+        self.sections = {}
+        r = head_range(self.lines)
+        if r:
+            start, end = r
+            self.head = (start, end + 1)
+            section = ''
+            for k, line in enumerate(self.lines[start:end + 1]):
+                if HEAD.fullmatch(line):
+                    section = line.strip()[:-1]
+                    self.sections.setdefault(section, [])
+                    if section == 'backlinks':
+                        self.back_at = k
+                else:
+                    self.sections.setdefault(section, []).extend(LINK.finditer(line))
+            parent_sections = ('context', 'from', 'group', 'up', 'parent')
+            if self.is_group and 'parent' in self.sections:
+                parent_sections = ('parent',)
+            links = [m for name, entries in self.sections.items() if name in parent_sections for m in entries]
+            self.parents = [m.group(2) for m in links]
+            self.anchors = {m.group(2): (m.group(1), m.group(3)) for m in links if m.group(3)}
         # 本文（YAML・題・親・down を除く）
         end = tail_start(self.lines)
         self.body = strip_meta([l for k, l in enumerate(self.lines[:end])
@@ -218,7 +235,7 @@ class Note:
 
     @property
     def is_group(self):
-        return self.id == 'index' or self.yaml.get('type') == 'group'
+        return self.id == 'index' or is_group_lines(self.lines)
 
     @property
     def is_ai(self):
@@ -332,7 +349,15 @@ def create(v, notes, title, body, parents, yaml):
 
 
 def set_parents(notes, n, parents, anchors=None):
-    head = head_lines(notes, [p for p in parents if p in notes and p != n.id], n.anchors if anchors is None else anchors)
+    parents = [p for p in parents if p in notes and p != n.id]
+    if n.is_group and 'parent' in n.sections:
+        official = next((p for p in parents if notes[p].is_group), 'index')
+        head = ['parent:', link(notes, official)]
+    else:
+        head = head_lines(notes, parents, n.anchors if anchors is None else anchors)
+    for name in ('refparent', 'refgroup'):
+        if name in n.sections:
+            head += [f'{name}:', *(m.group() for m in n.sections[name])]
     lines = list(n.lines)
     if n.head != (0, 0):
         keep = lines[n.head[0] + n.back_at:n.head[1]] if n.back_at is not None else []
@@ -376,7 +401,7 @@ def migrate_group_heads(v):
         p = os.path.join(v, f)
         with open(p, encoding='utf-8') as fh:
             lines = fh.read().split('\n')
-        if not is_group_lines(lines) or any(re.match(r'^note:\s*$', l) for l in lines):
+        if not is_group_lines(lines) or any(re.match(r'^(parent|note):\s*$', l) for l in lines):
             continue
         i = yaml_len(lines)
         while i < len(lines) and (lines[i].startswith('# ') or not lines[i].strip()):

@@ -107,6 +107,7 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ 'view': 'unc', 'sel': [], 'split': v:null, 'focus': v:null, 'focus_on': v:true, 'stack': []},
         \ get(a:ctx, 'state', {}))
   call extend(l:s, {'vault': a:vault, 'special': 'blocks', 'act': a:ctx.act, 'self': get(a:ctx, 'self', ''), 'cur': get(a:ctx, 'flnum', 0)})
+  let l:s.compact = a:ctx.act ==# 'go'
   call writefile([json_encode(l:s)], a:st)
   let l:py = s:py() . ' '
   let l:q = shellescape(a:st)
@@ -127,6 +128,11 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
         \ '--bind=change:' . l:list,
         \ '--bind=load:transform(' . l:py . 'focus ' . l:q . ')',
         \ '--bind=j:down', '--bind=k:up']
+  if l:s.compact
+    call filter(l:opts, 'v:val !=# "--gap" && v:val !~# "^--\%(preview-window\|color\)="')
+    call extend(l:opts, ['--pointer=›', '--highlight-line', '--info=inline-right',
+          \ '--preview-window=right:38%:wrap:+{3}/2', '--color=header:dim,info:dim,separator:dim,pointer:cyan'])
+  endif
   for l:k in ['enter', 'right', 'left', 'esc', 'bspace'] + filter(copy(l:letters), 'v:val !~# "^[jk]$"')
     call add(l:opts, '--bind=' . l:k . ':' . l:Key(l:k))
   endfor

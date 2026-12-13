@@ -334,12 +334,15 @@ def is_journal(n):
 
 def group_check(n):
     """チェック付きグループ（隠れた YAML に check: on）"""
-    return n.is_group and n.yaml.get('check', '') in ('on', '1', 'true')
+    return n.is_group and n.yaml.get('check', '') in ('on', '1', 'true', 'markdown')
 
 
 def checked_of(n):
     """チェック済みの印: グループの YAML checked: に JSON で持つ。ブロックそのものにはチェックを書かない。
     キーは 'ノートID#ブロックのキー'（ノートそのものなら 'ノートID'）"""
+    if n.yaml.get('check') == 'markdown':
+        return {task_key(link) for line in tn.down_lines(n.lines)
+                if (box := tn.TASK_BOX.match(line)) and box[1].lower() == 'x' and (link := tn.member_link(line))}
     try:
         v = json.loads(n.yaml.get('checked', '[]'))
         return set(v) if isinstance(v, list) else set()
@@ -364,6 +367,68 @@ def save_check(n, on=None, checked=None):
     n.set_yaml(up)
 
 
+def task_key(link):
+    return f'{link[2]}#{tn.anchor_key(link[3])}' if link[3] else link[2]
+
+
+def group_task_rows(notes, group):
+    end = tn._back_at(group.lines)
+    start = tn._down_at(group.lines, end)
+    if start is None:
+        return
+    section = None
+    for pos in range(start, end):
+        line = group.lines[pos]
+        header = re.fullmatch(r'([a-z]+):\s*', line)
+        if header:
+            section = header[1]
+            continue
+        link = tn.member_link(line)
+        if section in ('note', 'down') and link and link[2] in notes and not notes[link[2]].is_group:
+            yield pos, link, tn.TASK_BOX.match(line)
+
+
+def go_check(vault, group, key, confirmed=False):
+    notes = tn.load(vault)
+    note = notes.get(group)
+    if not note or not note.is_group or group == 'index':
+        return 'unavailable'
+    lines = list(note.lines)
+    rows = list(group_task_rows(notes, note))
+    enabled = note.yaml.get('check') == 'markdown' or any(box for _, _, box in rows)
+    if key:
+        for pos, link, box in rows:
+            if box and task_key(link) == key:
+                mark = ' ' if box[1].lower() == 'x' else 'x'
+                lines[pos] = lines[pos][:box.start(1)] + mark + lines[pos][box.end(1):]
+    else:
+        if confirmed and not enabled:
+            return 'unavailable'
+        if enabled and not confirmed and any(box and box[1].lower() == 'x' for _, _, box in rows):
+            return 'confirm'
+        checked = checked_of(note)
+        for pos, link, box in rows:
+            indent = re.match(r'^\s*', lines[pos])[0]
+            if enabled and box:
+                lines[pos] = indent + lines[pos][box.end():]
+            elif not enabled:
+                mark = 'x' if task_key(link) in checked else ' '
+                lines[pos] = f'{indent}- [{mark}] {link[0]}'
+        metadata = [line for line in lines[1:note.ylen - 1]
+                    if not re.match(r'^\s*(check|checked):', line)] if note.ylen else []
+        if not enabled:
+            # Markdown rows own the check state. The flag also covers an empty task group.
+            metadata.append('check: markdown')
+        lines = (['---', *metadata, '---'] if metadata else []) + lines[note.ylen:]
+    if lines != note.lines:
+        snapshot = undo_snap(vault)
+        try:
+            tn.write_lines(note.path, lines)
+        finally:
+            undo_seal(vault, os.path.basename(snapshot))
+    return 'ok'
+
+
 def do_check(st, kind, i, line, pos):
     """Ctrl+X。グループの行ならチェック機能の ON/OFF（チェックの履歴があれば y の確認）。
     チェック付きグループの中なら、選んでいる行のチェックの入り切り。fzf の transform が出力の動作を実行する"""
@@ -376,6 +441,8 @@ def do_check(st, kind, i, line, pos):
     again = reload_actions(st, keep=False) + (f'+pos({pos})' if pos else '')
     if kind == 'group' and i in notes and i != 'index':
         g = notes[i]
+        if g.yaml.get('check') == 'markdown':
+            return
         if group_check(g) and checked_of(g):
             import shlex
             py = 'python3 -I ' + shlex.quote(os.path.realpath(__file__))
@@ -387,9 +454,12 @@ def do_check(st, kind, i, line, pos):
         key = check_key(notes, i, line, kind)
         if not key:
             return
-        done = checked_of(cur)
-        done.symmetric_difference_update({key})
-        save_check(cur, checked=done)
+        if cur.yaml.get('check') == 'markdown':
+            go_check(s['vault'], cur.id, key)
+        else:
+            done = checked_of(cur)
+            done.symmetric_difference_update({key})
+            save_check(cur, checked=done)
         print(again)
 
 
@@ -955,7 +1025,7 @@ def group_inside(s, notes, cur, pos, neg):
 
 
 def group_view_rows(s, q, notes):
-    """グループの中（gs の →・gz）。gz で打ったら、全部の階層のグループから（場所も出す）"""
+    """グループの中（gs の →）。旧 org 状態の検索は全階層が対象"""
     pos, neg = terms(q)
     stack = s.get('gstack') or []
     if s.get('act') == 'org' and (pos or neg) and not stack:
@@ -1010,6 +1080,19 @@ def block_focus(s, rs, notes):
     return next((j for j, r in enumerate(rs) if r[1] == f['id'] and int(r[2]) == want), None)
 
 
+def compact_result(text):
+    body_prefix = f'   {DIM}│{OFF} '
+    lines, body_seen = [], False
+    for line in text.splitlines():
+        if line.startswith(body_prefix):
+            if body_seen:
+                continue
+            body_seen = True
+            line = '  ' + line[len(body_prefix):]
+        lines.append(line.replace(YEL, ''))
+    return '\n'.join(lines)
+
+
 def rows(s, q, notes=None):
     """一覧の行 [(種類, ID, 行, 表示)]。ノートの題が上、その下にそのノートの印"""
     notes = notes or tn.load(s['vault'])
@@ -1021,6 +1104,8 @@ def rows(s, q, notes=None):
         if links_pref():
             REL.update(notes=notes, mgroups=relations(notes)[0])
         rs = block_rows(s, q, notes)
+        if s.get('compact') and not (s.get('help') or s.get('split') or s.get('naming')):
+            rs = [(k, i, ln, compact_result(text)) for k, i, ln, text in rs]
         return rs[::-1] if reading_order(norm(s), q) else rs
     if special in GROUP_SPECIALS:
         return group_rows(s, q, notes, pos, neg, query)
@@ -1281,6 +1366,12 @@ def do_header(s):
         label = MODE_INS if ins else MODE_NOR
         prompt = label + ' ' + re.sub(r'^［(入力|一覧)］', '', prompt)
         extra = '+change-ghost' + fzf_arg(('名前を入力（Enter で決める・Esc でやめる）' if s.get('naming') else 'ここに入力（Esc でノーマル）') if ins else 'ノーマル: 文字は入りません（i で入力）')
+        if s.get('compact') and not (s.get('naming') or s.get('split') or s.get('help')):
+            mode = 'インサート' if ins else 'ノーマル'
+            prompt = f'{DIM}{mode}{OFF}  ' + prompt[len(label) + 1:]
+            bar = 'Esc 一覧' if ins else 'Enter 移動    / 検索    ? 他'
+            extra = '+change-ghost' + fzf_arg('検索' if ins else '')
+
     print('change-prompt' + fzf_arg(prompt) + '+change-header' + fzf_arg(bar) + extra)
 
 
@@ -1619,15 +1710,12 @@ KEYDEFS = [
 HELP = [
     ('動く', [('j / ↓', '下へ'), ('k / ↑', '上へ'), ('l / →', '中に入る（グループの中・ブロックは分ける所）'), ('h / ←', '上の階層へ'),
             ('b / BS', '戻る（行き先・未分類・グループ・ブロックの中から、前の画面へ）')]),
-    ('決める', [('Enter', '移動 / リンク / 分類先へ / 行き先の決定 / グループを開く'), ('Space', '選ぶ ⇔ 外す（gc・行き先・gz。位置は変わらない）')]),
-    ('名前・印', [('r', '名前を付ける・変える。ライン（ふつうの行）なら、その行に印（gz ではグループの改名）'),
+    ('決める', [('Enter', '移動 / リンク / 分類先へ / 行き先の決定 / グループを開く'), ('Space', '選ぶ ⇔ 外す（gc・行き先。位置は変わらない）')]),
+    ('名前・印', [('r', '名前を付ける・変える。ライン（ふつうの行）なら、その行に印'),
                ('→ / l', 'ブロックの中へ: Enter・r でその行に印、s でその行の上で分ける')]),
     ('絞り込み', [('1', 'すべて'), ('2', '印（名前の付いた所）'), ('3', 'ブロック'), ('4', 'ライン（1行ずつ）'),
                ('', '同じ数字をもう一度で、すべてに戻る。開き直すと、すべて')]),
     ('gc', [('v', '未分類の一覧 / 未分類 → 除外済み → すべて'), ('x', '未分類の一覧から外す ⇔ 戻す')]),
-    ('gz（グループ編集）', [('m', '移す（グループの中の印・ノートは、そのグループからだけ外して移す）'), ('d', '今いるグループから外す'),
-                      ('g', '選んだグループを1つに統合'), ('n', '今の階層に新しいグループ'), ('x', 'グループを解体（y で実行）'),
-                      ('c', 'チェック機能 ON ⇔ OFF・中ではチェックの入り切り')]),
     ('そのほか', [('e', '結果の下に、入っているグループとリンク先（↳）を出す ⇔ 隠す（覚えておく）'), ('u', '直前の操作を取り消す'), ('o', '個別ノートの中も探す ⇔ 題だけ'), ('t', '決めたあと続ける ⇔ 1回でやめる'),
               ('/ i', '検索の入力へ'), ('i / Esc', 'i でインサート（文字を打つ）・Esc でノーマル（1文字のキーで操作）。左下に今のモード'), ('q', '閉じる'), ('Ctrl+Q / Ctrl+C', 'どこからでも閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
 ]
@@ -1711,6 +1799,64 @@ def undo_snap(v):
     for old in undo_dirs(v)[:-UNDO_KEEP]:
         shutil.rmtree(old, ignore_errors=True)
 
+    return d
+
+
+def undo_target(v, name):
+    if name == 'excluded.json':
+        return excl_path(v)
+    if name == 'ranges.json':
+        return os.path.join(v, '.the-note', name)
+    return os.path.join(v, name)
+
+
+def undo_digest(path):
+    import hashlib
+
+    try:
+        with open(path, 'rb') as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def undo_seal(v, snapshot):
+    """操作で変わったファイルだけを後から戻す。変更後の内容も照合する。"""
+    import shutil
+
+    if not re.fullmatch(r'\d{8}-\d{6}-\d{6}', snapshot):
+        raise ValueError('取り消し履歴の識別子が不正です')
+    d = os.path.join(v, *UNDO, snapshot)
+    names = {f for f in os.listdir(d) + os.listdir(v) if f.endswith('.md')}
+    names.update(('excluded.json', 'ranges.json'))
+    changed = {}
+    for name in names:
+        after = undo_digest(undo_target(v, name))
+        if undo_digest(os.path.join(d, name)) != after:
+            changed[name] = after
+    if changed:
+        tn.write_lines(os.path.join(d, 'changes.json'), [json.dumps(changed)])
+    else:
+        shutil.rmtree(d)
+
+
+def undo_selection(v, snapshot, changed, keep):
+    import shutil
+
+    if any(undo_digest(undo_target(v, name)) != digest for name, digest in changed.items()):
+        return False
+    os.makedirs(keep, exist_ok=True)
+    for name in changed:
+        src, dst = os.path.join(snapshot, name), undo_target(v, name)
+        if os.path.exists(dst):
+            shutil.copy2(dst, os.path.join(keep, name))
+        if os.path.exists(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+        elif os.path.exists(dst):
+            os.unlink(dst)
+    return True
+
 
 def undo_restore(v):
     """一番新しい写しへ戻し、その写しを消す（もう一度 u でその前へ）。戻す前の今の中身も .the-note-backups/undo-前-日時 に残す"""
@@ -1727,27 +1873,34 @@ def undo_restore(v):
         shutil.rmtree(d, ignore_errors=True)
         return '取り消せる操作がありません'
     keep = os.path.join(v, '.the-note-backups', 'undo-前-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
-    os.makedirs(keep, exist_ok=True)
-    when = os.path.getmtime(os.path.join(d, 'manifest.json'))
-    for f in os.listdir(v):
-        if f.endswith('.md'):
-            shutil.copy2(os.path.join(v, f), keep)
-            if f not in names and os.path.getmtime(os.path.join(v, f)) >= when:
-                os.unlink(os.path.join(v, f))   # 操作で新しくできたもの（新しいグループなど）
-    for f in names:
-        src, dst = os.path.join(d, f), os.path.join(v, f)
-        if os.path.exists(src) and (not os.path.exists(dst) or open(src, 'rb').read() != open(dst, 'rb').read()):
-            shutil.copy2(src, dst)
-    if os.path.exists(os.path.join(d, 'excluded.json')):
-        os.makedirs(os.path.dirname(excl_path(v)), exist_ok=True)
-        shutil.copy2(os.path.join(d, 'excluded.json'), excl_path(v))
-    elif os.path.exists(excl_path(v)):
-        os.unlink(excl_path(v))
-    rp = os.path.join(v, '.the-note', 'ranges.json')
-    if os.path.exists(os.path.join(d, 'ranges.json')):
-        shutil.copy2(os.path.join(d, 'ranges.json'), rp)
-    elif os.path.exists(rp):
-        os.unlink(rp)
+    changes = os.path.join(d, 'changes.json')
+    if os.path.isfile(changes):
+        with open(changes, encoding='utf-8') as f:
+            changed = json.load(f)
+        if not undo_selection(v, d, changed, keep):
+            return '操作後に編集されたファイルがあります。現在の内容を保持しました'
+    else:
+        os.makedirs(keep, exist_ok=True)
+        when = os.path.getmtime(os.path.join(d, 'manifest.json'))
+        for f in os.listdir(v):
+            if f.endswith('.md'):
+                shutil.copy2(os.path.join(v, f), keep)
+                if f not in names and os.path.getmtime(os.path.join(v, f)) >= when:
+                    os.unlink(os.path.join(v, f))   # 操作で新しくできたもの（新しいグループなど）
+        for f in names:
+            src, dst = os.path.join(d, f), os.path.join(v, f)
+            if os.path.exists(src) and (not os.path.exists(dst) or open(src, 'rb').read() != open(dst, 'rb').read()):
+                shutil.copy2(src, dst)
+        if os.path.exists(os.path.join(d, 'excluded.json')):
+            os.makedirs(os.path.dirname(excl_path(v)), exist_ok=True)
+            shutil.copy2(os.path.join(d, 'excluded.json'), excl_path(v))
+        elif os.path.exists(excl_path(v)):
+            os.unlink(excl_path(v))
+        rp = os.path.join(v, '.the-note', 'ranges.json')
+        if os.path.exists(os.path.join(d, 'ranges.json')):
+            shutil.copy2(os.path.join(d, 'ranges.json'), rp)
+        elif os.path.exists(rp):
+            os.unlink(rp)
     shutil.rmtree(d, ignore_errors=True)
     left = len(undo_dirs(v))
     return '取り消しました' + (f'（あと {left} 回戻せます）' if left else '')
@@ -2081,7 +2234,7 @@ def finish_dest(s, st, kind, i):
     items = d.get('items', [])
     v = s['vault']
     if d.get('op') == 'merge' or (d.get('op') == 'move' and items and all(it[0] == 'group' for it in items)):
-        # グループそのものの統合・移動は、ここで（gz）
+        # 旧 org 状態からのグループ統合・移動
         if len(groups) != 1:
             return
         undo_snap(v)
@@ -2528,9 +2681,15 @@ def org_absorb(v, notes, src, targets):
     if g.body:
         raise OrgError(f'「{g.title}」に本文があります')
     for x in notes.values():
-        if x.id != src and any(m.group(2) == src for l in x.body for m in tn.LINK.finditer(l)):
+        if x.id == src:
+            continue
+        if any(m.group(2) == src for l in x.body for m in tn.LINK.finditer(l)):
             raise OrgError(f'本文から「{g.title}」を参照しているノートがあります: {x.title}')
-    marks = [l for l in tn.down_lines(g.lines) if l.strip() and (m := tn.LINK.fullmatch(l.strip())) and m.group(3)]
+        if any(m.group(2) == src for m in x.sections.get('refparent', [])):
+            raise OrgError(f'「{x.title}」の refparent: が「{g.title}」を参照しています')
+    if g.sections.get('refparent'):
+        raise OrgError(f'「{g.title}」に参照先 (refparent:) があります')
+    marks = [l for l in tn.down_lines(g.lines) if l.strip() and (m := tn.member_link(l)) and m.group(3)]
     if marks and 'index' in targets:
         raise OrgError('index に印を直接移せません。移す先のグループを選んでください')
     for x in notes.values():
@@ -2776,7 +2935,7 @@ def go_render(v, nid, view, chain):
                 d = tn._down_at(n.lines, bk)
                 for k in range(d if d is not None else bk, bk):
                     m = tn.LINK.search(n.lines[k])
-                    if not m or not n.lines[k].lstrip().startswith('['):
+                    if not m or not tn.member_link(n.lines[k]):
                         continue
                     t = notes.get(m.group(2))
                     kind = 'block' if m.group(3) else ('group' if t and t.is_group else 'note')
@@ -2842,29 +3001,33 @@ def go_render(v, nid, view, chain):
 def go_excl(v, items):
     """x: 分類不要 ⇔ 戻す（ブロックごと）。items: [[kind, ID, 行]]。全部が除外済みなら戻す、そうでなければ除外"""
     notes = tn.load(v)
-    keys = []
+    keys = set()
     for it in items:
         kind, i, line = it[0], it[1], it[2]
         if kind == 'range':
             # 選んだ範囲だけ: ノートID~選んだ文
             if i in notes and len(it) > 3 and it[3].strip():
-                keys.append(f'{i}~{it[3]}')
+                keys.add(f'{i}~{it[3]}')
             continue
         n = notes.get(i)
-        b = block_of_line(n, line) if n else None
-        if b:
-            keys.append(f'{i}#{block_key(b)}')
+        if not n:
+            continue
+        if kind == 'note':
+            keys.update(f'{i}#{block_key(b)}' for b in blocks_of(n))
+        else:
+            b = block_of_line(n, line)
+            if b:
+                keys.add(f'{i}#{block_key(b)}')
     if not keys:
         return 0
     ex = load_excl(v)
-    undo_snap(v)
-    if all(k in ex for k in keys):
-        ex -= set(keys)
-        save_excl(v, ex)
-        return -len(keys)
-    ex |= set(keys)
-    save_excl(v, ex)
-    return len(keys)
+    snap = undo_snap(v)
+    remove = keys <= ex
+    try:
+        save_excl(v, ex - keys if remove else ex | keys)
+    finally:
+        undo_seal(v, os.path.basename(snap))
+    return -len(keys) if remove else len(keys)
 
 
 GO_LIMIT = 4
@@ -2961,20 +3124,131 @@ def go_tokens(text):
     return toks
 
 
+def go_block_tokens(block):
+    text = '\n'.join(line for _, line in block['lines'] if not tn.META.match(line))
+    return go_tokens(text) + go_tokens(block['name']) * 2
+
+
+def go_similarity(docs):
+    """2文字の語の出現頻度と珍しさで文章の近さを測る。"""
+    import math
+
+    N = len(docs)
+    df = {}
+    for d in docs:
+        for w in set(d):
+            df[w] = df.get(w, 0) + 1
+    vecs = []
+    for d in docs:
+        tf = {}
+        for w in d:
+            tf[w] = tf.get(w, 0) + 1
+        vec = {w: (1 + math.log(c)) * math.log((N + 1) / df[w]) for w, c in tf.items() if N < 4 or df[w] <= max(2, N * 0.4)}
+        norm = math.sqrt(sum(x * x for x in vec.values())) or 1
+        vecs.append({w: x / norm for w, x in vec.items()})
+
+    def sim(a, b):
+        if len(a) > len(b):
+            a, b = b, a
+        return sum(x * b.get(w, 0) for w, x in a.items())
+    simg = [-1] * N
+    for i in range(N):
+        best, bj = GO_SIM_MIN, -1
+        for j in range(i):
+            s = sim(vecs[i], vecs[j])
+            if s >= best:
+                best, bj = s, j
+        if bj >= 0:
+            simg[i] = simg[bj] if simg[bj] >= 0 else bj
+            simg[bj] = simg[i]
+    cnt = {}
+    for g in simg:
+        cnt[g] = cnt.get(g, 0) + 1
+    return [g if g >= 0 and cnt[g] > 1 else -1 for g in simg]
+
+
+def go_member_order(path):
+    notes = tn.load(os.path.dirname(path))
+    group = notes[os.path.basename(path)[:-3]]
+    blocks, parents, kids = chain_index(notes)
+    targets = {}
+    for key, (n, block) in blocks.items():
+        for unit in [block, *block['marks']]:
+            if unit['name']:
+                targets[(n.id, block_key(unit))] = (key, unit)
+    members, threads, docs = [], [], []
+    for line in tn.down_lines(group.lines):
+        link = tn.LINK.search(line)
+        if not link:
+            continue
+        _, nid, anchor = link.groups()
+        n = notes.get(nid)
+        if not n or n.is_group:
+            continue
+        key = (nid, tn.anchor_key(anchor))
+        target, unit = targets.get(key, (None, None))
+        members.append(f'{key[0]}#{key[1]}')
+        chain = chain_of(target, parents, kids) if target else []
+        threads.append(str(min(chain)) if len(chain) > 1 else '')
+        docs.append(go_block_tokens(unit) if unit else go_tokens(n.title) * 2 + go_tokens('\n'.join(n.body)))
+    sim = go_similarity(docs)
+    return {key: {'thread': threads[i], 'sim': members[sim[i]] if sim[i] >= 0 else ''}
+            for i, key in enumerate(members)}
+
+
+def tag_catalog(v):
+    notes = tn.load(v)
+    groups = {i: n for i, n in notes.items() if n.is_group and i != 'index'}
+
+    def path(i, seen):
+        if i in seen:
+            return None
+        group = groups[i]
+        if 'parent' in group.sections:
+            parent = next((m.group(2) for m in group.sections['parent']), None)
+        else:
+            # 旧形式の up: は、先頭のグループが正式な親。
+            parent = next((j for j in group.parents if j in groups or j == 'index'), None)
+        if parent not in groups:
+            return group.title
+        base = path(parent, seen | {i})
+        return f'{base}/{group.title}' if base else None
+
+    return [{'id': i, 'path': label} for i in groups if (label := path(i, set()))]
+
+
+def go_block_identity(block):
+    import hashlib
+
+    text = '\n'.join(l for _, l in block['lines']) or block['name']
+    return hashlib.sha1(text.encode()).hexdigest()
+
+
 def go_order(path, want_cls=False):
     """このノートのブロック（--- の間）ごとに: lo, hi（0 から・ファイルの行）, k, スレッドの番号, 類似の番号（無ければ -1）。
     want_cls: 分類済み・分類不要か（cls）も（全部のノートを読むので、未分類だけを見るときだけ）"""
-    import math
     n = tn.Note(path)
-    cls = [False] * len(blocks_of(n))
+    notes = {n.id: n}
+    bl = blocks_of(n)
+    cls = [False] * len(bl)
     if want_cls:
         v = os.path.dirname(path)
         mgroups = relations(tn.load(v))[0]
         ex = load_excl(v)
-        cls = [(bool(b['name']) and bool(mgroups.get((n.id, block_key(b))))) or f'{n.id}#{block_key(b)}' in ex
-               for b in blocks_of(n)]
-    notes = {n.id: n}
-    bl = blocks_of(n)
+        try:
+            with open(os.path.join(v, '.the-note', 'ranges.json'), encoding='utf-8') as f:
+                ranges = json.load(f)
+        except (OSError, ValueError):
+            ranges = {}
+        if not isinstance(ranges, dict):
+            ranges = {}
+        for i, b in enumerate(bl):
+            key = block_key(b)
+            entry = ranges.get(f'{n.id}#{key}', {})
+            tags = set(mgroups.get((n.id, key), [])) if b['name'] else set()
+            if isinstance(entry, dict) and entry:
+                tags = tags.intersection(entry.get('whole', [])) | (tags - set(entry.get('groups', tags)))
+            cls[i] = bool(tags) or f'{n.id}#{key}' in ex
     start, end = body_range(n)
     # --- で区切った範囲（blocks_of と同じ数）
     segs, lo, code = [], start, False
@@ -3011,67 +3285,18 @@ def go_order(path, want_cls=False):
         if len(mem) > 1:
             for i in mem:
                 thread[i] = min(mem)
-    # 類似: 2文字ずつの語の、ブロックの中での多さ × 珍しさ（どのブロックにもある語は軽く）
-    docs = []
-    for b in bl:
-        text = '\n'.join(l for _, l in b['lines'] if not tn.META.match(l))
-        docs.append(go_tokens(text) + go_tokens(b['name']) * 2)
-    N = len(docs)
-    df = {}
-    for d in docs:
-        for w in set(d):
-            df[w] = df.get(w, 0) + 1
-    vecs = []
-    for d in docs:
-        tf = {}
-        for w in d:
-            tf[w] = tf.get(w, 0) + 1
-        vec = {w: (1 + math.log(c)) * math.log((N + 1) / df[w]) for w, c in tf.items() if N < 4 or df[w] <= max(2, N * 0.4)}
-        norm = math.sqrt(sum(x * x for x in vec.values())) or 1
-        vecs.append({w: x / norm for w, x in vec.items()})
-
-    def sim(a, b):
-        if len(a) > len(b):
-            a, b = b, a
-        return sum(x * b.get(w, 0) for w, x in a.items())
-    simg = [-1] * len(bl)
-    for i in range(len(bl)):
-        best, bj = GO_SIM_MIN, -1
-        for j in range(i):
-            s = sim(vecs[i], vecs[j])
-            if s >= best:
-                best, bj = s, j
-        if bj >= 0:
-            simg[i] = simg[bj] if simg[bj] >= 0 else bj
-            simg[bj] = simg[i]
-    cnt = {}
-    for g in simg:
-        cnt[g] = cnt.get(g, 0) + 1
-    simg = [g if g >= 0 and cnt[g] > 1 else -1 for g in simg]
-    # 並べる単位: ふつうはブロック。未分類だけを見るときは、ブロックの中の分類済みの印（印から次の印まで）も分ける。
-    # glue: 前の単位とのあいだ（'---' か ''＝同じブロックの続き）
+    simg = go_similarity([go_block_tokens(b) for b in bl])
+    by_start = {b['lo']: i for i, b in enumerate(bl)}
     units = []
-    for i, ((s, e), b) in enumerate(zip(segs, bl)):
-        base = {'thread': thread[i], 'sim': simg[i]}
-        pieces = [(s, cls[i])]
-        if want_cls:
-            code = False
-            for k in range(s, e):
-                if n.lines[k].lstrip().startswith('```'):
-                    code = not code
-                m = tn.MARK.match(n.lines[k])
-                if code or not m or tn.in_meta(n.lines, k):
-                    continue
-                key = tn.anchor_key(tn.mark_label(m.group(1)))
-                c = bool(mgroups.get((n.id, key))) or f'{n.id}#{key}' in ex
-                if k == s or not any(l.strip() for l in n.lines[pieces[-1][0]:k]):
-                    pieces[-1] = (pieces[-1][0], c)   # 前に文が無ければ、この印の分に含める
-                elif c != pieces[-1][1]:
-                    pieces.append((k, c))
-        for j, (ps, pc) in enumerate(pieces):
-            pe = pieces[j + 1][0] if j + 1 < len(pieces) else e
-            units.append(dict(base, lo=ps, hi=pe, k=b['k'] if j == 0 else ps + 1, cls=pc,
-                              glue='---' if j == 0 and i > 0 else ''))
+    for j, (lo, hi) in enumerate(segs):
+        i = by_start.get(lo)
+        glue = n.lines[lo - 1] if j else ''
+        units.append(dict(lo=lo, hi=hi, glue=glue, k=bl[i]['k'] if i is not None else 0,
+                          thread=thread[i] if i is not None else -1,
+                          sim=simg[i] if i is not None else -1,
+                          cls=cls[i] if i is not None else False,
+                          identity=go_block_identity(bl[i]) if i is not None else ''))
+
     return {'ylen': n.ylen, 'start': start, 'end': end, 'blocks': units}
 
 
@@ -3093,6 +3318,12 @@ def main():
         r = go_list(a[1], o.get('id', ''), order, bool(limit), set(o.get('opened', [])))
         r.update({'order': order, 'limit': bool(limit)})
         return print(json.dumps(r, ensure_ascii=False))
+    if a and a[0] == 'tag-catalog':
+        return print(json.dumps(tag_catalog(a[1]), ensure_ascii=False))
+    if a and a[0] == 'go-check':
+        return print(go_check(a[1], a[2], a[3], len(a) > 4 and a[4] == 'yes'))
+    if a and a[0] == 'go-members':
+        return print(json.dumps(go_member_order(a[1]), ensure_ascii=False))
     if a and a[0] == 'go-order':
         return print(json.dumps(go_order(a[1], len(a) > 2 and a[2] == 'cls'), ensure_ascii=False))
     if a and a[0] == 'go-excl':
@@ -3106,7 +3337,12 @@ def main():
     if a and a[0] == 'dissolve':
         return dissolve_confirm(a[1], a[2])
     if a and a[0] == 'undo-snap':
-        return undo_snap(a[1])
+        undo_snap(a[1])
+        return
+    if a and a[0] == 'undo-snap-token':
+        return print(os.path.basename(undo_snap(a[1])))
+    if a and a[0] == 'undo-seal':
+        return undo_seal(a[1], a[2])
     if a and a[0] == 'undo':
         return print(undo_restore(a[1]))
     if a and a[0] == 'autoname':

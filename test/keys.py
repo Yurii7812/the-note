@@ -1,6 +1,7 @@
 """端末で Vim に本当にキーを打ち、できたファイルを確かめる試験。
 使い方: python3 test/keys.py 仮のノートのフォルダ"""
-import os, pty, sys, time, glob, re, select
+import os, pty, sys, time, glob, re, select, json
+from pathlib import Path
 
 notes = sys.argv[1]
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,17 +62,55 @@ keys(CR, 1.5)
 keys(':w' + CR)
 keys('gg\t' + CR)                   # Tab で最初のリンクへ → Enter で開く
 keys('\x7f')                        # ⌫ で戻る
-keys('gz', 1.5)                     # グループ編集: Esc（一覧）→ n で新しいグループ（今の階層＝index の下）
-keys(ESC, 1.8)
-keys('n', 1.0)
+keys('gi', 1.0)
+keys('gggoa', 1.0)                   # index の go → a → 小グループを作る
+keys(CR, .7)
 keys('分類X' + CR, 1.5)
-keys('/', 1.0)                      # 探して → で中へ → n で中に小グループ
-keys('分類X', 1.0)
-keys(ESC, 1.8)
-keys('l', 1.0)
-keys('n', 1.0)
+keys('/^分類X$' + CR)
+keys(CR, 1.0)                       # 分類Xを開く（go は継続）
+keys('gga', 1.0)
+keys(CR, .7)
 keys('分類Y' + CR, 1.5)
-keys('q', 1.0)                      # q で閉じる
+keys('go', 1.0)                     # go を閉じる
+
+# 行のビジュアル選択から gt。範囲の先頭に印を付け、元の本文をそのまま残す。
+visual_note = Path(notes) / '20000101000700.md'
+visual_lines = ['選択前の文', '選択範囲の先頭', '選択範囲の末尾', '選択後の文']
+visual_note.write_text('# ビジュアルタグ\n\n' + '\n'.join(visual_lines) + '\n', encoding='utf-8')
+keys(':e ' + str(visual_note) + CR)
+keys('/^選択範囲の先頭$' + CR + 'Vjgt')
+keys('分類X' + CR, 1.2)
+saved = visual_note.read_text(encoding='utf-8').splitlines()
+marks = [i for i, line in enumerate(saved) if line.startswith('### ')]
+if len(marks) != 1 or saved[marks[0]] != '### ' + visual_lines[1] or not (
+        saved.index(visual_lines[0]) < marks[0] < saved.index(visual_lines[1])):
+    fail.append(f'ビジュアル gt: 選択範囲の先頭に印がない: {saved}')
+if [line for line in saved if line in visual_lines] != visual_lines:
+    fail.append(f'ビジュアル gt: 元の本文が変わった: {saved}')
+scopes = Path(notes) / '.the-note' / 'ranges.json'
+if not scopes.exists() or not any(row['text'] == '\n'.join(visual_lines[1:3])
+                                 for row in json.loads(scopes.read_text(encoding='utf-8')).values()):
+    fail.append('ビジュアル gt: 選んだ複数行が範囲として記録されない')
+
+# go でチェックボックスを有効にしてから、通常画面の Space でチェックする。
+check_group = next((p for p in Path(notes).glob('*.md') if '# 分類X' in p.read_text(encoding='utf-8').splitlines()), None)
+if check_group:
+    keys(':e ' + str(check_group) + CR)
+    keys('/^選択範囲の先頭$' + CR + 'goCgo')
+    keys(' ')
+    current = check_group.read_text(encoding='utf-8').splitlines()
+    if '- [x] [選択範囲の先頭](20000101000700.md#選択範囲の先頭)' not in current:
+        fail.append(f'通常画面 Space: Markdown チェックが保存されない: {current}')
+    keys('goC')
+    keys('no' + CR)
+    if '- [x]' not in check_group.read_text(encoding='utf-8'):
+        fail.append('C: yes 以外でチェック欄が消えた')
+    keys('C')
+    keys('yes' + CR)
+    if '- [x]' in check_group.read_text(encoding='utf-8'):
+        fail.append('C: yes でチェック欄が外れない')
+    keys('go')
+
 keys('gj', 1.0)                     # 今日のノートを入力状態で開く
 keys('末尾の追記', 2.5)             # 入力中の自動保存のあとで改行して続けても、行が消えない
 keys(CR + '二行目', 2.5)
@@ -94,10 +133,11 @@ try:
     elif '二行目' not in diary or diary.index('二行目') != diary.index('末尾の追記') + 1: fail.append(f'改行して続けた行が前の行と混ざった: {diary}')
     elif '三行目' not in diary or diary.index('三行目') < diary.index('二行目') or any('三行目' in l and l != '三行目' for l in diary): fail.append(f'末尾に開いた行の文字が混ざった: {diary}')
     gid, group = n['分類X']
-    if group[0:3] != ['---', 'type: group', '---'] or group[4:6] != ['up:', '[index](index.md)']:
-        fail.append(f'gz で作ったグループ: {group}')
+    heading = group.index('# 分類X')
+    if group[heading:heading + 3] != ['# 分類X', 'parent:', '[index](index.md)']:
+        fail.append(f'go の a で作ったグループ: {group}')
     yid, ygroup = n['分類Y']
-    if ygroup[4:6] != ['up:', f'[分類X]({gid}.md)']: fail.append(f'分類X の中で n: 分類Y は 分類X の下: {ygroup}')
+    if ygroup[:3] != ['# 分類Y', 'parent:', f'[分類X]({gid}.md)']: fail.append(f'分類X の go で a: 分類Y は 分類X の下: {ygroup}')
     index = open(notes + '/index.md', encoding='utf-8').read()
     if f'[分類X]({gid}.md)' not in index: fail.append('index の下にグループがない')
     for name, (_, lines) in n.items():

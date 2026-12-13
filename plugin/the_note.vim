@@ -42,9 +42,6 @@ command! -nargs=? -complete=dir TheNoteVault call the_note#vault#choose(<q-args>
 " gm 指定のアプリで開く（:TheNoteOpenApp で決める。default で既定のアプリ）
 command! -nargs=? TheNoteOpenApp call the_note#open#set(<q-args>)
 
-" 今のノートをグループにする / やめる
-command! TheNoteGroups call the_note#groups()
-
 " ほかの AI がノートを読み書きできる入口（MCP）。the-note として起動したときだけ動く
 command! TheNoteMcp call the_note#mcp#info()
 command! TheNoteAi call the_note#mcp#screen()

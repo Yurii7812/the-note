@@ -85,7 +85,7 @@ function! s:title(id) abort
 endfunction
 
 " down: の行（最後のもの）。無ければ -1
-let s:meta_pat = '^\(context\|from\|up\|group\|down\|backlinks\):\s*$'
+let s:meta_pat = '^\(context\|from\|up\|parent\|refparent\|refgroup\|group\|down\|backlinks\):\s*$'
 
 " 印（### 語）のすぐ下の、関係の見出しのかたまり（context/group/down/backlinks とリンクの行）。
 " i は印の行。かたまりの最後の行を返す（無ければ i）
@@ -162,15 +162,25 @@ endfunction
 " 保存中のノートは YAML を画面に出していないので、グループかどうかを保存の側から教える（-1 は行から判断）
 let s:ctx_group = -1
 
-function! s:lines_group(lines) abort
-  if s:ctx_group >= 0 | return s:ctx_group | endif
+function! s:lines_group(lines, ...) abort
+  if !a:0 && s:ctx_group >= 0 | return s:ctx_group | endif
   let l:n = s:yaml_len(a:lines)
   if l:n > 0 && index(map(copy(a:lines[1 : l:n - 2]), 'trim(v:val)'), 'type: group') >= 0 | return 1 | endif
-  return get(filter(copy(a:lines[l:n : l:n + 3]), 'v:val =~# "^# "'), 0, '') ==# '# index'
+  let l:title = match(a:lines, '^# ', l:n)
+  if l:title < 0 | return 0 | endif
+  let l:next = match(a:lines, '\S', l:title + 1)
+  return a:lines[l:title] ==# '# index' || (l:next >= 0 && a:lines[l:next] =~# '^parent:\s*$')
 endfunction
 
 " 子の一覧（グループの group: と note:）にする。グループは group:、それ以外（ノート・印）は note:
-function! s:down_out(tidy) abort
+let s:task_box = '^\s*[-*+]\s\+\[[ xX]\]\s\+'
+
+function! s:markdown_tasks(lines) abort
+  let l:y = s:yaml_len(a:lines)
+  return l:y > 0 && match(a:lines[: l:y - 1], '^check:\s*markdown\s*$') >= 0
+endfunction
+
+function! s:down_out(tidy, tasks) abort
   let l:g = []
   let l:n = []
   let l:cur = l:n
@@ -182,6 +192,10 @@ function! s:down_out(tidy) abort
       let l:cur = l:n
     endif
     " 空行は直前の行と同じ側に（かたまりの区切りを残す）
+    if a:tasks && l:cur is l:n && !empty(l:ids) && l:l !~# s:task_box
+          \ && l:l =~# '^\s*\%([-*+]\s\+\)\=' . s:link_pat . '\s*$'
+      let l:l = substitute(l:l, '^\(\s*\)\%([-*+]\s\+\)\=', '\1- [ ] ', '')
+    endif
     if l:l =~# '\S' || !empty(l:cur) | call add(l:cur, l:l) | endif
   endfor
   for l:x in [l:g, l:n]
@@ -343,9 +357,7 @@ endfunction
 " グループか（YAML に type: group）。index もグループとして扱う
 function! s:is_group(id) abort
   if a:id ==# 'index' | return 1 | endif
-  let l:lines = s:read_head(a:id)
-  let l:n = s:yaml_len(l:lines)
-  return l:n > 0 && index(map(l:lines[1 : l:n - 2], 'trim(v:val)'), 'type: group') >= 0
+  return s:lines_group(s:read_head(a:id), 1)
 endfunction
 
 function! s:read_head(id) abort
@@ -357,20 +369,22 @@ function! s:read_head(id) abort
   return filereadable(l:p) ? readfile(l:p, '', 30) : []
 endfunction
 
-let s:head_pat = '^\(context\|from\|group\|up\|backlinks\):\s*$'
+let s:head_pat = '^\(context\|from\|group\|up\|parent\|refparent\|refgroup\|backlinks\):\s*$'
 
 " 親の見出しの範囲 [最初の見出しの行, 最後の行]（context: / group: / 旧 up: が続くかたまり）。
 " 題（と YAML・空行）の後にだけ置ける。無ければ []
 function! s:up_range(lines) abort
   let l:i = s:yaml_len(a:lines)
   " グループの group: は子の一覧（親の見出しではない）
-  let l:pat = s:lines_group(a:lines) ? '^\(context\|from\|up\|backlinks\):\s*$' : s:head_pat
+  let l:group = s:lines_group(a:lines)
+  let l:pat = l:group ? '^\(context\|from\|up\|parent\|refparent\|refgroup\|backlinks\):\s*$' : s:head_pat
   while l:i < len(a:lines)
     let l:line = a:lines[l:i]
     if l:line =~# l:pat
       let l:j = l:i
       while l:j + 1 < len(a:lines) && a:lines[l:j + 1] !~# '^\s*$'
             \ && a:lines[l:j + 1] !~# '^\(down\|note\):\s*$'
+            \ && (!l:group || a:lines[l:j + 1] !~# '^group:\s*$')
         let l:j += 1
       endwhile
       return [l:i, l:j]
@@ -391,15 +405,126 @@ function! s:head_lines(ups, ...) abort
   let l:grp = filter(copy(a:ups), 's:is_group(v:val)')
   let l:out = []
   if !empty(l:ctx) | let l:out += ['from:'] + map(l:ctx, 's:head_link(v:val)') | endif
-  if !empty(l:grp) | let l:out += ['up:'] + map(l:grp, 's:head_link(v:val)') | endif
+  if !empty(l:grp) | let l:out += ['up:'] + map(l:grp, 's:head_link(v:val, 1)') | endif
   return l:out
 endfunction
 
-function! s:head_link(id) abort
+function! s:head_link(id, ...) abort
   if has_key(s:ha, a:id)
     return '[' . s:ha[a:id][0] . '](' . a:id . '.md#' . s:ha[a:id][1] . ')'
   endif
-  return s:link(a:id)
+  return a:0 && a:1 ? s:up_link(a:id) : s:link(a:id)
+endfunction
+
+function! s:head_sections(lines) abort
+  let l:r = s:up_range(a:lines)
+  let l:out = {}
+  if empty(l:r) | return l:out | endif
+  let l:name = ''
+  for l:line in a:lines[l:r[0] : l:r[1]]
+    if l:line =~# s:head_pat
+      let l:name = trim(l:line)[:-2]
+      let l:out[l:name] = []
+    elseif l:name !=# ''
+      call add(l:out[l:name], l:line)
+    endif
+  endfor
+  return l:out
+endfunction
+
+function! s:up_link(id) abort
+  let l:parts = []
+  let l:seen = {}
+  let l:id = a:id
+  while l:id !=# '' && l:id !=# 'index' && s:is_group(l:id)
+    if has_key(l:seen, l:id) | return s:link(a:id) | endif
+    let l:seen[l:id] = 1
+    call insert(l:parts, s:title(l:id))
+    let l:head = s:head_sections(s:read_head(l:id))
+    let l:links = has_key(l:head, 'parent') ? l:head.parent : get(l:head, 'up', [])
+    let l:id = get(filter(s:plain_links(l:links), 's:is_group(v:val)'), 0, '')
+  endwhile
+  return empty(l:parts) ? s:link(a:id) : '[' . join(l:parts, '/') . '](' . a:id . '.md)'
+endfunction
+
+function! s:with_up_labels(raw) abort
+  let l:raw = a:raw
+  if match(l:raw, '^up:\s*$') < 0 | return l:raw | endif
+  let l:head = s:up_range(l:raw)
+  let l:labels = {}
+  let l:new = copy(l:raw)
+  for l:i in s:match_all(l:raw, '^up:\s*$', 0)
+    if (empty(l:head) || l:i < l:head[0] || l:i > l:head[1]) && !s:in_meta(l:raw, l:i) | continue | endif
+    let l:j = l:i + 1
+    while l:j < len(l:raw) && l:raw[l:j] =~# '^\s*\['
+      let l:link = matchlist(l:raw[l:j], '^\s*' . s:link_pat . '\s*$')
+      if !empty(l:link) && l:link[3] ==# '' && s:is_group(l:link[2])
+        let l:id = l:link[2]
+        if !has_key(l:labels, l:id) | let l:labels[l:id] = s:up_link(l:id) | endif
+        let l:new[l:j] = substitute(l:raw[l:j], s:link_pat, '\=l:labels[l:id]', '')
+      endif
+      let l:j += 1
+    endwhile
+  endfor
+  return l:new
+endfunction
+
+function! s:up_labels() abort
+  if !empty(get(b:, 'the_note_go_view', {})) | return | endif
+  let l:raw = s:buf_lines_raw(bufnr('%'))
+  let l:new = s:with_up_labels(l:raw)
+  if l:new !=# l:raw | call s:go_put(bufnr('%'), l:new) | endif
+endfunction
+
+function! s:parent_lines(lines) abort
+  let l:s = s:head_sections(a:lines)
+  if has_key(l:s, 'parent') && s:lines_group(a:lines)
+    return get(l:s, 'parent', [])[:0]
+  endif
+  let l:out = []
+  for l:name in ['context', 'from', 'group', 'up', 'parent']
+    call extend(l:out, get(l:s, l:name, []))
+  endfor
+  return l:out
+endfunction
+
+function! s:refparents(lines) abort
+  return s:plain_links(get(s:head_sections(a:lines), 'refparent', []))
+endfunction
+
+function! s:refchildren(id) abort
+  return filter(s:grep('(' . a:id . '.md)', 0),
+        \ 'v:val !=# a:id && s:is_group(v:val) && index(s:refparents(s:read(v:val)), a:id) >= 0')
+endfunction
+
+function! s:with_refs(lines, name, ids) abort
+  let l:out = copy(a:lines)
+  let l:r = s:up_range(l:out)
+  let l:rows = empty(a:ids) ? [] : [a:name . ':'] + map(copy(a:ids), 's:link(v:val)')
+  if !empty(l:r)
+    let l:i = match(l:out, '^' . a:name . ':\s*$', l:r[0])
+    if l:i >= l:r[0] && l:i <= l:r[1]
+      let l:end = l:i
+      while l:end < l:r[1] && l:out[l:end + 1] !~# s:head_pat | let l:end += 1 | endwhile
+      call remove(l:out, l:i, l:end)
+      return extend(l:out, l:rows, l:i)
+    endif
+    let l:back = s:head_back(l:out)
+    return extend(l:out, l:rows, l:back >= 0 ? l:back : l:r[1] + 1)
+  endif
+  if empty(l:rows) | return l:out | endif
+  let l:i = match(l:out, '^# ') + 1
+  return extend(l:out, l:rows + [''], l:i)
+endfunction
+
+function! s:add_refparent(id, parent) abort
+  if a:id ==# a:parent || !s:is_group(a:id) || !s:is_group(a:parent) | return 0 | endif
+  let l:lines = s:read(a:id)
+  let l:refs = s:refparents(l:lines)
+  if index(l:refs, a:parent) >= 0 | return 0 | endif
+  call s:store(a:id, s:with_refs(l:lines, 'refparent', l:refs + [a:parent]))
+  call s:update(a:parent)
+  return 1
 endfunction
 
 " 親の見出しの中の、印を指すリンク
@@ -408,7 +533,7 @@ function! s:head_anchors(lines) abort
   let l:r = s:up_range(a:lines)
   if empty(l:r) | return l:d | endif
   let l:h = s:head_back(a:lines)
-  for l:line in a:lines[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1]
+  for l:line in s:parent_lines(a:lines)
     let l:m = matchlist(l:line, s:link_pat)
     if !empty(l:m) && l:m[3] !=# ''
       let l:d[l:m[2]] = [l:m[1], l:m[3]]
@@ -421,6 +546,14 @@ endfunction
 function! s:with_ups(lines, ups) abort
   let l:lines = copy(a:lines)
   let l:head = s:head_lines(a:ups, s:head_anchors(a:lines))
+  let l:sections = s:head_sections(l:lines)
+  if has_key(l:sections, 'parent') && s:lines_group(l:lines)
+    let l:official = get(filter(copy(a:ups), 's:is_group(v:val)'), 0, '')
+    let l:head = ['parent:'] + (l:official ==# '' ? [] : [s:link(l:official)])
+  endif
+  for l:name in ['refparent', 'refgroup']
+    if has_key(l:sections, l:name) | let l:head += [l:name . ':'] + l:sections[l:name] | endif
+  endfor
   let l:r = s:up_range(l:lines)
   let l:hb = s:head_back(l:lines)
   if l:hb >= 0 | let l:head += l:lines[l:hb : l:r[1]] | endif
@@ -443,10 +576,7 @@ function! s:with_ups(lines, ups) abort
 endfunction
 
 function! s:ups_in(lines) abort
-  let l:r = s:up_range(a:lines)
-  if empty(l:r) | return [] | endif
-  let l:h = s:head_back(a:lines)
-  return s:links_in(a:lines[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1])
+  return s:links_in(s:parent_lines(a:lines))
 endfunction
 
 function! s:downs_in(lines) abort
@@ -600,7 +730,9 @@ function! s:put_mark_meta(lines, rel) abort
       endif
       let l:ids = filter(copy(l:src), 's:exists(s:bid(v:val)) && index(l:own, s:bid(v:val)) < 0')
       if !empty(l:ids)
-        let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), l:kind ==# 'backlinks' ? 's:blink(v:val, "' . get(a:rel, '__self', '') . '")' : 's:link(v:val)')
+        let l:format = l:kind ==# 'backlinks' ? 's:blink(v:val, "' . get(a:rel, '__self', '') . '")' :
+              \ l:kind ==# 'up' ? 's:up_link(v:val)' : 's:link(v:val)'
+        let l:block += [l:kind . ':'] + map(reverse(sort(l:ids)), l:format)
       endif
     endfor
     call add(l:out, l:line)
@@ -635,7 +767,7 @@ endfunction
 
 function! s:unlist_mark(target, id, key) abort
   let l:lines = s:read(a:target)
-  let l:new = filter(copy(l:lines), {i, l -> !(index(s:anchored([l]), [a:id, a:key]) >= 0 && l =~# '^\s*\[' && s:links_in([l]) ==# [a:id] && !s:in_meta(l:lines, i))})
+  let l:new = filter(copy(l:lines), {i, l -> !(index(s:anchored([l]), [a:id, a:key]) >= 0 && substitute(l, s:task_box, '', '') =~# '^\s*\[' && s:links_in([l]) ==# [a:id] && !s:in_meta(l:lines, i))})
   if l:new !=# l:lines | call s:store(a:target, l:new) | endif
 endfunction
 
@@ -681,7 +813,7 @@ function! s:rel_args(id) abort
   try
     " 日記はノートそのものを引くことは無いので、題の下の backlinks: は付けない（印の下の分は付ける）
     let l:diary = match(s:read(a:id)[: 20], '^diary:') >= 0
-    return [s:children(a:id), l:diary ? [] : s:backlinks_of(a:id), s:mark_rel(a:id)]
+    return [s:children(a:id), l:diary ? [] : s:backlinks_of(a:id), s:mark_rel(a:id), s:is_group(a:id) ? s:refchildren(a:id) : []]
   finally
     let s:grep_memo = v:null
   endtry
@@ -694,10 +826,7 @@ endfunction
 
 " 親の見出しで id そのもの（印でなく）を指しているか
 function! s:plain_child(lines, id) abort
-  let l:r = s:up_range(a:lines)
-  if empty(l:r) | return 0 | endif
-  let l:h = s:head_back(a:lines)
-  return index(s:plain_links(a:lines[l:r[0] : (l:h >= 0 ? l:h : l:r[1] + 1) - 1]), a:id) >= 0
+  return index(s:plain_links(s:parent_lines(a:lines)), a:id) >= 0
 endfunction
 
 function! s:find_by_title(title) abort
@@ -765,6 +894,7 @@ function! s:render(lines, children, ...) abort
     let l:lines = s:with_ups(l:lines, l:ups)
   endif
   let l:lines = s:put_backs(l:lines, map(copy(l:backs), 's:blink(v:val)'))
+  if a:0 > 2 && l:grp | let l:lines = s:with_refs(l:lines, 'refgroup', a:3) | endif
   let l:d = s:down_start(l:lines)
   if l:d < 0 && (!l:grp || empty(a:children))
     return l:lines
@@ -775,7 +905,8 @@ function! s:render(lines, children, ...) abort
   endwhile
   " ふつうのノートに子の一覧は無い（子はバックリンク）。グループだけが group: / note: を持つ
   let l:down = l:grp ? s:arrange_down(s:down_list(l:lines), a:children) : []
-  let l:out = empty(l:down) ? l:base : l:base + [''] + s:down_out(l:down)
+  let l:tasks = s:markdown_tasks(l:lines) || (s:ctx_group == 1 && s:markdown_tasks(get(b:, 'the_note_yaml', [])))
+  let l:out = empty(l:down) ? l:base : l:base + [''] + s:down_out(l:down, l:tasks)
   return l:out
 endfunction
 
@@ -1093,6 +1224,7 @@ function! s:store(id, new) abort
       call s:set_buffer(l:b, l:new)
       call setbufvar(l:b, '&modified', 0)
       call setbufvar(l:b, 'the_note_ups', s:ups_in(l:new))
+      call setbufvar(l:b, 'the_note_refparents', s:refparents(l:new))
       call setbufvar(l:b, 'the_note_downs', s:downs_in(l:new))
       " 書いたファイルを Vim に読み直させる。しないと次の保存で
       " 「読み込んだあとにファイルが変わりました。上書きしますか (y/n)?」と聞かれる
@@ -1117,7 +1249,9 @@ endfunction
 function! the_note#setup() abort
   let l:p = expand('<afile>:p')
   if !s:is_note(l:p) | return | endif
+  let b:the_note_yaml = []
   let b:the_note_ups = s:ups_in(s:lines())
+  let b:the_note_refparents = s:refparents(s:lines())
   let b:the_note_downs = s:downs_in(s:lines())
   let b:the_note_links = s:body_links(s:lines())
   let b:the_note_mark_heads = s:mark_heads(s:lines())
@@ -1141,6 +1275,8 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gl :call the_note#blocks('link')<CR>
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
+  nnoremap <buffer><silent> gt <Cmd>call the_note#tag#open()<CR>
+  xnoremap <buffer><silent> gt <Cmd>call the_note#tag#visual()<CR>
   nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
   " gw / Ctrl+J: ノートの最後に --- を入れて書き始める（g- は廃止。g- は文字を小さく）。入力中 Ctrl+L: 押した行の下で分ける
   nnoremap <buffer><silent> gw :call the_note#divider_end()<CR>
@@ -1149,7 +1285,6 @@ function! the_note#setup() abort
   inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
   nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
   nnoremap <buffer><silent> go :call the_note#go#open()<CR>
-  nnoremap <buffer><silent> gz :call the_note#blocks('org')<CR>
   nnoremap <buffer><silent> gu :call the_note#go_up()<CR>
   nnoremap <buffer><silent> gx :call the_note#squeeze_blanks()<CR>
   nnoremap <buffer><silent> gy :call the_note#toggle_yaml()<CR>
@@ -1161,6 +1296,7 @@ function! the_note#setup() abort
   inoremap <buffer><silent> <C-v> <Cmd>call the_note#paste_clipboard('i')<CR>
   nnoremap <buffer><silent> gm :call the_note#open#current()<CR>
   " スワップは作らず、こまめに自動で保存する。外（AI など）で書き換えられたら黙って読み直す
+  let l:group = s:is_group(fnamemodify(l:p, ':t:r'))
   setlocal noswapfile autoread
   augroup the_note_buffer
     autocmd! * <buffer>
@@ -1174,12 +1310,16 @@ function! the_note#setup() abort
     autocmd BufUnload <buffer> call s:cancel_autosave(str2nr(expand('<abuf>')))
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
     autocmd FileChangedShell <buffer> call s:shell_changed(str2nr(expand('<abuf>')))
-    autocmd FileChangedShellPost,BufEnter <buffer> call s:hide_yaml() | call s:fold_quiet()
+    autocmd FileChangedShellPost,BufEnter <buffer> if str2nr(expand('<abuf>')) == bufnr('%') | call s:hide_yaml() | call s:up_labels() | call s:fold_quiet() | endif
     " （checktime で別のバッファの分が来ることもあるので、b: ではなく <abuf> に）
     autocmd FileChangedShellPost <buffer> call setbufvar(str2nr(expand('<abuf>')), 'the_note_base', readfile(expand('<afile>:p')))
+    if l:group
+      autocmd BufEnter,FileChangedShellPost,TextChanged,InsertLeave <buffer> if str2nr(expand('<abuf>')) == bufnr('%') | call the_note#go#tasks_refresh() | endif
+    endif
   augroup END
   call the_note#syntax()
   call s:hide_yaml()
+  call s:up_labels()
   call s:fold_quiet()
   " 無いノートへのリンクは、開いたときに消す（あとで自動で保存される）
   if s:has_dead(s:lines())
@@ -1189,6 +1329,7 @@ function! the_note#setup() abort
     setlocal nomodified
     let b:the_note_base = l:new
   endif
+  if l:group | call the_note#go#tasks_refresh() | endif
 endfunction
 
 " \?  ショートカットの一覧（README の表から作る）
@@ -1206,7 +1347,7 @@ function! the_note#help() abort
   endif
   let l:sections = [
         \ ['移動・検索', [['gj', '今日のジャーナリング'], ['gi', 'Index'], ['gs', 'ブロックを探して移動'], ['Enter', 'リンク先へ移動'], ['Tab / S-Tab', '次・前のリンク'], ['Backspace / g.', '戻る・進む'], ['_', '直前のノートと往復']]],
-        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['gw / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルの上の一番近い印（無ければブロックの名前）を付ける・変える'], ['gc', '今のページのブロックをグループに入れる（打つと全体から・Space で複数・v で未分類）'], ['gz', 'グループ編集（m 移す・g 統合・n 新規・r 改名・x 解体・c チェック・d 外す）'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
+        \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['gw / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルの上の一番近い印（無ければブロックの名前）を付ける・変える'], ['go', 'ブロックの表示・絞り込み・選択'], ['gt', '選択した文章にタグを付ける'], ['r', 'グループ内の go で参照先を登録する'], ['C', 'グループ内の go で Markdown のチェック欄を作る・外す'], ['Space', '通常画面で Markdown のチェックを切り替える'], ['a', 'グループ内の go でグループを編集する'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → ブロックの中へ（Enter・r その行に印 ／ s 分ける） ／ b・BS 戻る ／ r 名前・印 ／ 1〜4 すべて・印・ブロック・ライン ／ o 個別ノートの中も ／ t 続けて ⇔ 1回で ／ q・Ctrl+Q 閉じる ／ ? ほかのキー']]],
         \ ['編集・表示', [['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
         \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
@@ -1318,11 +1459,13 @@ endfunction
 
 function! s:before_write() abort
   let l:id = expand('%:t:r')
-  if s:is_group(l:id) && s:group_name_taken(s:title_in(getline(1, 30), l:id), l:id)
+  let l:raw = s:lines()
+  let l:title = s:title_in(l:raw, l:id)
+  if s:is_group(l:id) && l:title !=# get(b:, 'the_note_title', l:title)
+        \ && s:group_name_taken(l:title, l:id, get(s:ups_in(l:raw), 0, 'index'))
     throw '同じ名前のグループが既にあります'
   endif
   let l:id = expand('<afile>:t:r')
-  let l:raw = s:lines()
   let l:old = s:convert_files(l:raw)
   " down に手で書き足したリンクは、相手の up に自分を書いて本当の子にする
   let l:known = get(b:, 'the_note_downs', [])
@@ -1344,9 +1487,10 @@ function! s:before_write() abort
   let l:heads = s:mark_heads(l:old)
   call s:sync_mark_heads(l:id, get(b:, 'the_note_mark_heads', l:heads), l:heads)
   let b:the_note_mark_heads = l:heads
+  let l:relations = s:rel_args(l:id)
   let s:ctx_group = s:is_group(l:id)
   try
-    let l:new = call('s:render', [l:old] + s:rel_args(l:id))
+    let l:new = call('s:render', [l:old] + l:relations)
   finally
     let s:ctx_group = -1
   endtry
@@ -1363,7 +1507,8 @@ function! s:after_write() abort
   let l:new_ups = s:ups_in(s:lines())
   let l:old_ups = get(b:, 'the_note_ups', [])
   " 外した親・足した親・題が変わったかもしれない親を全部作り直す
-  for l:p in uniq(sort(l:old_ups + l:new_ups))
+  let l:refs = s:refparents(s:lines())
+  for l:p in uniq(sort(l:old_ups + l:new_ups + get(b:, 'the_note_refparents', []) + l:refs))
     if l:p !=# l:id
       call s:update(l:p)
     endif
@@ -1375,6 +1520,7 @@ function! s:after_write() abort
   endfor
   let b:the_note_links = l:new_links
   let b:the_note_ups = l:new_ups
+  let b:the_note_refparents = l:refs
   let b:the_note_downs = s:downs_in(s:lines())
   let l:title = s:title_in(getline(1, 20), l:id)
   let l:old_title = get(b:, 'the_note_title', l:title)
@@ -1442,10 +1588,11 @@ function! s:new_id() abort
   return strftime('%Y%m%d%H%M%S', l:t)
 endfunction
 
-function! s:group_name_taken(title, except) abort
+function! s:group_name_taken(title, except, ...) abort
   for l:p in globpath(s:dir(), '*.md', 0, 1)
     let l:id = fnamemodify(l:p, ':t:r')
     if l:id !=# a:except && s:is_group(l:id) && trim(s:title(l:id)) ==# trim(a:title)
+          \ && (!a:0 || get(s:ups_in(s:read(l:id)), 0, 'index') ==# a:1)
       return 1
     endif
   endfor
@@ -1470,6 +1617,16 @@ function! s:create(title, parent, ...) abort
   if a:parent !=# ''
     call s:update(a:parent)
   endif
+  return l:id
+endfunction
+
+function! s:create_tag_group(title, parent) abort
+  if a:title ==# '' || a:title =~# '[/#\[\]]' || s:group_name_taken(a:title, '', a:parent)
+    throw 'この場所ではグループ名を使えません: ' . a:title
+  endif
+  let l:id = s:new_id()
+  call writefile(['# ' . a:title, 'parent:', s:link(a:parent)], s:path(l:id))
+  call s:update(a:parent)
   return l:id
 endfunction
 
@@ -1566,7 +1723,7 @@ function! the_note#jump_link(forward) abort
   if !empty(l:cands) | call cursor(l:cands[0][0], l:cands[0][1]) | endif
 endfunction
 
-" グループを作る（gz の画面や試験から）。parent の下に。作ったグループの ID を返す
+" 旧形式のグループを作り、その ID を返す（既存の呼び出し用）
 function! the_note#create_group(title, ...) abort
   return s:create(a:title, a:0 ? a:1 : s:topic_root(), 1)
 endfunction
@@ -2705,9 +2862,6 @@ function! the_note#blocks(act, ...) abort
         \ 'self': s:is_note(expand('%:p')) ? expand('%:t:r') : ''}
   if a:0 && !empty(a:1)
     let l:ctx.state = a:1
-  elseif a:act ==# 'org'
-    " gz: グループ編集（index の直下から。入力の状態）
-    let l:ctx.state = {'kind': 'groups', 'gstack': [], 'mode': 'input'}
   endif
   if a:0 > 1 | call extend(l:ctx, a:2) | endif
   call the_note#browse#start('blocks', s:dir(), '', 0, 0, l:ctx)
@@ -2953,17 +3107,38 @@ function! s:find_line(lines, k, want) abort
 endfunction
 
 function! s:apply_result(ctx, res) abort
+  if has_key(a:res, 'tag')
+    let l:token = the_note#tag#undo_snapshot()
+    try
+      return s:apply_result_inner(a:ctx, a:res)
+    finally
+      call the_note#tag#undo_seal(l:token)
+    endtry
+  endif
+  call system('python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' undo-snap ' . shellescape(s:dir()))
+  return s:apply_result_inner(a:ctx, a:res)
+endfunction
+
+function! s:apply_result_inner(ctx, res) abort
   let l:st = copy(get(a:ctx, 'state', {}))
   for l:k in ['result', 'pending', 'dest', 'naming', 'name', 'help']
     let l:st[l:k] = v:null
   endfor
   let l:st.sel = []
-  call system('python3 -I ' . shellescape(s:root() . '/bin/the-note-browse') . ' undo-snap ' . shellescape(s:dir()))
   let l:op = a:res.op
+  let l:tagging = has_key(a:res, 'tag')
   let l:from = get(a:res, 'from', '')
   let l:gs = copy(get(a:res, 'groups', []))
   if get(a:res, 'group', '') !=# '' | call add(l:gs, a:res.group) | endif
   try
+    if l:tagging
+      let l:tag = a:res.tag
+      let l:parent = l:tag.parent
+      for l:title in l:tag.create
+        let l:parent = s:create_tag_group(l:title, l:parent)
+      endfor
+      if !empty(l:tag.create) | call add(l:gs, l:parent) | endif
+    endif
     if type(get(a:res, 'new', v:null)) == v:t_dict && !empty(a:res.new)
       call add(l:gs, s:create(a:res.new.name, a:res.new.parent ==# '' ? 'index' : a:res.new.parent, 1))
     endif
@@ -2980,22 +3155,26 @@ function! s:apply_result(ctx, res) abort
   let l:n = 0
   " 印を入れると、関係の行（backlinks: など）が上に足されて行がずれることがある。先に各行の文を覚えておき、近くの同じ文の行を使う
   let l:want = {}
+  let l:scopes = l:tagging ? the_note#tag#scopes() : {}
+  let l:previous = deepcopy(l:scopes)
   for l:it in a:res.items
-    if l:it[0] ==# 'block' && s:exists(l:it[1])
+    if index(['block', 'line'], l:it[0]) >= 0 && s:exists(l:it[1])
       let l:want[l:it[1] . ':' . l:it[2]] = get(s:read(l:it[1]), str2nr(l:it[2]) - 1, '')
     endif
   endfor
   for l:it in sort(copy(a:res.items), {x, y -> x[1] ==# y[1] ? y[2] - x[2] : (x[1] <# y[1] ? -1 : 1)})
     let [l:kind, l:id, l:k] = [l:it[0], l:it[1], str2nr(l:it[2])]
     if !s:exists(l:id) | continue | endif
-    if l:kind ==# 'block'
+    if index(['block', 'line'], l:kind) >= 0
       let l:k = s:find_line(s:read(l:id), l:k, get(l:want, l:id . ':' . l:it[2], ''))
       let l:line = get(s:read(l:id), l:k - 1, '')
       let l:t = s:mark_text(l:line)
       if l:t ==# ''
         if l:op ==# 'remove' | continue | endif
-        let l:nk = l:id . ':' . l:k
-        let l:t = s:put_mark(l:id, l:k, get(get(a:res, 'names', {}), l:nk, s:auto_name(l:id, l:k)))
+        let l:names = get(a:res, 'names', {})
+        let l:name = get(l:names, l:id . ':' . l:it[2], get(l:names, l:id . ':' . l:k, ''))
+        if l:name ==# '' | let l:name = s:auto_name(l:id, l:k) | endif
+        let l:t = s:put_mark(l:id, l:k, l:name)
         if l:t ==# '' | continue | endif
         call s:auto_set(l:id, l:t, 1)
       endif
@@ -3003,7 +3182,13 @@ function! s:apply_result(ctx, res) abort
         call s:unlist_mark(l:from, l:id, s:anchor_key(s:anchor(l:t)))
       endif
       if l:op !=# 'remove'
-        for l:x in l:gs | call s:list_mark(l:x, l:id, l:t) | endfor
+        for l:x in l:gs
+          let l:added = s:list_mark(l:x, l:id, l:t)
+          if l:tagging
+            let l:key = l:id . '#' . s:anchor_key(l:t)
+            call the_note#tag#scope(l:scopes, l:key, l:x, l:kind ==# 'line' ? l:it[3] : '', l:added)
+          endif
+        endfor
       endif
       let l:keys[l:id] = get(l:keys, l:id, []) + [s:anchor_key(l:t)]
       let l:done[l:id . '#' . s:anchor_key(l:t)] = l:op ==# 'remove' ? '' : join(map(copy(l:gs), 's:title(v:val)'), '・')
@@ -3025,13 +3210,13 @@ function! s:apply_result(ctx, res) abort
   for l:x in uniq(sort(filter([l:from] + l:gs, 'v:val !=# "" && v:val !=# "index"')))
     call s:update(l:x)
   endfor
+  if l:tagging && l:scopes !=# l:previous | call the_note#tag#save_scopes(l:scopes) | endif
   let l:verb = {'classify': 'に入れました', 'add': 'に追加しました', 'move': 'に移しました', 'remove': 'から外しました'}[l:op]
   echo l:n . ' 件を ' . (l:op ==# 'remove' ? s:title(l:from) : join(map(copy(l:gs), 's:title(v:val)'), '・')) . ' ' . l:verb . '（u で取り消し）'
   " 戻る所: m / a / d は元の画面、未分類から分類したら未分類へ（分類したものは閉じるまで「→ グループ」で残す）
-  " 戻る所: gz の m / d と、未分類から分類したら元の画面（未分類は、分類したものを閉じるまで「→ グループ」で残す）。
   " gc の一覧から分類したら、続ける設定（t）なら一覧へ・そうでなければ閉じる
   let l:back = get(a:res, 'back', v:null)
-  if has_key(a:ctx, 'after') | return | endif   " go から: go の画面に戻る（s:done が ctx.after を呼ぶ）
+  if has_key(a:ctx, 'after') | return l:g | endif
   if !get(a:res, 'stay', 0) && !s:cont() | return | endif
   if type(l:back) == v:t_dict
     call extend(l:st, filter(copy(l:back), 'v:key !=# "q"'))
@@ -3314,24 +3499,17 @@ function! s:list_mark(group, id, text) abort
   if trim(a:text) ==# '' | return 0 | endif
   let l:line = '[' . substitute(a:text, '[][]', '', 'g') . '](' . a:id . '.md#' . s:anchor(a:text) . ')'
   let l:lines = s:read(a:group)
-  if index(map(copy(l:lines), 's:anchor_key(v:val)'), s:anchor_key(l:line)) >= 0 | return 0 | endif
+  if index(map(copy(l:lines), 's:anchor_key(substitute(v:val, s:task_box, "", ""))'), s:anchor_key(l:line)) >= 0 | return 0 | endif
   let l:tidy = s:down_list(l:lines)
   while !empty(l:tidy) && l:tidy[-1] =~# '^\s*$' | call remove(l:tidy, -1) | endwhile
   call s:place_new(l:tidy, a:id, l:line)
   let l:d = s:down_start(l:lines)
   let l:base = l:d < 0 ? l:lines : l:lines[: l:d - 1]
   while !empty(l:base) && l:base[-1] =~# '^\s*$' | call remove(l:base, -1) | endwhile
-  call s:store(a:group, l:base + [''] + s:down_out(l:tidy) + [''])
+  call s:store(a:group, l:base + [''] + s:down_out(l:tidy, s:markdown_tasks(l:lines)) + [''])
   return 1
 endfunction
 
-
-" ---------------------------------------------------------------- グループ編集（gz）
-" gs と同じ画面で、グループだけを階層で（→ 中へ・← 上へ）。m 移す・g 統合・n 新規・r 改名・x 解体・c チェック・d 外す。
-" 中身は bin/the-note-browse（直す前に取り消し用の写しを取る。一覧の u）。テキストの木は 2026-12-13 に廃止
-function! the_note#groups() abort
-  call the_note#blocks('org')
-endfunction
 
 let s:root_dir = expand('<sfile>:p:h:h')
 function! s:root() abort

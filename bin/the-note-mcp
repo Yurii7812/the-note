@@ -572,7 +572,7 @@ def mark_location(n, value):
 
 
 def mark_ref(line, i, key):
-    m = tn.LINK.fullmatch(line.strip())
+    m = tn.member_link(line)
     return m and m.group(2) == i and m.group(3) and tn.anchor_key(m.group(3)) == key
 
 
@@ -609,7 +609,7 @@ def t_set_mark_groups(a):
                 put_down(g, [l for l in rows if not mark_ref(l, n.id, key)])
             elif not have and g.id in wanted:
                 # 小グループのかたまりの後、印・ノートのかたまりの先頭。
-                pos = next((i for i, l in enumerate(rows) if (m := tn.LINK.fullmatch(l.strip()))
+                pos = next((i for i, l in enumerate(rows) if (m := tn.member_link(l))
                             and (m.group(3) or not notes.get(m.group(2)) or not notes[m.group(2)].is_group)), len(rows))
                 if pos == len(rows) and rows and rows[-1].strip():
                     rows.append('')
@@ -917,9 +917,9 @@ def t_dissolve_group(a):
             if any(m.group(2) == n.id for l in x.body for m in tn.LINK.finditer(l)):
                 raise ValueError('本文からこのグループを参照しているノートがあります: ' + x.title)
         rows = [l for l in tn.down_lines(n.lines) if l.strip()]
-        if any(not tn.LINK.fullmatch(l.strip()) for l in rows):
+        if any(not tn.member_link(l) for l in rows):
             raise ValueError('グループに独自の行があります。先に整理してください')
-        marks = [l for l in rows if tn.LINK.fullmatch(l.strip()).group(3)]
+        marks = [l for l in rows if tn.member_link(l).group(3)]
         if marks and 'index' in parents:
             raise ValueError('index に印を直接移すことはできません。先に分類先を指定してください')
         for x in notes.values():
