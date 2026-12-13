@@ -8,6 +8,7 @@
 
 highlight default TheNoteGoSel ctermbg=238 guibg=#3a3f4b
 
+let s:bar = 'Tab ブロック  Space 選ぶ  v/V→Space 足す  c 分類  x 不要  Esc 解除  u 戻す  ga 名前  go 終わる'
 let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'c', 'x', '<Esc>', 'u']
 let s:xkeys = ['<Space>', 'c', 'x']
 
@@ -58,11 +59,11 @@ function! s:attach() abort
     let l:saved.x[l:k] = maparg(l:k, 'x', 0, 1)
   endfor
   let b:the_note_go_saved = l:saved
-  " 下の表示はルーラー（コマンド行の右）に出す。窓の高さが変わらないので、画面は1行も動かない
-  if !exists('g:the_note_go_ruler')
-    let g:the_note_go_ruler = {'ru': &ruler, 'ruf': &rulerformat}
-  endif
-  set ruler
+  " 左下のバー（普通の文字の色）。見ている所は動かさない
+  let b:the_note_go_win = {'ls': &laststatus, 'stl': &l:statusline}
+  let l:view = winsaveview()
+  set laststatus=2
+  call winrestview(l:view)
   nnoremap <buffer><silent><nowait> <Tab>   :call <SID>jump(1)<CR>
   nnoremap <buffer><silent><nowait> <S-Tab> :call <SID>jump(-1)<CR>
   nnoremap <buffer><silent><nowait> <Space> :call <SID>toggle()<CR>
@@ -93,24 +94,22 @@ function! s:detach() abort
     let l:m = get(b:the_note_go_saved.x, l:k, {})
     if !empty(l:m) && get(l:m, 'buffer', 0) | call mapset('x', 0, l:m) | endif
   endfor
-  if exists('g:the_note_go_ruler')
-    let &ruler = g:the_note_go_ruler.ru
-    let &rulerformat = g:the_note_go_ruler.ruf
-    unlet g:the_note_go_ruler
-  endif
+  let l:view = winsaveview()
+  let &laststatus = b:the_note_go_win.ls
+  let &l:statusline = b:the_note_go_win.stl
+  call winrestview(l:view)
   call s:unpaint()
   augroup the_note_go_buf
     autocmd! * <buffer>
   augroup END
-  unlet b:the_note_go b:the_note_go_saved
+  unlet b:the_note_go b:the_note_go_saved b:the_note_go_win
 endfunction
 
 function! s:status() abort
   let l:st = b:the_note_go
   let l:n = len(l:st.sel)
-  let l:t = 'go ｜ ' . (l:st.order ==# 'thread' ? 'スレッド優先' : '時系列') . (l:n ? ' ｜ 選択 ' . l:n : '')
-  let &rulerformat = '%' . (strdisplaywidth(l:t) + 2) . '(%=' . escape(l:t, '%') . '%)'
-  redrawstatus
+  let l:t = ' go ｜ ' . (l:st.order ==# 'thread' ? 'スレッド優先' : '時系列') . (l:n ? ' ｜ 選択 ' . l:n : '') . ' ｜ ' . s:bar
+  let &l:statusline = '%#Normal#' . escape(l:t, '%') . '%='
 endfunction
 
 " ---------------------------------------------------------------- ブロックの位置（直したら作り直す）
