@@ -164,8 +164,9 @@ function! the_note#go#unorder(buf, lines) abort
   endfor
   let l:out = a:lines[: l:v.h - 1]
   if l:v.h == 0 | let l:out = [] | endif
+  " 見せている1つの区切りの中に、元で続いている単位（同じブロックの中）がいくつか入っていることがある: 頭の単位に全部入れる
   for l:i in range(l:v.all)
-    if l:i | call add(l:out, '---') | endif
+    if l:i && l:v.glue[l:i] ==# '---' | call add(l:out, '---') | endif
     call extend(l:out, l:by[l:i])
   endfor
   return l:out + (l:v.t ? a:lines[len(a:lines) - l:v.t :] : [])
@@ -198,7 +199,7 @@ function! s:to_time(lnum) abort
     if a:lnum >= l:a - 1 && a:lnum <= l:b
       let l:i = l:v.perm[l:j]
       let l:t = l:v.h + 1
-      for l:x in range(l:i) | let l:t += l:len[l:x] + 1 | endfor
+      for l:x in range(l:i) | let l:t += l:len[l:x] + (l:v.glue[l:x + 1] ==# '---') | endfor
       return l:t + max([0, a:lnum - l:a])
     endif
   endfor
@@ -280,19 +281,25 @@ function! s:fresh(...) abort
   let l:show = l:h ? l:time[: l:h - 1] : []
   let l:dpos = repeat([0], l:n)
   let l:vis = repeat([0], l:n)
+  let l:glue = map(copy(l:lay.blocks), 'get(v:val, "glue", v:key ? "---" : "")')
+  " 区切りで分けて見せる。元で続いている単位（同じブロックの中で、前の単位のすぐ次）は区切らずにつなげる
+  let l:heads = []
   for l:j in range(len(l:perm))
-    if l:j | call add(l:show, l:syms[l:j]) | endif
-    let l:dpos[l:perm[l:j]] = len(l:show) + 1
-    let l:vis[l:perm[l:j]] = 1
-    call extend(l:show, l:blk[l:perm[l:j]])
+    let l:u = l:perm[l:j]
+    let l:join = l:j && l:u == l:perm[l:j - 1] + 1 && l:glue[l:u] ==# ''
+    if l:j && !l:join | call add(l:show, l:syms[l:j]) | endif
+    if !l:join | call add(l:heads, l:u) | endif
+    let l:dpos[l:u] = len(l:show) + 1
+    let l:vis[l:u] = 1
+    call extend(l:show, l:blk[l:u])
   endfor
   let l:hidden = {}
   for l:i in range(l:n)
     if !l:vis[l:i] | let l:hidden[l:i] = l:blk[l:i] | endif
   endfor
   call extend(l:show, l:tail ? l:time[len(l:time) - l:tail :] : [])
-  let l:view = l:perm == range(l:n) && l:syms[1:] == repeat(['---'], l:n - 1) ? {} :
-        \ {'h': l:h, 't': l:tail, 'n': len(l:perm), 'all': l:n, 'perm': l:perm, 'hidden': l:hidden}
+  let l:view = l:show ==# l:time ? {} :
+        \ {'h': l:h, 't': l:tail, 'n': len(l:heads), 'all': l:n, 'perm': l:heads, 'hidden': l:hidden, 'glue': l:glue}
   let b:the_note_go_view = {}
   if l:show !=# the_note#call('buf_lines_raw', bufnr('%'))
     call the_note#call('go_put', bufnr('%'), l:show)
@@ -303,7 +310,7 @@ function! s:fresh(...) abort
   let l:t = l:h + 1
   for l:i in range(l:n)
     call add(l:tpos, l:t)
-    let l:t += len(l:blk[l:i]) + 1
+    let l:t += len(l:blk[l:i]) + (l:i + 1 < l:n && l:glue[l:i + 1] ==# '---')
   endfor
   let l:st.lay = {'yoff': l:yoff, 'h': l:h, 'n': l:n, 'blocks': l:lay.blocks, 'dpos': l:dpos, 'tpos': l:tpos,
         \ 'len': map(copy(l:blk), 'len(v:val)'), 'vis': l:vis, 'perm': l:perm, 'syms': l:syms, 'total': len(l:show)}

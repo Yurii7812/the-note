@@ -3048,9 +3048,31 @@ def go_order(path, want_cls=False):
     for g in simg:
         cnt[g] = cnt.get(g, 0) + 1
     simg = [g if g >= 0 and cnt[g] > 1 else -1 for g in simg]
-    return {'ylen': n.ylen, 'start': start, 'end': end,
-            'blocks': [{'lo': s, 'hi': e, 'k': b['k'], 'thread': thread[i], 'sim': simg[i], 'cls': cls[i]}
-                       for i, ((s, e), b) in enumerate(zip(segs, bl))]}
+    # 並べる単位: ふつうはブロック。未分類だけを見るときは、ブロックの中の分類済みの印（印から次の印まで）も分ける。
+    # glue: 前の単位とのあいだ（'---' か ''＝同じブロックの続き）
+    units = []
+    for i, ((s, e), b) in enumerate(zip(segs, bl)):
+        base = {'thread': thread[i], 'sim': simg[i]}
+        pieces = [(s, cls[i])]
+        if want_cls:
+            code = False
+            for k in range(s, e):
+                if n.lines[k].lstrip().startswith('```'):
+                    code = not code
+                m = tn.MARK.match(n.lines[k])
+                if code or not m or tn.in_meta(n.lines, k):
+                    continue
+                key = tn.anchor_key(tn.mark_label(m.group(1)))
+                c = bool(mgroups.get((n.id, key))) or f'{n.id}#{key}' in ex
+                if k == s or not any(l.strip() for l in n.lines[pieces[-1][0]:k]):
+                    pieces[-1] = (pieces[-1][0], c)   # 前に文が無ければ、この印の分に含める
+                elif c != pieces[-1][1]:
+                    pieces.append((k, c))
+        for j, (ps, pc) in enumerate(pieces):
+            pe = pieces[j + 1][0] if j + 1 < len(pieces) else e
+            units.append(dict(base, lo=ps, hi=pe, k=b['k'] if j == 0 else ps + 1, cls=pc,
+                              glue='---' if j == 0 and i > 0 else ''))
+    return {'ylen': n.ylen, 'start': start, 'end': end, 'blocks': units}
 
 
 def main():

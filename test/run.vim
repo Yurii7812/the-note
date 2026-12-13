@@ -1168,6 +1168,26 @@ let s:F2 = readfile(s:gfile)
 call Ok(index(s:F2, '元の話の本文') >= 0 && index(s:F2, '最後のブロック（直した）') > index(s:F2, '三'), 'go m: 隠したまま直しても、隠したブロックは消えない: ' . string(s:F2))
 call the_note#go#t('set_order', 'unc')
 call Ok(index(getline(1, '$'), '元の話の本文') > 0, 'go m: もう一度で全部')
+" m: ブロックの途中にある分類済みの印は、その印の分だけ隠す
+let s:gc = '20000912000001'
+let s:gcf = g:the_note_dir . '/' . s:gc . '.md'
+call writefile(['---', 'diary: 2000-09-12', '---', '# 2000-09-12', '', 'ふつうの文', '', '### 分類した印', '', '印の文', '', '---', '', '次のブロック'], s:gcf)
+execute 'edit ' . fnameescape(s:gcf)
+let s:mk = index(readfile(s:gcf), '### 分類した印') + 1
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
+      \ 'state': {'result': {'op': 'classify', 'items': [['block', s:gc, s:mk]], 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), s:gc, [], the_note#go#t('keep'), 1)
+call the_note#go#t('set_order', 'unc')
+let s:L = getline(1, '$')
+call Ok(index(s:L, 'ふつうの文') >= 0 && index(s:L, '印の文') < 0 && index(s:L, '次のブロック') > 0, 'go m: 途中の分類済みの印だけ隠す: ' . string(s:L))
+call setline(search('^ふつうの文$', 'w'), 'ふつうの文（直した）')
+silent update
+call the_note#go#t('sync')
+let s:F3 = readfile(s:gcf)
+call Ok(index(s:F3, 'ふつうの文（直した）') >= 0 && index(s:F3, '印の文') > index(s:F3, 'ふつうの文（直した）') && index(s:F3, '印の文') < index(s:F3, '次のブロック') && count(s:F3, '---') == 3, 'go m: 隠した印の分も元の位置に残る: ' . string(s:F3))
+call the_note#go#t('set_order', 'unc')
+call Ok(the_note#lines() == s:F3[3:], 'go m: もう一度で元どおり: ' . string(getline(1, '$')))
+execute 'edit ' . fnameescape(s:gfile)
 " グループのノート: 中のリンクを選んで移す・ほかにも入れる
 call timer_stopall()
 let s:gx = the_note#create_group('go移し先', 'index')
