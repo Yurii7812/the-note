@@ -2833,12 +2833,8 @@ def main():
     a = sys.argv[1:]
     if a and a[0] == 'go':
         o = json.loads(a[2])
-        pr = load_prefs()
         view = o.get('view') or 'note'
-        chain = o.get('chain')
-        if chain is None:
-            chain = bool(pr.get('go_chain', False))
-        save_prefs('go_chain', bool(chain))
+        chain = bool(o.get('chain'))
         return print(json.dumps(go_render(a[1], o.get('id', ''), view, bool(chain)), ensure_ascii=False))
     if a and a[0] == 'go-excl':
         return print(go_excl(a[1], json.loads(a[2])))
