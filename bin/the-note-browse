@@ -2701,6 +2701,12 @@ def block_view_lines(n, b, skip_link=False):
     return out
 
 
+def short_name(n, b):
+    """たたんだスレッドに出す名前: 30〜40 文字（名前があれば名前、無ければ自動の名前と同じ決まり）"""
+    t = b['name'] or auto_name(n, b)
+    return t if len(t) <= AUTO_LEN else t[:AUTO_LEN] + '…'
+
+
 def go_render(v, nid, view, chain):
     """整理の画面の中身: {'lines', 'src': [[ID, 行] か None], 'items': [{'s','e','kind','id','k','chain'}], 'title'}"""
     notes = tn.load(v)
@@ -2775,11 +2781,29 @@ def go_render(v, nid, view, chain):
                     items.append({'s': k + 1 - n.ylen, 'e': k + 1 - n.ylen, 'kind': kind, 'id': m.group(2), 'k': kk,
                                   'chain': [[m.group(2), kk]]})
             else:
+                mgroups = relations(notes)[0]
+                ex = load_excl(v)
                 for b in blocks_of(n):
                     ls = block_view_lines(n, b)
-                    if ls:
-                        items.append({'s': ls[0][0] - n.ylen, 'e': ls[-1][0] - n.ylen, 'kind': 'block', 'id': n.id,
-                                      'k': b['k'], 'chain': chain_keys((n.id, b['k']))})
+                    if not ls:
+                        continue
+                    key = (n.id, b['k'])
+                    ch = chain_of(key, parent, kids) if key in blocks else [key]
+                    # スレッドの、このノートに無いブロック（書いた順）。このノートの最初のブロックの所にだけ出す
+                    others = []
+                    mine = [x for x in ch if x[0] == n.id]
+                    if mine and mine[0] == key:
+                        for x in ch:
+                            if x[0] == n.id:
+                                continue
+                            n2, b2 = blocks[x]
+                            others.append({'id': x[0], 'k': x[1], 'title': n2.title, 'name': short_name(n2, b2),
+                                           'lines': [l for _, l in block_view_lines(n2, b2, skip_link=x in parent)]})
+                    items.append({'s': ls[0][0] - n.ylen, 'e': ls[-1][0] - n.ylen, 'kind': 'block', 'id': n.id,
+                                  'k': b['k'], 'chain': [list(x) for x in ch],
+                                  'name': short_name(n, b), 'others': others,
+                                  'cls': bool(b['name']) and bool(mgroups.get((n.id, block_key(b)))),
+                                  'excl': f'{n.id}#{block_key(b)}' in ex})
         else:
             # 続きをまとめる: このノートのブロックの順に、続きのまとまりを連ねる（ほかの日のブロックも）
             emit('# ' + n.title)
@@ -2829,6 +2853,85 @@ def go_excl(v, items):
     return len(keys)
 
 
+GO_LIMIT = 4
+
+
+def go_text_lines(n, b, skip_link):
+    """ブロックの本文の行（ファイルの行, 文）: 印の行・関係の行・空行を除く。skip_link: 続きの先頭のリンクの行も除く"""
+    out = [(k, l) for k, l in block_view_lines(n, b, skip_link) if l.strip() and not tn.MARK.match(l)]
+    return out
+
+
+def go_list(v, nid, order, limit, opened):
+    """go: 今のノートを縮めた一覧。order: time（時系列）/ thread（スレッド優先）。limit: 4 行まで。opened: 全文にするブロック（'ID:k'）
+    返す: {'lines', 'entries': [{'s','e','id','k','jump'}], 'title'}"""
+    notes = tn.load(v)
+    n = notes.get(nid)
+    if not n or n.is_group:
+        return {'lines': ['（ブロックに分けて読めるノートではありません）'], 'entries': [], 'title': n.title if n else ''}
+    blocks, parent, kids = chain_index(notes)
+    bs = blocks_of(n)
+    pos = {b['k']: j for j, b in enumerate(bs)}
+    # スレッド: 続きでつながったブロックのうち、このノートにあるもの（2つ以上）。並びはノートの中の位置
+    thread_of, threads = {}, []
+    for b in bs:
+        key = (n.id, b['k'])
+        if key in thread_of or key not in blocks:
+            continue
+        mem = sorted({x for x in chain_of(key, parent, kids) if x[0] == n.id}, key=lambda x: pos.get(x[1], 0))
+        if len(mem) >= 2:
+            for x in mem:
+                thread_of[x] = len(threads)
+            threads.append(mem)
+    lines, entries = [], []
+
+    def put(b, indent, skip):
+        tl = go_text_lines(n, b, skip)
+        full = not limit or f'{n.id}:{b["k"]}' in opened
+        s = len(lines) + 1
+        if b['name']:
+            lines.append(indent + '### ' + b['name'])
+        show = tl if full or len(tl) <= GO_LIMIT else tl[:GO_LIMIT]
+        for _, l in show:
+            lines.append(indent + l)
+        if len(show) < len(tl):
+            lines.append(indent + f'+{len(tl) - len(show)}行')
+        if len(lines) < s:
+            lines.append(indent + '（空）')
+        jump = tl[0][0] if tl else (b['k'])
+        entries.append({'s': s, 'e': len(lines), 'id': n.id, 'k': b['k'], 'jump': jump})
+        lines.append('')
+
+    def put_thread(mem):
+        b0 = blocks[mem[0]][1]
+        lines.append(f'{short_name(n, b0)} ({len(mem)})')
+        lines.append('')
+        for x in mem:
+            put(blocks[x][1], '  ', x in parent)
+
+    done = set()
+    if order == 'thread':
+        for mem in threads:
+            put_thread(mem)
+        for b in bs:
+            if (n.id, b['k']) not in thread_of:
+                put(b, '', False)
+    else:
+        for b in bs:
+            key = (n.id, b['k'])
+            if key in thread_of:
+                t = thread_of[key]
+                if t not in done:
+                    done.add(t)
+                    put_thread(threads[t])
+                continue
+            put(b, '', False)
+    while lines and not lines[-1]:
+        lines.pop()
+    return {'lines': lines or ['（まだ文章がありません）'], 'entries': entries, 'title': n.title}
+
+
+
 def main():
     a = sys.argv[1:]
     if a and a[0] == 'go':
@@ -2836,6 +2939,17 @@ def main():
         view = o.get('view') or 'note'
         chain = bool(o.get('chain'))
         return print(json.dumps(go_render(a[1], o.get('id', ''), view, bool(chain)), ensure_ascii=False))
+    if a and a[0] == 'go-list':
+        o = json.loads(a[2])
+        pr = load_prefs()
+        for k in ('order', 'limit'):
+            if k in o:
+                save_prefs('go_' + k, o[k])
+        order = o.get('order', pr.get('go_order', 'time'))
+        limit = o.get('limit', pr.get('go_limit', True))
+        r = go_list(a[1], o.get('id', ''), order, bool(limit), set(o.get('opened', [])))
+        r.update({'order': order, 'limit': bool(limit)})
+        return print(json.dumps(r, ensure_ascii=False))
     if a and a[0] == 'go-excl':
         return print(go_excl(a[1], json.loads(a[2])))
     if a and a[0] == 'org':

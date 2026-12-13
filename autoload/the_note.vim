@@ -1144,6 +1144,8 @@ function! the_note#setup() abort
   inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
   nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
   nnoremap <buffer><silent> go :call the_note#go#open()<CR>
+  " gc: 分類（go が読み返す画面になったので、分類の置き場所が決まるまで戻す）
+  nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#blocks('org')<CR>
   nnoremap <buffer><silent> gu :call the_note#go_up()<CR>
   nnoremap <buffer><silent> gx :call the_note#squeeze_blanks()<CR>
