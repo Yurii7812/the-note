@@ -2549,6 +2549,7 @@ endfunction
 " id のノートの flnum 行目（ファイルの行）の上に、ブロックの名前「### name」を付ける。付けた（またはもうあった）名前を返す
 function! s:put_mark(id, flnum, name) abort
   let s:shift = {'at': 0, 'n': 0}
+  if a:id ==# expand('%:t:r') | call s:go_plain() | endif
   if a:id ==# expand('%:t:r')
     let l:lines = s:lines()
     let l:k = a:flnum - s:yoff() - 1
@@ -2583,6 +2584,7 @@ endfunction
 
 " 印の名前を変える（リンクの #印 と、同じ名前の表示名も）
 function! s:rename_mark(id, flnum, to) abort
+  if a:id ==# expand('%:t:r') | call s:go_plain() | endif
   if a:id ==# expand('%:t:r')
     let l:n = a:flnum - s:yoff()
     let l:from = s:mark_text(s:gl(l:n))
@@ -3915,6 +3917,14 @@ endfunction
 " ---------------------------------------------------------------- zl / zL リンクの表示名を変える
 
 " go（autoload/the_note/go.vim）から、この中の部品を使う
+" go で並べ替えて見せていたら、バッファを元の順に戻す（行の番号で直す前に。go があとで並べ直す）
+function! s:go_plain() abort
+  if empty(get(b:, 'the_note_go_view', {})) | return | endif
+  let l:lines = s:buf_lines(bufnr('%'))
+  call the_note#go#flatten(bufnr('%'))
+  call s:go_put(bufnr('%'), l:lines)
+endfunction
+
 " go: 並べ替えた中身をバッファに入れる（履歴に残さず、変更の印も付けない）
 function! s:go_put(buf, lines) abort
   let s:go_tmp = a:lines

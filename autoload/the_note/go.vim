@@ -256,6 +256,14 @@ function! s:fresh(...) abort
     call s:paint()
     return 1
   endif
+  " 外（分類・取り消しなど）でファイルが変わったのに、まだ読み直していなければ、ファイルの中身を入れる
+  " （ずれた中身で並べると、文がまざる）
+  let l:disk = readfile(expand('%:p'))
+  if !&modified && l:disk !=# the_note#call('full_lines', bufnr('%'))
+    call the_note#call('set_buffer', bufnr('%'), l:disk)
+    setlocal nomodified
+    let b:the_note_base = l:disk
+  endif
   let l:time = the_note#call('buf_lines', bufnr('%'))
   try
     let l:lay = json_decode(system(s:py() . ' go-order ' . shellescape(expand('%:p')) . (l:st.unc ? ' cls' : '')))

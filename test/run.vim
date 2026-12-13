@@ -6,7 +6,7 @@ runtime plugin/the_note.vim
 let g:fail = []
 function! Ok(cond, msg) abort
   if !a:cond | call add(g:fail, a:msg) | endif
-  if $GOLOG !=# "" | call writefile([(a:cond ? "ok " : "NG ") . a:msg[:150]], $GOLOG, "a") | endif
+  if $GOLOG !=# "" | call writefile([(a:cond ? "ok " : "NG ") . a:msg[:1500]], $GOLOG, "a") | endif
 endfunction
 function! s:ups_in_test(lines) abort
   return filter(copy(a:lines), 'v:val =~# "^\\(up\\|context\\|from\\|group\\):$"')
@@ -1121,6 +1121,20 @@ catch
 endtry
 call Ok(s:sepl > 0 && s:err =~# '区切り' && readfile(s:gfile) == s:F, 'go: 区切りを消したら保存しない: ' . s:sepl . s:err . string(getline(1, '$')))
 call setline(s:sepl, '-')
+" スレッド順のまま、後ろへ回ったブロックを Space で選んで分類: 印はそのブロックの頭に付く
+call cursor(search('^べつの話の一行目$', 'w'), 1)
+call the_note#go#t('toggle')
+let [s:items, s:_, s:__] = the_note#go#t('items', filter(copy(b:the_note_go.sel), 'v:val.kind ==# "block" && v:val.b == 1'))
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
+      \ 'state': {'result': {'op': 'classify', 'items': s:items, 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), s:ga, [], the_note#go#t('keep'), 1)
+let s:F = readfile(s:gfile)
+let s:bk = index(s:F, 'べつの話の一行目')
+let s:mk = s:bk
+while s:mk > 0 && s:F[s:mk] !~# '^###' && s:F[s:mk] !=# '---' | let s:mk -= 1 | endwhile
+call Ok(s:bk > 1 && s:F[s:mk] =~# '^### べつの話の一行目' && index(s:F, '-') < 0, 'go o: 並べ替えたまま分類しても、印は選んだブロックの頭: ' . join(s:F[4:], '|'))
+call the_note#go#t('undo')
+let s:F = readfile(s:gfile)
 " o でもう一度: 時系列に戻る
 call the_note#go#t('set_order', 'thread')
 call Ok(the_note#lines() == s:F[3:] && b:the_note_go.bar =~# '時系列', 'go o: 時系列に戻す: ' . string(getline(1, '$')))
@@ -1185,6 +1199,16 @@ silent update
 call the_note#go#t('sync')
 let s:F3 = readfile(s:gcf)
 call Ok(index(s:F3, 'ふつうの文（直した）') >= 0 && index(s:F3, '印の文') > index(s:F3, 'ふつうの文（直した）') && index(s:F3, '印の文') < index(s:F3, '次のブロック') && count(s:F3, '---') == 3, 'go m: 隠した印の分も元の位置に残る: ' . string(s:F3))
+" 隠している最中に Space で選んで分類: 印は選んだブロックの頭に付く
+call cursor(search('^次のブロック$', 'w'), 1)
+call the_note#go#t('toggle')
+let [s:items, s:_, s:__] = the_note#go#t('items', the_note#go#t('targets'))
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
+      \ 'state': {'result': {'op': 'classify', 'items': s:items, 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), s:gc, [], the_note#go#t('keep'), 1)
+let s:F3 = readfile(s:gcf)
+let s:nk = index(s:F3, '次のブロック')
+call Ok(s:nk > 0 && s:F3[s:nk - 1] ==# '' && index(s:F3, '### 次のブロック') > index(s:F3, '印の文') && index(s:F3, '### 次のブロック') < s:nk, 'go m: Space で選んだブロックの頭に印: ' . string(s:F3))
 call the_note#go#t('set_order', 'unc')
 call Ok(the_note#lines() == s:F3[3:], 'go m: もう一度で元どおり: ' . string(getline(1, '$')))
 execute 'edit ' . fnameescape(s:gfile)
