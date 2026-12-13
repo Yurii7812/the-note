@@ -2946,6 +2946,105 @@ def go_list(v, nid, order, limit, opened):
 
 
 
+# ---------------------------------------------------------------- go の並べ替え（このノートの中だけ）
+
+GO_SIM_MIN = 0.18   # これより似ていなければ、まとめない
+
+
+def go_tokens(text):
+    """似ている度合いのための語: 日本語は2文字ずつ、英数は単語"""
+    text = re.sub(r'\]\([^)]*\)', ']', text)
+    toks = []
+    for run in re.findall(r'[\u3040-\u30ff\u3400-\u9fff々ー]+', text):
+        toks += [run[i:i + 2] for i in range(len(run) - 1)] or [run]
+    toks += [w.lower() for w in re.findall(r'[A-Za-z0-9]{2,}', text)]
+    return toks
+
+
+def go_order(path):
+    """このノートのブロック（--- の間）ごとに: lo, hi（0 から・ファイルの行）, k, スレッドの番号, 類似の番号（無ければ -1）"""
+    import math
+    n = tn.Note(path)
+    notes = {n.id: n}
+    bl = blocks_of(n)
+    start, end = body_range(n)
+    # --- で区切った範囲（blocks_of と同じ数）
+    segs, lo, code = [], start, False
+    for k in range(start, end):
+        if n.lines[k].lstrip().startswith('```'):
+            code = not code
+        if not code and n.lines[k].strip() == '---':
+            segs.append((lo, k))
+            lo = k + 1
+    segs.append((lo, end))
+    # スレッド（続き）: 同じノートの中のリンクだけ
+    where = {}
+    for i, b in enumerate(bl):
+        for u in [b] + b['marks']:
+            if u['name']:
+                where[block_key(u)] = i
+    parent = {}
+    for i, b in enumerate(bl):
+        c = cont_target(notes, n, b)
+        if c and c[0] == n.id and c[1] in where and where[c[1]] != i:
+            parent[i] = where[c[1]]
+
+    def root(i):
+        seen = {i}
+        while i in parent and parent[i] not in seen:
+            i = parent[i]
+            seen.add(i)
+        return i
+    groups = {}
+    for i in range(len(bl)):
+        groups.setdefault(root(i), []).append(i)
+    thread = [-1] * len(bl)
+    for r, mem in groups.items():
+        if len(mem) > 1:
+            for i in mem:
+                thread[i] = min(mem)
+    # 類似: 2文字ずつの語の、ブロックの中での多さ × 珍しさ（どのブロックにもある語は軽く）
+    docs = []
+    for b in bl:
+        text = '\n'.join(l for _, l in b['lines'] if not tn.META.match(l))
+        docs.append(go_tokens(text) + go_tokens(b['name']) * 2)
+    N = len(docs)
+    df = {}
+    for d in docs:
+        for w in set(d):
+            df[w] = df.get(w, 0) + 1
+    vecs = []
+    for d in docs:
+        tf = {}
+        for w in d:
+            tf[w] = tf.get(w, 0) + 1
+        vec = {w: (1 + math.log(c)) * math.log((N + 1) / df[w]) for w, c in tf.items() if N < 4 or df[w] <= max(2, N * 0.4)}
+        norm = math.sqrt(sum(x * x for x in vec.values())) or 1
+        vecs.append({w: x / norm for w, x in vec.items()})
+
+    def sim(a, b):
+        if len(a) > len(b):
+            a, b = b, a
+        return sum(x * b.get(w, 0) for w, x in a.items())
+    simg = [-1] * len(bl)
+    for i in range(len(bl)):
+        best, bj = GO_SIM_MIN, -1
+        for j in range(i):
+            s = sim(vecs[i], vecs[j])
+            if s >= best:
+                best, bj = s, j
+        if bj >= 0:
+            simg[i] = simg[bj] if simg[bj] >= 0 else bj
+            simg[bj] = simg[i]
+    cnt = {}
+    for g in simg:
+        cnt[g] = cnt.get(g, 0) + 1
+    simg = [g if g >= 0 and cnt[g] > 1 else -1 for g in simg]
+    return {'ylen': n.ylen, 'start': start, 'end': end,
+            'blocks': [{'lo': s, 'hi': e, 'k': b['k'], 'thread': thread[i], 'sim': simg[i]}
+                       for i, ((s, e), b) in enumerate(zip(segs, bl))]}
+
+
 def main():
     a = sys.argv[1:]
     if a and a[0] == 'go':
@@ -2964,6 +3063,8 @@ def main():
         r = go_list(a[1], o.get('id', ''), order, bool(limit), set(o.get('opened', [])))
         r.update({'order': order, 'limit': bool(limit)})
         return print(json.dumps(r, ensure_ascii=False))
+    if a and a[0] == 'go-order':
+        return print(json.dumps(go_order(a[1]), ensure_ascii=False))
     if a and a[0] == 'go-excl':
         return print(go_excl(a[1], json.loads(a[2])))
     if a and a[0] == 'org':

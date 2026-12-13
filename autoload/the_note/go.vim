@@ -1,16 +1,18 @@
 " go: 整理モード。押しても画面は何も変わらない（全文・カーソル・スクロール・編集もそのまま）。もう一度 go で普通に戻る。
-" ほかのノートへ移っても go のまま（選んだものは持ち越さない）。下に「go ｜ 時系列」。
-"   Tab / Shift+Tab ブロックを移る・Space ブロックを選ぶ ⇔ 外す・v / V で選んで Space（選んだ所に足す）
-"   c 分類（選んだもの、v / V の範囲、何も無ければカーソルのブロック）・x 分類不要 ⇔ 戻す・Esc 選択を消す・u 取り消し
-"   名前は今までの ga。インサートモードは何も変えない。
-" 一部の範囲を分類したときは、範囲の頭の行に印を付け（本文は分けない・改行しない）、
-" 範囲の文と開始の文字の位置を .the-note/ranges.json に残す（行番号でなく文で探し直す）。
+" ほかのノートへ移っても go のまま（選んだものは持ち越さない）。いちばん下に「go｜時系列｜操作」。
+"   Tab / Shift+Tab ブロックを移る・Space ブロックを選ぶ ⇔ 外す・v 行を選ぶ ⇔ 外す・V スレッドを選ぶ
+"   o スレッド優先 ⇔ 時系列・s 類似 ⇔ 戻す（まとまりを上に。スレッドの中は「-」、類似の中は「~」）
+"   c 分類（選んだもの。何も無ければカーソルのブロック）・x 分類不要 ⇔ 戻す・Esc 選択を消す・u 取り消し・名前は ga
+" 並べ替えた中身はバッファにそのまま入れる。直してもよい。保存（とほかの処理）は区切りでブロックに分けて元の順に戻す
+" （b:the_note_go_view があるとき、the-note の s:buf_lines が the_note#go#unorder を通す）。区切りの数が合わなければ保存しない。
 
 highlight default TheNoteGoSel ctermbg=238 guibg=#3a3f4b
+highlight default TheNoteGoThread ctermfg=75 guifg=#5fafff
+highlight default TheNoteGoSim ctermfg=176 guifg=#d787d7
 
-let s:bar = 'Tab 移動 Space 選ぶ v→Space 足す c 分類 x 不要 Esc 解除 u 戻す ga 名前 go 終了'
-let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'c', 'x', '<Esc>', 'u']
-let s:xkeys = ['<Space>', 'c', 'x']
+let s:bar = 'Tab 移動 Space ブロック v 行 V スレッド o スレッド順 s 類似 c 分類 x 不要 Esc 解除 u 戻す ga 名前 go 終了'
+let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'v', 'V', 'o', 's', 'c', 'x', '<Esc>', 'u']
+let s:seps = ['-', '~', '---']
 
 function! s:py() abort
   return 'python3 -I ' . shellescape(the_note#call('root') . '/bin/the-note-browse')
@@ -22,11 +24,7 @@ endfunction
 function! the_note#go#open() abort
   if get(g:, 'the_note_go_on', 0)
     let g:the_note_go_on = 0
-    for l:b in range(1, bufnr('$'))
-      if bufexists(l:b) && !empty(getbufvar(l:b, 'the_note_go', {}))
-        if l:b == bufnr('%') | call s:detach() | endif
-      endif
-    endfor
+    if exists('b:the_note_go') | call s:detach() | endif
     augroup the_note_go
       autocmd!
     augroup END
@@ -50,45 +48,44 @@ endfunction
 " 今のノートに go のキーと下の表示を付ける（画面はそのまま）
 function! s:attach() abort
   if exists('b:the_note_go') | return | endif
-  let b:the_note_go = {'id': expand('%:t:r'), 'sel': [], 'items': [], 'tick': -1, 'busy': 0,
-        \ 'opseq': undotree().seq_cur, 'order': get(g:, 'the_note_go_order', 'time')}
-  let l:saved = {'n': {}, 'x': {}}
+  let b:the_note_go = {'id': expand('%:t:r'), 'sel': [], 'tick': -1, 'busy': 0, 'stale': 0, 'lay': {},
+        \ 'opseq': undotree().seq_cur, 'thread': 0, 'sim': 0}
+  let l:saved = {}
   for l:k in s:nkeys
-    let l:saved.n[l:k] = maparg(l:k, 'n', 0, 1)
-  endfor
-  for l:k in s:xkeys
-    let l:saved.x[l:k] = maparg(l:k, 'x', 0, 1)
+    let l:saved[l:k] = maparg(l:k, 'n', 0, 1)
   endfor
   let b:the_note_go_saved = l:saved
   nnoremap <buffer><silent><nowait> <Tab>   :call <SID>jump(1)<CR>
   nnoremap <buffer><silent><nowait> <S-Tab> :call <SID>jump(-1)<CR>
   nnoremap <buffer><silent><nowait> <Space> :call <SID>toggle()<CR>
-  nnoremap <buffer><silent><nowait> c       :call <SID>classify(0)<CR>
-  nnoremap <buffer><silent><nowait> x       :call <SID>exclude(0)<CR>
+  nnoremap <buffer><silent><nowait> v       :call <SID>toggle_line()<CR>
+  nnoremap <buffer><silent><nowait> V       :call <SID>toggle_thread()<CR>
+  nnoremap <buffer><silent><nowait> o       :call <SID>set_order('thread')<CR>
+  nnoremap <buffer><silent><nowait> s       :call <SID>set_order('sim')<CR>
+  nnoremap <buffer><silent><nowait> c       :call <SID>classify()<CR>
+  nnoremap <buffer><silent><nowait> x       :call <SID>exclude()<CR>
   nnoremap <buffer><silent><nowait> <Esc>   :call <SID>clear()<CR>
   nnoremap <buffer><silent><nowait> u       :call <SID>undo()<CR>
-  xnoremap <buffer><silent><nowait> <Space> :<C-u>call <SID>add_range()<CR>
-  xnoremap <buffer><silent><nowait> c       :<C-u>call <SID>classify(1)<CR>
-  xnoremap <buffer><silent><nowait> x       :<C-u>call <SID>exclude(1)<CR>
   augroup the_note_go_buf
     autocmd! * <buffer>
-    autocmd TextChanged,InsertLeave <buffer> call s:paint()
+    autocmd TextChanged,InsertLeave <buffer> call s:sync()
+    autocmd BufWritePost <buffer> call timer_start(0, {-> s:sync()})
   augroup END
   call s:status()
 endfunction
 
-" キーと下の表示を元に戻す（選んだものは捨てる）
+" キーと下の表示を元に戻す（選んだものは捨てる。並べ替えていたら元の順に）
 function! s:detach() abort
   if !exists('b:the_note_go') | return | endif
+  if !empty(get(b:, 'the_note_go_view', {}))
+    let b:the_note_go.thread = 0
+    let b:the_note_go.sim = 0
+    call s:fresh(2)
+  endif
   for l:k in s:nkeys
     silent! execute 'nunmap <buffer> ' . l:k
-    let l:m = get(b:the_note_go_saved.n, l:k, {})
+    let l:m = get(b:the_note_go_saved, l:k, {})
     if !empty(l:m) && get(l:m, 'buffer', 0) | call mapset('n', 0, l:m) | endif
-  endfor
-  for l:k in s:xkeys
-    silent! execute 'xunmap <buffer> ' . l:k
-    let l:m = get(b:the_note_go_saved.x, l:k, {})
-    if !empty(l:m) && get(l:m, 'buffer', 0) | call mapset('x', 0, l:m) | endif
   endfor
   call s:unpaint()
   call s:hide()
@@ -96,9 +93,9 @@ function! s:detach() abort
     autocmd! * <buffer>
   augroup END
   unlet b:the_note_go b:the_note_go_saved
+  let b:the_note_go_view = {}
 endfunction
 
-" いちばん下のコマンドの行の左に出す（窓の高さは変わらない。ほかの知らせのあとは、少し止まると戻る）
 " いちばん下の行に、ポップアップの窓で出す（メッセージや画面の書き直しで消えない。go の間ずっと）
 function! s:show() abort
   if !exists('b:the_note_go') | return | endif
@@ -117,106 +114,297 @@ function! s:hide() abort
   let g:the_note_go_pop = 0
 endfunction
 
-function! s:status() abort
+function! s:order_name() abort
   let l:st = b:the_note_go
-  let l:n = len(l:st.sel)
-  let l:t = 'go｜' . (l:st.order ==# 'thread' ? 'スレッド優先' : '時系列') . (l:n ? '｜選択 ' . l:n : '') . '｜' . s:bar
-  let b:the_note_go.bar = l:t
+  return l:st.thread && l:st.sim ? 'スレッド＋類似' : l:st.thread ? 'スレッド優先' : l:st.sim ? '類似' : '時系列'
+endfunction
+
+function! s:status() abort
+  let l:n = len(b:the_note_go.sel)
+  let b:the_note_go.bar = 'go｜' . s:order_name() . (l:n ? '｜選択 ' . l:n : '') . '｜' . s:bar
   call s:show()
 endfunction
 
-" ---------------------------------------------------------------- ブロックの位置（直したら作り直す）
+" ---------------------------------------------------------------- 並べ替え（表示だけ。保存は元の順）
 
-function! s:refresh() abort
+" 区切りでブロックに分ける: [[始め, 終わり]…]（バッファの行 1 から）。数が合わなければ []
+function! s:split(lines, view) abort
+  let l:parts = []
+  let l:s = a:view.h + 1
+  let l:last = len(a:lines) - a:view.t
+  for l:l in range(a:view.h + 1, l:last)
+    if index(s:seps, a:lines[l:l - 1]) >= 0
+      call add(l:parts, [l:s, l:l - 1])
+      let l:s = l:l + 1
+    endif
+  endfor
+  call add(l:parts, [l:s, l:last])
+  return len(l:parts) == a:view.n ? l:parts : []
+endfunction
+
+" 並べ替えて見せている中身 → 元の順（保存の形）
+function! the_note#go#unorder(buf, lines) abort
+  let l:v = getbufvar(a:buf, 'the_note_go_view', {})
+  let l:parts = s:split(a:lines, l:v)
+  if empty(l:parts)
+    throw 'go: 区切り（- ~ ---）の数が合わないので保存しません。u で戻すか、区切りの行を戻してください'
+  endif
+  let l:by = repeat([[]], l:v.n)
+  for l:j in range(l:v.n)
+    let [l:a, l:b] = l:parts[l:j]
+    let l:by[l:v.perm[l:j]] = l:b >= l:a ? a:lines[l:a - 1 : l:b - 1] : []
+  endfor
+  let l:out = a:lines[: l:v.h - 1]
+  if l:v.h == 0 | let l:out = [] | endif
+  for l:i in range(l:v.n)
+    if l:i | call add(l:out, '---') | endif
+    call extend(l:out, l:by[l:i])
+  endfor
+  return l:out + (l:v.t ? a:lines[len(a:lines) - l:v.t :] : [])
+endfunction
+
+" the-note がバッファを書き換える前（印を付けた・外で書き換えた）: 元の順に戻す。go があとで並べ直す
+function! the_note#go#flatten(buf) abort
+  let l:st = getbufvar(a:buf, 'the_note_go', {})
+  if !empty(l:st) && a:buf == bufnr('%')
+    let l:st.flatcur = {'t': s:to_time(line('.')), 'row': winline(), 'text': getline('.')}
+  endif
+  if !empty(l:st) | let l:st.stale = 1 | endif
+  call setbufvar(a:buf, 'the_note_go_view', {})
+endfunction
+
+" 画面の行 → 元の順の行（バッファの行 1 から）
+function! s:to_time(lnum) abort
+  let l:v = get(b:, 'the_note_go_view', {})
+  if empty(l:v) | return a:lnum | endif
+  let l:lines = getline(1, '$')
+  let l:parts = s:split(l:lines, l:v)
+  if empty(l:parts) || a:lnum <= l:v.h | return a:lnum | endif
+  if a:lnum > len(l:lines) - l:v.t | return a:lnum | endif
+  let l:len = map(range(l:v.n), 0)
+  for l:j in range(l:v.n)
+    let l:len[l:v.perm[l:j]] = l:parts[l:j][1] - l:parts[l:j][0] + 1
+  endfor
+  for l:j in range(l:v.n)
+    let [l:a, l:b] = l:parts[l:j]
+    if a:lnum >= l:a - 1 && a:lnum <= l:b
+      let l:i = l:v.perm[l:j]
+      let l:t = l:v.h + 1
+      for l:x in range(l:i) | let l:t += l:len[l:x] + 1 | endfor
+      return l:t + max([0, a:lnum - l:a])
+    endif
+  endfor
+  return a:lnum
+endfunction
+
+" 並べ方: まとまり（スレッド・類似）を上に、まとまりの中と残りは元の順。[並び, 区切り]
+function! s:arrange(lay) abort
   let l:st = b:the_note_go
-  silent! update
-  let l:out = system(s:py() . ' go ' . shellescape(the_note#call('dir')) . ' '
-        \ . shellescape(json_encode({'id': l:st.id, 'view': 'note', 'chain': v:false})))
+  let l:n = len(a:lay.blocks)
+  let l:key = []
+  for l:b in a:lay.blocks
+    call add(l:key, l:st.thread && l:b.thread >= 0 ? 't' . l:b.thread : l:st.sim && l:b.sim >= 0 ? 's' . l:b.sim : '')
+  endfor
+  if !l:st.thread && !l:st.sim | return [range(l:n), repeat(['---'], l:n)] | endif
+  let l:perm = []
+  let l:seen = {}
+  for l:i in range(l:n)
+    if l:key[l:i] ==# '' || has_key(l:seen, l:key[l:i]) | continue | endif
+    let l:seen[l:key[l:i]] = 1
+    call extend(l:perm, filter(range(l:n), 'l:key[v:val] ==# l:key[l:i]'))
+  endfor
+  call extend(l:perm, filter(range(l:n), 'l:key[v:val] ==# ""'))
+  let l:syms = ['']
+  for l:j in range(1, l:n - 1)
+    let [l:a, l:b] = [l:key[l:perm[l:j - 1]], l:key[l:perm[l:j]]]
+    call add(l:syms, l:a !=# '' && l:a ==# l:b ? (l:a[0] ==# 't' ? '-' : '~') : '---')
+  endfor
+  return [l:perm, l:syms]
+endfunction
+
+" ブロックの位置を新しくし、並べ方に合わせてバッファを直す（直したとき・並べ方を変えたとき）
+function! s:fresh(...) abort
+  let l:st = b:the_note_go
+  if !a:0 && l:st.tick == b:changedtick && !l:st.stale && !empty(l:st.lay) | return 1 | endif
+  let l:cur = get(l:st, 'flatcur', {})
+  if empty(l:cur) | let l:cur = {'t': s:to_time(line('.')), 'row': winline(), 'text': getline('.')} | endif
+  if has_key(l:st, 'flatcur') | call remove(l:st, 'flatcur') | endif
   try
-    let l:r = json_decode(l:out)
+    silent update
   catch
-    return
+    echohl ErrorMsg | echo v:exception | echohl None
+    return 0
+  endtry
+  let l:time = the_note#call('buf_lines', bufnr('%'))
+  try
+    let l:lay = json_decode(system(s:py() . ' go-order ' . shellescape(expand('%:p'))))
+  catch
+    return 0
   endtry
   let l:yoff = the_note#call('yoff')
-  let l:st.items = []
-  for l:it in l:r.items
-    let l:a = l:r.src[l:it.s - 1]
-    let l:b = l:r.src[l:it.e - 1]
-    call add(l:st.items, {'s': l:a[1] - l:yoff, 'e': l:b[1] - l:yoff, 'id': l:it.id, 'k': l:it.k})
+  let l:n = len(l:lay.blocks)
+  if l:n == 0 | let l:st.lay = {} | return 0 | endif
+  " 並べ方は o / s のときだけ決め直す（打っている途中で、まとまりが変わって文が動かないように）
+  let l:old = l:st.lay
+  if (a:0 && a:1 == 2) || empty(l:old) || l:old.n != l:n
+    let [l:perm, l:syms] = s:arrange(l:lay)
+  else
+    let [l:perm, l:syms] = [l:old.perm, l:old.syms]
+  endif
+  " 元の順の中のブロックの位置（バッファの行 1 から）
+  let l:h = l:lay.blocks[0].lo - l:yoff
+  " ファイルの終わりの改行のぶん、最後のブロックが1行はみ出すことがある
+  let l:lay.blocks[-1].hi = min([l:lay.blocks[-1].hi, len(l:time) + l:yoff])
+  let l:tail = len(l:time) - (l:lay.blocks[-1].hi - l:yoff)
+  let l:blk = map(copy(l:lay.blocks), 'l:time[v:val.lo - l:yoff : v:val.hi - l:yoff - 1]')
+  let l:show = l:h ? l:time[: l:h - 1] : []
+  let l:dpos = repeat([0], l:n)
+  for l:j in range(l:n)
+    if l:j | call add(l:show, l:syms[l:j]) | endif
+    let l:dpos[l:perm[l:j]] = len(l:show) + 1
+    call extend(l:show, l:blk[l:perm[l:j]])
   endfor
-  let l:st.yoff = l:yoff
+  call extend(l:show, l:tail ? l:time[len(l:time) - l:tail :] : [])
+  let l:view = l:perm == range(l:n) && l:syms[1:] == repeat(['---'], l:n - 1) ? {} :
+        \ {'h': l:h, 't': l:tail, 'n': l:n, 'perm': l:perm}
+  let b:the_note_go_view = {}
+  if l:show !=# the_note#call('buf_lines_raw', bufnr('%'))
+    call the_note#call('go_put', bufnr('%'), l:show)
+  endif
+  let b:the_note_go_view = l:view
+  " 元の順の行 → 見せている行
+  let l:tpos = []
+  let l:t = l:h + 1
+  for l:i in range(l:n)
+    call add(l:tpos, l:t)
+    let l:t += len(l:blk[l:i]) + 1
+  endfor
+  let l:st.lay = {'yoff': l:yoff, 'h': l:h, 'n': l:n, 'blocks': l:lay.blocks, 'dpos': l:dpos, 'tpos': l:tpos,
+        \ 'len': map(copy(l:blk), 'len(v:val)'), 'perm': l:perm, 'syms': l:syms, 'total': len(l:show)}
+  " 印が上に入ると、同じ文は少し下へずれる。同じ文を近くで探し直す
+  let l:to = s:to_show(l:cur.t)
+  if get(l:cur, 'text', '') =~# '\S'
+    let l:to = the_note#call('find_line', getline(1, '$'), l:to, l:cur.text)
+  endif
+  if l:to != line('.')
+    call cursor(l:to, 1)
+    call winrestview({'topline': max([1, l:to - l:cur.row + 1])})
+  endif
   let l:st.tick = b:changedtick
+  let l:st.stale = 0
+  let l:st.opseq = undotree().seq_cur
+  call s:status()
+  call s:paint()
+  return 1
 endfunction
 
-function! s:fresh() abort
-  if b:the_note_go.tick != b:changedtick | call s:refresh() | endif
-endfunction
-
-function! s:item_at(lnum) abort
-  for l:it in b:the_note_go.items
-    if l:it.s <= a:lnum && a:lnum <= l:it.e | return l:it | endif
+" 元の順の行 → 見せている行
+function! s:to_show(t) abort
+  let l:L = b:the_note_go.lay
+  for l:i in range(l:L.n)
+    if a:t >= l:L.tpos[l:i] - 1 && a:t < l:L.tpos[l:i] + l:L.len[l:i]
+      return l:L.dpos[l:i] + max([0, a:t - l:L.tpos[l:i]])
+    endif
   endfor
-  return {}
+  return a:t
+endfunction
+
+" 直したあと（並べ替えの最中に the-note が元の順に戻したら、並べ直す）
+function! s:sync() abort
+  if !exists('b:the_note_go') | return | endif
+  if b:the_note_go.stale || !empty(b:the_note_go.sel) || !empty(get(b:, 'the_note_go_view', {}))
+    call s:fresh()
+  endif
+  call s:paint()
+endfunction
+
+" o / s: スレッド優先 ⇔ 時系列、類似 ⇔ 戻す。カーソルの文は同じ文に
+function! s:set_order(which) abort
+  let b:the_note_go[a:which] = !b:the_note_go[a:which]
+  call s:fresh(2)
+endfunction
+
+" カーソルのブロック（元の順の番号）。無ければ -1
+function! s:block_at(lnum) abort
+  let l:L = b:the_note_go.lay
+  for l:i in range(l:L.n)
+    if a:lnum >= l:L.dpos[l:i] && a:lnum < l:L.dpos[l:i] + l:L.len[l:i] | return l:i | endif
+  endfor
+  return -1
+endfunction
+
+" ブロックの最初の文の行
+function! s:block_top(i) abort
+  let l:L = b:the_note_go.lay
+  let l:l = l:L.dpos[a:i]
+  while l:l < l:L.dpos[a:i] + l:L.len[a:i] - 1 && getline(l:l) !~# '\S' | let l:l += 1 | endwhile
+  return l:l
 endfunction
 
 " ---------------------------------------------------------------- 動く・選ぶ
 
-" Tab / Shift+Tab: 次・前のブロックの頭へ
+" Tab / Shift+Tab: 次・前のブロックの頭へ（見えている順）
 function! s:jump(dir) abort
-  call s:fresh()
-  let l:items = b:the_note_go.items
-  if empty(l:items) | return | endif
+  if !s:fresh() | return | endif
+  let l:L = b:the_note_go.lay
+  let l:tops = map(copy(l:L.perm), 's:block_top(v:val)')
   let l:cur = line('.')
   if a:dir > 0
-    let l:to = filter(copy(l:items), 'v:val.s > l:cur')
-    let l:it = empty(l:to) ? {} : l:to[0]
+    let l:to = filter(copy(l:tops), 'v:val > l:cur')
+    let l:go = empty(l:to) ? 0 : l:to[0]
   else
-    let l:here = s:item_at(l:cur)
-    let l:to = filter(copy(l:items), 'v:val.s < (empty(l:here) ? l:cur : l:here.s)')
-    let l:it = empty(l:to) ? {} : l:to[-1]
+    let l:i = s:block_at(l:cur)
+    let l:here = l:i >= 0 ? s:block_top(l:i) : l:cur
+    let l:to = filter(copy(l:tops), 'v:val < (l:cur > l:here ? l:here + 1 : l:here)')
+    let l:go = empty(l:to) ? 0 : l:to[-1]
   endif
-  if !empty(l:it) | call cursor(l:it.s, 1) | endif
+  if l:go | call cursor(l:go, 1) | endif
 endfunction
 
-" 選んだもの: ブロック {'kind': 'block', 's', 'e', 'k'} か範囲 {'kind': 'range', 'l1', 'c1', 'l2', 'c2', 'text'}（行は画面の行・桁はバイト 1 から）
+" 選んだもの: {'kind': 'block', 'b': ブロック} か {'kind': 'line', 't': 元の順の行, 'show': 画面の文}
 " Space: カーソルのブロックを選ぶ ⇔ 外す
 function! s:toggle() abort
-  call s:fresh()
-  let l:it = s:item_at(line('.'))
-  if empty(l:it) | return | endif
+  if !s:fresh() | return | endif
+  let l:i = s:block_at(line('.'))
+  if l:i < 0 | return | endif
+  call s:flip([l:i])
+endfunction
+
+" V: カーソルのブロックのスレッドを全部選ぶ ⇔ 外す（スレッドでなければブロックだけ）
+function! s:toggle_thread() abort
+  if !s:fresh() | return | endif
+  let l:i = s:block_at(line('.'))
+  if l:i < 0 | return | endif
+  let l:th = b:the_note_go.lay.blocks[l:i].thread
+  call s:flip(l:th < 0 ? [l:i] : filter(range(b:the_note_go.lay.n), 'b:the_note_go.lay.blocks[v:val].thread == l:th'))
+endfunction
+
+" ブロックをまとめて選ぶ（全部選んであれば外す）
+function! s:flip(bs) abort
   let l:sel = b:the_note_go.sel
-  let l:i = index(map(copy(l:sel), 'v:val.kind ==# "block" ? v:val.k : -1'), l:it.k)
-  if l:i >= 0
-    call remove(l:sel, l:i)
+  let l:have = map(filter(copy(l:sel), 'v:val.kind ==# "block"'), 'v:val.b')
+  if empty(filter(copy(a:bs), 'index(l:have, v:val) < 0'))
+    call filter(l:sel, 'v:val.kind !=# "block" || index(a:bs, v:val.b) < 0')
   else
-    call add(l:sel, {'kind': 'block', 's': l:it.s, 'e': l:it.e, 'k': l:it.k})
+    for l:i in a:bs
+      if index(l:have, l:i) < 0 | call add(l:sel, {'kind': 'block', 'b': l:i}) | endif
+    endfor
   endif
   call s:after_sel()
 endfunction
 
-" 今の v / V の範囲
-function! s:vrange() abort
-  let [l:l1, l:c1] = [line("'<"), col("'<")]
-  let [l:l2, l:c2] = [line("'>"), col("'>")]
-  if visualmode() ==# 'V'
-    let [l:c1, l:c2] = [1, max([1, len(getline(l:l2))])]
+" v: カーソルの行を選ぶ ⇔ 外す
+function! s:toggle_line() abort
+  if getline('.') !~# '\S' || index(s:seps, getline('.')) >= 0 | return | endif
+  if !s:fresh() | return | endif
+  let l:t = s:to_time(line('.'))
+  let l:sel = b:the_note_go.sel
+  let l:i = index(map(copy(l:sel), 'v:val.kind ==# "line" ? v:val.t : -1'), l:t)
+  if l:i >= 0
+    call remove(l:sel, l:i)
   else
-    let l:c2 = min([l:c2 + len(matchstr(getline(l:l2)[l:c2 - 1 :], '^.')) - 1, len(getline(l:l2))])
+    call add(l:sel, {'kind': 'line', 't': l:t, 'show': getline('.')})
   endif
-  let l:lines = getline(l:l1, l:l2)
-  if empty(l:lines) | return {} | endif
-  let l:lines[-1] = strpart(l:lines[-1], 0, l:c2)
-  let l:lines[0] = strpart(l:lines[0], l:c1 - 1)
-  let l:text = join(l:lines, "\n")
-  if l:text !~# '\S' | return {} | endif
-  return {'kind': 'range', 'l1': l:l1, 'c1': l:c1, 'l2': l:l2, 'c2': l:c2, 'text': l:text}
-endfunction
-
-" v / V の中で Space: 範囲を選んだものに足して、普通のカーソルに戻る
-function! s:add_range() abort
-  let l:r = s:vrange()
-  if empty(l:r) | return | endif
-  call add(b:the_note_go.sel, l:r)
   call s:after_sel()
 endfunction
 
@@ -232,25 +420,31 @@ endfunction
 
 function! s:unpaint() abort
   for l:m in getmatches()
-    if l:m.group ==# 'TheNoteGoSel' | call matchdelete(l:m.id) | endif
+    if l:m.group =~# '^TheNoteGo' | call matchdelete(l:m.id) | endif
   endfor
 endfunction
 
-" 選んだ所に背景の色（ブロックは全部の行、範囲は選んだ文字だけ）
+" 選んだ所に背景の色。区切りの「-」は青、「~」は紫
 function! s:paint() abort
-  if !exists('b:the_note_go') | return | endif
+  if !exists('b:the_note_go') || empty(b:the_note_go.lay) | return | endif
   call s:unpaint()
+  let l:L = b:the_note_go.lay
+  if !empty(get(b:, 'the_note_go_view', {}))
+    call matchadd('TheNoteGoThread', '^-$', 5)
+    call matchadd('TheNoteGoSim', '^\~$', 5)
+  endif
   let l:pos = []
   for l:x in b:the_note_go.sel
     if l:x.kind ==# 'block'
-      call extend(l:pos, range(l:x.s, l:x.e))
-      continue
+      if l:x.b < l:L.n
+        call extend(l:pos, filter(range(l:L.dpos[l:x.b], l:L.dpos[l:x.b] + l:L.len[l:x.b] - 1), 'getline(v:val) =~# ''\S'''))
+      endif
+    else
+      " 行の位置は直すとずれる。同じ文を近くで探し直す
+      let l:l = the_note#call('find_line', getline(1, '$'), s:to_show(l:x.t), l:x.show)
+      let l:x.t = s:to_time(l:l)
+      call add(l:pos, l:l)
     endif
-    for l:l in range(l:x.l1, l:x.l2)
-      let l:a = l:l == l:x.l1 ? l:x.c1 : 1
-      let l:b = l:l == l:x.l2 ? l:x.c2 : len(getline(l:l))
-      if l:b >= l:a | call add(l:pos, [l:l, l:a, l:b - l:a + 1]) | endif
-    endfor
   endfor
   for l:j in range(0, len(l:pos) - 1, 8)
     call matchaddpos('TheNoteGoSel', l:pos[l:j : l:j + 7], 5)
@@ -259,31 +453,22 @@ endfunction
 
 " ---------------------------------------------------------------- 分類・分類不要
 
-" 対象: 選んだもの＋今の v / V の範囲。何も無ければカーソルのブロック
-function! s:targets(visual) abort
-  call s:fresh()
+" 対象: 選んだもの。何も無ければカーソルのブロック
+function! s:targets() abort
+  if !s:fresh() | return [] | endif
+  call s:paint()
   let l:sel = copy(b:the_note_go.sel)
-  if a:visual
-    let l:r = s:vrange()
-    if !empty(l:r) | call add(l:sel, l:r) | endif
-  endif
   if empty(l:sel)
-    let l:it = s:item_at(line('.'))
-    if !empty(l:it) | call add(l:sel, {'kind': 'block', 's': l:it.s, 'e': l:it.e, 'k': l:it.k}) | endif
+    let l:i = s:block_at(line('.'))
+    if l:i >= 0 | call add(l:sel, {'kind': 'block', 'b': l:i}) | endif
   endif
   return l:sel
 endfunction
 
-" 範囲の頭の行（ファイルの行）: 文の無い行は飛ばす。その行が印のすぐ下の最初の文なら、その印の行
-function! s:range_head(x) abort
-  let l:yoff = b:the_note_go.yoff
-  let l:lines = the_note#lines()
-  let l:l = a:x.l1
-  while l:l < a:x.l2 && get(l:lines, l:l - 1 + 0, '') !~# '\S'
-    let l:l += 1
-  endwhile
+" 行の頭の印の行（ファイルの行）: その行が印のすぐ下の最初の文なら、その印の行。違えばその行
+function! s:range_head(t) abort
   let l:full = the_note#call('full_lines', bufnr('%'))
-  let l:k = l:l + l:yoff
+  let l:k = a:t + b:the_note_go.lay.yoff
   if the_note#call('mark_text', get(l:full, l:k - 1, '')) !=# '' | return l:k | endif
   let l:j = l:k - 2
   while l:j >= 0 && (l:full[l:j] !~# '\S' || the_note#call('in_meta', l:full, l:j))
@@ -294,34 +479,43 @@ function! s:range_head(x) abort
   return l:k
 endfunction
 
-" c: 分類先へ（既存の分類先の画面）。決めたら選択を消して go に戻る、やめたら選択はそのまま
-function! s:classify(visual) abort
-  let l:sel = s:targets(a:visual)
-  if empty(l:sel) | return | endif
-  silent! update
+" 分類・分類不要に渡す形: [[種類, ID, 行(, 文)]…] と、一部の行の記録
+function! s:items(sel) abort
   let l:id = b:the_note_go.id
-  let l:items = []
-  let l:ranges = []
-  for l:x in l:sel
+  let l:full = the_note#call('full_lines', bufnr('%'))
+  let l:yoff = b:the_note_go.lay.yoff
+  let [l:items, l:ranges, l:excl] = [[], [], []]
+  for l:x in a:sel
     if l:x.kind ==# 'block'
-      call add(l:items, ['block', l:id, l:x.k])
+      call add(l:items, ['block', l:id, b:the_note_go.lay.blocks[l:x.b].k])
+      call add(l:excl, ['block', l:id, b:the_note_go.lay.blocks[l:x.b].k])
     else
-      let l:k = s:range_head(l:x)
+      let l:text = get(l:full, l:x.t + l:yoff - 1, '')
+      let l:k = s:range_head(l:x.t)
       call add(l:items, ['block', l:id, l:k])
-      call add(l:ranges, {'head': get(the_note#call('full_lines', bufnr('%')), l:k - 1, ''), 'k': l:k, 'text': l:x.text, 'col': l:x.c1})
+      call add(l:ranges, {'head': get(l:full, l:k - 1, ''), 'k': l:k, 'text': l:text, 'col': 1})
+      call add(l:excl, ['range', l:id, l:x.t + l:yoff, l:text])
     endif
   endfor
+  return [l:items, l:ranges, l:excl]
+endfunction
+
+" c: 分類先へ（既存の分類先の画面）。決めたら選択を消して go に戻る、やめたら選択はそのまま
+function! s:classify() abort
+  let l:sel = s:targets()
+  if empty(l:sel) | return | endif
+  let [l:items, l:ranges, l:_] = s:items(l:sel)
   let l:buf = bufnr('%')
   let b:the_note_go.busy = 1   " 分類先（浮かべた端末）に移っても、go のまま
   let l:state = {'kind': 'dest', 'mode': 'input', 'act': 'group', 'sel': [],
         \ 'dest': {'op': 'classify', 'items': l:items, 'from': '', 'stack': [], 'back': v:null, 'sel': [], 'review': v:false}}
   let l:ctx = {'act': 'group', 'buf': l:buf, 'lnum': line('.'), 'flnum': line('.'), 'self': '',
-        \ 'state': l:state, 'after': function('s:back', [l:buf, l:id, l:ranges, s:keep()])}
+        \ 'state': l:state, 'after': function('s:back', [l:buf, b:the_note_go.id, l:ranges, s:keep()])}
   call the_note#browse#start('blocks', the_note#call('dir'), '', 0, 0, l:ctx)
 endfunction
 
 " 分類先から戻ったとき
-function! s:back(buf, id, ranges, view, done) abort
+function! s:back(buf, id, ranges, keep, done) abort
   let l:st = getbufvar(a:buf, 'the_note_go', {})
   if !empty(l:st) | let l:st.busy = 0 | endif
   if bufnr('%') != a:buf || !exists('b:the_note_go') | return | endif
@@ -329,10 +523,10 @@ function! s:back(buf, id, ranges, view, done) abort
     call s:save_ranges(a:id, a:ranges)
     let b:the_note_go.sel = []
   endif
-  call s:changed(a:view)
+  call s:changed(a:keep)
 endfunction
 
-" 一部の範囲を分類したとき: 頭の印の名前ごとに、範囲の文と開始の桁を残す
+" 一部の行を分類したとき: 頭の印の名前ごとに、その行の文を残す
 function! s:save_ranges(id, ranges) abort
   if empty(a:ranges) | return | endif
   let l:full = the_note#call('read', a:id)
@@ -360,37 +554,23 @@ function! s:save_ranges(id, ranges) abort
   call writefile([json_encode(l:all)], l:p)
 endfunction
 
-" 今の位置と、カーソルの文・画面の一番上の文（変える前に覚える）
+" 変える前に、カーソルの文（元の順の行）と画面の高さを覚える
 function! s:keep() abort
-  let l:v = winsaveview()
-  return extend(l:v, {'text': getline(l:v.lnum), 'toptext': getline(l:v.topline)})
+  return {'t': s:to_time(line('.')), 'row': winline(), 'text': getline('.')}
 endfunction
 
-" ファイルを変えたあと: 読み直す（画面の位置はそのまま）
-function! s:changed(...) abort
-  let l:view = a:0 ? a:1 : s:keep()
-  let l:text = remove(l:view, 'text')
-  call remove(l:view, 'toptext')
+" ファイルを変えたあと: 読み直して並べ直す（カーソルの文は画面の同じ高さに）
+function! s:changed(keep) abort
   silent! checktime
-  " 印が入ると、同じ文は少し下へずれる。カーソルの文と、画面の一番上の文を探し直す
-  let l:all = getline(1, '$')
-  let l:to = the_note#call('find_line', l:all, l:view.lnum, l:text)
-  " カーソルの文が画面の同じ高さに見えるように、一番上もカーソルと同じだけずらす
-  let l:view.topline = max([1, l:view.topline + l:to - l:view.lnum])
-  let l:view.lnum = l:to
-  call winrestview(l:view)
-  call s:refresh()
-  let b:the_note_go.opseq = undotree().seq_cur
-  call s:after_sel()
+  let b:the_note_go.flatcur = a:keep
+  call s:fresh(1)
 endfunction
 
-" x: 分類不要 ⇔ 戻す（範囲を選んでいれば範囲だけ、そうでなければブロックごと）
-function! s:exclude(visual) abort
-  let l:sel = s:targets(a:visual)
+" x: 分類不要 ⇔ 戻す（行を選んでいれば行だけ、そうでなければブロックごと）
+function! s:exclude() abort
+  let l:sel = s:targets()
   if empty(l:sel) | return | endif
-  silent! update
-  let l:id = b:the_note_go.id
-  let l:items = map(copy(l:sel), 'v:val.kind ==# "block" ? ["block", l:id, v:val.k] : ["range", l:id, v:val.l1 + b:the_note_go.yoff, v:val.text]')
+  let [l:_, l:__, l:items] = s:items(l:sel)
   let l:keep = s:keep()
   let l:n = str2nr(trim(system(s:py() . ' go-excl ' . shellescape(the_note#call('dir')) . ' ' . shellescape(json_encode(l:items)))))
   if l:n == 0 | return | endif
@@ -405,7 +585,7 @@ function! s:undo() abort
     normal! u
     return
   endif
-  silent! update
+  if !s:fresh() | return | endif
   let l:keep = s:keep()
   echo trim(system(s:py() . ' undo ' . shellescape(the_note#call('dir'))))
   call s:changed(l:keep)

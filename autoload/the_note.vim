@@ -936,6 +936,8 @@ function! s:set_buffer(buf, new) abort
 endfunction
 
 function! s:set_buffer_lines(buf, new) abort
+  " go で並べ替えて見せていたら、元の順に戻してから直す（go がそのあとで並べ直す）
+  if !empty(getbufvar(a:buf, 'the_note_go_view', {})) | call the_note#go#flatten(a:buf) | endif
   " 右の窓（gt）などの modifiable がオフのバッファでも、一時的にオンにして直す
   let l:mod = getbufvar(a:buf, '&modifiable')
   if !l:mod | call setbufvar(a:buf, '&modifiable', 1) | endif
@@ -1066,6 +1068,7 @@ function! s:shell_changed(b) abort
     let v:fcs_choice = ''
   elseif v:fcs_reason ==# 'changed' && !getbufvar(a:b, '&modified')
     let v:fcs_choice = 'reload'
+    if !empty(getbufvar(a:b, 'the_note_go_view', {})) | call the_note#go#flatten(a:b) | endif
   else
     let v:fcs_choice = 'ask'
   endif
@@ -1699,7 +1702,16 @@ endfunction
 " 元の形の行（バッファ全部・1行）
 " 元の形の行。同じ変更回数（changedtick）の間は、作り直さず写しを返す（保存の間に何度も呼ばれるため）
 let s:lines_cache = {}
+" go で並べ替えて見せているときは、元の順に戻した形（保存も、ほかの処理もこの形を使う）
 function! s:buf_lines(buf) abort
+  let l:lines = s:buf_lines_raw(a:buf)
+  if !empty(getbufvar(a:buf, 'the_note_go_view', {}))
+    return the_note#go#unorder(a:buf, l:lines)
+  endif
+  return l:lines
+endfunction
+
+function! s:buf_lines_raw(buf) abort
   let l:tick = getbufvar(a:buf, 'changedtick', -1)
   let l:c = get(s:lines_cache, a:buf, [])
   if !empty(l:c) && l:c[0] == l:tick && l:c[1] == len(s:lt(a:buf))
@@ -3901,6 +3913,12 @@ endfunction
 " ---------------------------------------------------------------- zl / zL リンクの表示名を変える
 
 " go（autoload/the_note/go.vim）から、この中の部品を使う
+" go: 並べ替えた中身をバッファに入れる（履歴に残さず、変更の印も付けない）
+function! s:go_put(buf, lines) abort
+  let s:go_tmp = a:lines
+  call s:quiet('call s:set_buffer_lines_(' . a:buf . ', s:go_tmp)')
+endfunction
+
 function! the_note#call(f, ...) abort
   return call('s:' . a:f, a:000)
 endfunction
