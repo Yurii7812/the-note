@@ -1704,6 +1704,9 @@ def undo_snap(v):
         shutil.copy2(os.path.join(v, f), d)
     if os.path.exists(excl_path(v)):
         shutil.copy2(excl_path(v), os.path.join(d, 'excluded.json'))
+    rp = os.path.join(v, '.the-note', 'ranges.json')
+    if os.path.exists(rp):
+        shutil.copy2(rp, os.path.join(d, 'ranges.json'))
     tn.write_lines(os.path.join(d, 'manifest.json'), [json.dumps(names)])
     for old in undo_dirs(v)[:-UNDO_KEEP]:
         shutil.rmtree(old, ignore_errors=True)
@@ -1740,6 +1743,11 @@ def undo_restore(v):
         shutil.copy2(os.path.join(d, 'excluded.json'), excl_path(v))
     elif os.path.exists(excl_path(v)):
         os.unlink(excl_path(v))
+    rp = os.path.join(v, '.the-note', 'ranges.json')
+    if os.path.exists(os.path.join(d, 'ranges.json')):
+        shutil.copy2(os.path.join(d, 'ranges.json'), rp)
+    elif os.path.exists(rp):
+        os.unlink(rp)
     shutil.rmtree(d, ignore_errors=True)
     left = len(undo_dirs(v))
     return '取り消しました' + (f'（あと {left} 回戻せます）' if left else '')
@@ -2835,7 +2843,13 @@ def go_excl(v, items):
     """x: 分類不要 ⇔ 戻す（ブロックごと）。items: [[kind, ID, 行]]。全部が除外済みなら戻す、そうでなければ除外"""
     notes = tn.load(v)
     keys = []
-    for kind, i, line in items:
+    for it in items:
+        kind, i, line = it[0], it[1], it[2]
+        if kind == 'range':
+            # 選んだ範囲だけ: ノートID~選んだ文
+            if i in notes and len(it) > 3 and it[3].strip():
+                keys.append(f'{i}~{it[3]}')
+            continue
         n = notes.get(i)
         b = block_of_line(n, line) if n else None
         if b:

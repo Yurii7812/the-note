@@ -1058,64 +1058,72 @@ call system(s:py . ' key ' . shellescape(s:ms) . ' e')
 call Ok(join(BList(s:ms, 'つぎの行')) !~# '↳', 'e で隠す')
 call system(s:py . ' key ' . shellescape(s:ms) . ' e')
 call delete(s:ms)
-" go: 整理の画面（2026-12-13）。見た目はノートと同じで読むだけ・選んで分類・続きのまとめ・分類不要・q で戻る
+" go（2026-12-13 実装仕様）: 押しても画面は変わらない整理モード。Vim の操作はそのまま・Tab / Space / v・V＋Space / c / x / Esc / u
 let s:ga = '20000909000001'
 let s:gb = '20000910000001'
-call writefile(['---', 'diary: 2000-09-09', '---', '# 2000-09-09', '', '### 元の話', '', '元の話の本文', '', '---', '', 'べつの話の一行目', 'べつの話の二行目'], g:the_note_dir . '/' . s:ga . '.md')
-call writefile(['---', 'diary: 2000-09-10', '---', '# 2000-09-10', '', '[元の話](' . s:ga . '.md#元の話)', 'その続きの考え', '', '---', '', 'ほかのこと'], g:the_note_dir . '/' . s:gb . '.md')
-" A のノートの中にスレッド: 3つ目のブロックが1つ目の続き
-call writefile(['---', 'diary: 2000-09-09', '---', '# 2000-09-09', '', '### 元の話', '', '元の話の本文', '', '---', '', 'べつの話の一行目', '二', '三', '四', '五', '六', '', '---', '', '[元の話](' . s:ga . '.md#元の話)', 'その続きの考え'], g:the_note_dir . '/' . s:ga . '.md')
-function! GoList(o) abort
-  return json_decode(system(s:py . ' go-list ' . shellescape(g:the_note_dir) . ' ' . shellescape(json_encode(extend({'id': s:ga}, a:o)))))
-endfunction
-let s:gr = GoList({'order': 'time', 'limit': v:true})
-call Ok(s:gr.lines[0] ==# '元の話 (2)' && index(s:gr.lines, '  ### 元の話') > 0 && index(s:gr.lines, '  その続きの考え') > 0 && index(s:gr.lines, '  [元の話](' . s:ga . '.md#元の話)') < 0, 'go: スレッドは名前と件数の下に（続きの先頭のリンクは出さない）: ' . string(s:gr.lines))
-call Ok(index(s:gr.lines, '四') > 0 && index(s:gr.lines, '五') < 0 && index(s:gr.lines, '+2行') > 0, 'go: 4行まで・残りは +2行: ' . string(s:gr.lines))
-let s:gr = GoList({'limit': v:false})
-call Ok(index(s:gr.lines, '六') > 0 && index(s:gr.lines, '+2行') < 0, 'go z: 全文')
-let s:gr = GoList({'order': 'thread', 'limit': v:true})
-call Ok(s:gr.lines[0] ==# '元の話 (2)' && s:gr.order ==# 'thread', 'go o: スレッド優先')
-let s:gr = GoList({})
-call Ok(s:gr.order ==# 'thread' && s:gr.limit, 'go: 並び順と4行を覚えている')
-call GoList({'order': 'time'})
+call writefile(['---', 'diary: 2000-09-09', '---', '# 2000-09-09', '', '### 元の話', '', '元の話の本文', '', '---', '', 'べつの話の一行目', 'べつの話の二行目は長い文です', '三', '', '---', '', '最後のブロック'], g:the_note_dir . '/' . s:ga . '.md')
+call writefile(['---', 'diary: 2000-09-10', '---', '# 2000-09-10', '', 'ほかのこと'], g:the_note_dir . '/' . s:gb . '.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:ga . '.md')
 let s:gbuf = bufnr('%')
 call cursor(index(the_note#lines(), '三') + 1, 1)
+let s:before = [getline(1, '$'), line('.'), col('.')]
 call the_note#go#open()
-call Ok(exists('b:the_note_go') && getline(1) ==# 'go｜時系列' && getline('.') ==# 'べつの話の一行目' && !&modifiable, 'go: 開くとカーソルの所の文章を選ぶ: ' . getline('.'))
-call Ok(&laststatus == 2 && &l:statusline =~# '開閉' && &l:statusline =~# 'q 閉じる', 'go: 下のバーに操作')
-call the_note#go#t('open', 1)
-call Ok(index(getline(1, '$'), '六') > 0 && getline('.') ==# 'べつの話の一行目', 'go →: その文章だけ全文（選んだ文章はそのまま）')
-call the_note#go#t('open', 0)
-call Ok(index(getline(1, '$'), '六') < 0, 'go ←: 4行に戻す')
-call the_note#go#t('move', -1)
-call Ok(getline('.') ==# '  その続きの考え' || getline('.') ==# '  ### 元の話', 'go ↑: 前の文章: ' . getline('.'))
-call the_note#go#t('order')
-call the_note#go#t('order')
-call the_note#go#t('jump')
-call Ok(bufnr('%') == s:gbuf && !exists('b:the_note_go') && (getline('.') ==# 'その続きの考え' || getline('.') ==# '元の話の本文'), 'go Enter: 元の文章の所へ: ' . getline('.'))
-call Ok(index(readfile(g:the_note_dir . '/' . s:ga . '.md'), '六') > 0 && len(readfile(g:the_note_dir . '/' . s:ga . '.md')) == 22, 'go: ノートは変えない')
-call the_note#go#open()
-call the_note#go#t('quit')
-call Ok(bufnr('%') == s:gbuf, 'go q: 元のノートへ')
-" go の分類: Space で選ぶ → c（分類先）→ 戻ると go のまま・名前の無い所は自動の印・u で取り消し
-call the_note#go#open()
-call search('^べつの話の一行目$', 'w')
+call Ok([getline(1, '$'), line('.'), col('.')] == s:before && &modifiable, 'go: 押しても何も変わらない（本文・カーソル・直せる。スクロールは画面の試験で）')
+call Ok(&rulerformat =~# 'go ｜ 時系列' && maparg('c', 'n') =~# 'classify' && maparg('j', 'n') !~# 'go#' && maparg('<Up>', 'n') !~# 'go#', 'go: 下に「go ｜ 時系列」・c は分類・上下はそのまま')
+call the_note#go#t('jump', 1)
+call Ok(getline('.') ==# '最後のブロック', 'go Tab: 次のブロック: ' . getline('.'))
+call the_note#go#t('jump', -1)
+call Ok(getline('.') ==# 'べつの話の一行目', 'go Shift+Tab: 前のブロック: ' . getline('.'))
+" 普通に直せる
+call append(line('.'), '書き足した行')
+call the_note#go#t('jump', 1)
+call Ok(getline('.') ==# '最後のブロック', 'go: 直したあとも Tab で次のブロックへ')
+" Space でブロック、v で範囲を足す
 call the_note#go#t('toggle')
-call the_note#go#t('move', -1)
-call the_note#go#t('toggle')
-call Ok(len(b:the_note_go.sel) == 2 && &l:statusline =~# '選択 2' && !empty(filter(getmatches(), 'v:val.group ==# "TheNoteGoSel"')), 'go Space: 離れた文章を選ぶ・色')
-let s:gt = the_note#go#t('targets')
+let s:l2 = search('^べつの話の二行目', 'w')
+call setpos("'<", [0, s:l2, 1, 0]) | call setpos("'>", [0, s:l2, len('べつの話の二行目') - 2, 0])
+execute "normal! `<v`>\<Esc>"
+call the_note#go#t('add_range')
+call Ok(len(b:the_note_go.sel) == 2 && b:the_note_go.sel[1].text ==# 'べつの話の二行目' && &rulerformat =~# '選択 2' && !empty(filter(getmatches(), 'v:val.group ==# "TheNoteGoSel"')), 'go v＋Space: 範囲を足す（文字単位）: ' . string(b:the_note_go.sel))
+" c: 分類（既存の分類先の画面の結果を渡す）
+let s:gt = the_note#go#t('targets', 0)
+let s:items = []
+let s:rgs = []
+for s:x in s:gt
+  if s:x.kind ==# 'block'
+    call add(s:items, ['block', s:ga, s:x.k])
+  else
+    let s:hk = the_note#go#t('range_head', s:x)
+    call add(s:items, ['block', s:ga, s:hk])
+    call add(s:rgs, {'head': the_note#lines()[s:hk - 4], 'k': s:hk, 'text': s:x.text, 'col': s:x.c1})
+  endif
+endfor
+let s:view = the_note#go#t('keep')
 call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
-      \ 'state': {'result': {'op': 'classify', 'items': s:gt, 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
-call the_note#go#t('back', bufnr('%'), 1)
-call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && index(getline(1, '$'), '### べつの話の一行目二三四') >= 0 || exists('b:the_note_go') && empty(b:the_note_go.sel) && join(getline(1, '$')) =~# '### べつの話', 'go c: 分類して go のまま（自動の印）: ' . string(getline(1, '$')))
-call Ok(join(Body(s:g1)) =~# s:ga . '.md#べつの話', 'go c: グループに入る: ' . string(Body(s:g1)))
+      \ 'state': {'result': {'op': 'classify', 'items': s:items, 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), s:ga, s:rgs, s:view, 1)
+let s:L = readfile(g:the_note_dir . '/' . s:ga . '.md')
+call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && index(s:L, 'べつの話の二行目は長い文です') > 0 && count(s:L, '---') == 3 + 1, 'go c: 分類して go のまま・本文は分けず改行もしない: ' . string(s:L))
+call Ok(join(Body(s:g1)) =~# s:ga . '.md#最後のブロック' && join(Body(s:g1)) =~# s:ga . '.md#べつの話の二行目', 'go c: ブロックと範囲がグループに: ' . string(Body(s:g1)))
+let s:R = json_decode(join(readfile(g:the_note_dir . '/.the-note/ranges.json'), ''))
+call Ok(get(get(s:R, s:ga . '#べつの話の二行目は長い文です三', {}), 'text', '') ==# 'べつの話の二行目', 'go c: 範囲の文を残す（頭の行の印の名前で）: ' . string(s:R))
+" u: go の操作の取り消し（Vim の取り消しとは別）
 call the_note#go#t('undo')
-call Ok(join(Body(s:g1)) !~# s:ga . '.md#べつの話' && join(getline(1, '$')) !~# '### べつの話', 'go u: 取り消し')
-call the_note#go#t('exclude')
-call Ok(json_decode(join(readfile(g:the_note_dir . '/.the-note/excluded.json'), '')) != [], 'go x: 分類不要')
-call the_note#go#t('quit')
+call Ok(join(Body(s:g1)) !~# s:ga . '.md#最後のブロック' && index(readfile(g:the_note_dir . '/' . s:ga . '.md'), '### 最後のブロック') < 0, 'go u: 分類を取り消す')
+" x: 範囲だけ分類不要
+let s:l2 = search('^三$', 'w')
+call setpos("'<", [0, s:l2, 1, 0]) | call setpos("'>", [0, s:l2, 1, 0])
+execute "normal! `<V`>\<Esc>"
+call the_note#go#t('exclude', 1)
+call Ok(index(json_decode(join(readfile(g:the_note_dir . '/.the-note/excluded.json'), '')), s:ga . '~三') >= 0, 'go x: 範囲だけ分類不要')
+" 別のノートへ移っても go のまま・選択は持ち越さない
+call the_note#go#t('toggle')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:gb . '.md')
+call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && &rulerformat =~# 'go ｜', 'go: ほかのノートでも go のまま・選択は持ち越さない')
+call the_note#go#open()
+call Ok(!exists('b:the_note_go') && maparg('c', 'n') ==# '' && &rulerformat !~# 'go ｜', 'go: もう一度 go で普通に戻る')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:ga . '.md')
+call Ok(!exists('b:the_note_go'), 'go: 戻したあとは、ほかのノートでも普通')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else
