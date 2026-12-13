@@ -818,11 +818,18 @@ call the_note#rebuild()
 call Ok(join(Body(s:mv)) =~# '\[何の目的があるのか。続き\](' . s:rp . '.md)', 'バックリンク: 名前の無いブロックからは代表の文（リンク先と同じ名前にならない）: ' . string(Body(s:mv)))
 " 先頭のブロック（前に --- が無い）も、名前が無ければ代表の文
 let s:rq = '20000606000002'
-call writefile(['# 2000-06-06', '', '冷笑について議論した', '[別](' . s:rp . '.md)', '', '[移す印](' . s:mv . '.md#移す印)', '感想。続き'], g:the_note_dir . '/' . s:rq . '.md')
+call writefile(['---', 'diary: 2000-06-06', '---', '# 2000-06-06', '', '冷笑について議論した', '[別](' . s:rp . '.md)', '', '[移す印](' . s:mv . '.md#移す印)', '感想。続き'], g:the_note_dir . '/' . s:rq . '.md')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:rq . '.md')
 silent write
 call the_note#rebuild()
 call Ok(join(Body(s:mv)) =~# '\[冷笑について議論した\](' . s:rq . '.md)', 'バックリンク: 先頭のブロックも代表の文（日付の題にしない）: ' . string(Body(s:mv)))
+" 日記でないノートの先頭のブロックは題のまま（見出し「## …」を名前にしない）
+let s:rr = '20000606000003'
+call writefile(['# まとめの題 AI', '', '## 結論の見出し', '', '[移す印](' . s:mv . '.md#移す印)', '本文'], g:the_note_dir . '/' . s:rr . '.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:rr . '.md')
+silent write
+call the_note#rebuild()
+call Ok(join(Body(s:mv)) =~# '\[まとめの題 AI\](' . s:rr . '.md)' && join(Body(s:mv)) !~# '## 結論', 'バックリンク: 日記でないノートの先頭は題のまま: ' . string(Body(s:mv)))
 call delete(s:rs)
 call Ok(maparg('gj', 'n') =~# 'journal' && empty(maparg('<Leader>j', 'n')), 'gj は今日のジャーナリング。Leader キーは使わない')
 " 11b. 印そのものがリンクなら、同じノートを印の下の down: に重ねない

@@ -279,6 +279,8 @@ function! s:sec_links(lines, ...) abort
   endwhile
   let l:named = 0
   let l:first_block = 1
+  " 日記（隠れた YAML に diary:）だけ、先頭のブロックも代表の文に（題が日付で区別にならないため）。ほかのノートの先頭は題のまま
+  let l:journal = !empty(a:lines) && a:lines[0] ==# '---' && match(a:lines[1 : 20], '^diary:') >= 0
   for l:i in s:match_all(l:body, l:pat, 0)
     let l:line = l:body[l:i]
     if l:line ==# '---'
@@ -293,7 +295,7 @@ function! s:sec_links(lines, ...) abort
     endif
     if !l:named && l:sec ==# ''
       " 先頭のブロックで文が無い（リンクだけ）なら、ノートの題のまま（リンク先の名前を自分の名前にしない）
-      if !l:first_block || index(l:body, s:rep_line(l:body, l:bstart)) >= 0
+      if !l:first_block || (l:journal && index(l:body, s:rep_line(l:body, l:bstart)) >= 0)
         let l:sec = '@' . s:rep_label(l:body, l:bstart)
       endif
     endif
@@ -2515,6 +2517,7 @@ endfunction
 " バックリンクに出す、名前の無いブロックの代表の文（リンクは表示名だけ・長ければ切る）
 function! s:rep_label(body, k) abort
   let l:t = substitute(s:rep_line(a:body, a:k), '!\[[^]]*\]([^)]*)', '', 'g')
+  let l:t = substitute(l:t, '^\s*\(#\+\|>\|[-*+]\)\s\+', '', '')
   let l:t = trim(substitute(substitute(l:t, s:link_pat, '\1', 'g'), '[][]', '', 'g'))
   return strchars(l:t) > 60 ? strcharpart(l:t, 0, 60) . '…' : l:t
 endfunction
