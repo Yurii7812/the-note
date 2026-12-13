@@ -30,7 +30,7 @@ function! the_note#go#open() abort
     augroup the_note_go
       autocmd!
     augroup END
-    echo ''
+    call s:hide()
     return
   endif
   if !the_note#call('is_note', expand('%:p'))
@@ -42,6 +42,7 @@ function! the_note#go#open() abort
     autocmd!
     autocmd BufEnter *.md if get(g:, 'the_note_go_on', 0) && the_note#call('is_note', expand('%:p')) | call s:attach() | endif
     autocmd BufLeave *.md if exists('b:the_note_go') && !get(b:the_note_go, 'busy', 0) | call s:detach() | endif
+    autocmd VimResized * if exists('b:the_note_go') | call s:show() | endif
   augroup END
   call s:attach()
 endfunction
@@ -72,7 +73,6 @@ function! s:attach() abort
   augroup the_note_go_buf
     autocmd! * <buffer>
     autocmd TextChanged,InsertLeave <buffer> call s:paint()
-    autocmd InsertLeave,CursorHold <buffer> call s:show()
   augroup END
   call s:status()
 endfunction
@@ -91,6 +91,7 @@ function! s:detach() abort
     if !empty(l:m) && get(l:m, 'buffer', 0) | call mapset('x', 0, l:m) | endif
   endfor
   call s:unpaint()
+  call s:hide()
   augroup the_note_go_buf
     autocmd! * <buffer>
   augroup END
@@ -98,19 +99,22 @@ function! s:detach() abort
 endfunction
 
 " いちばん下のコマンドの行の左に出す（窓の高さは変わらない。ほかの知らせのあとは、少し止まると戻る）
-" 「続けるには ENTER」を出さないように、使える幅（v:echospace）に切り、ほかの知らせと重ならないよう少しあとで出す
+" いちばん下の行に、ポップアップの窓で出す（メッセージや画面の書き直しで消えない。go の間ずっと）
 function! s:show() abort
-  call timer_start(0, {-> s:show_now()})
+  if !exists('b:the_note_go') | return | endif
+  let l:t = get(b:the_note_go, 'bar', '')
+  let l:opt = {'line': &lines, 'col': 1, 'minwidth': &columns, 'maxwidth': &columns, 'highlight': 'Normal', 'zindex': 1}
+  if get(g:, 'the_note_go_pop', 0) && !empty(popup_getpos(g:the_note_go_pop))
+    call popup_settext(g:the_note_go_pop, l:t)
+    call popup_move(g:the_note_go_pop, l:opt)
+  else
+    let g:the_note_go_pop = popup_create(l:t, l:opt)
+  endif
 endfunction
 
-function! s:show_now() abort
-  if !exists('b:the_note_go') || mode() !=# 'n' | return | endif
-  let l:t = get(b:the_note_go, 'bar', '')
-  let l:w = max([0, v:echospace - 1])
-  while strdisplaywidth(l:t) > l:w
-    let l:t = strcharpart(l:t, 0, strchars(l:t) - 1)
-  endwhile
-  echo l:t
+function! s:hide() abort
+  if get(g:, 'the_note_go_pop', 0) | call popup_close(g:the_note_go_pop) | endif
+  let g:the_note_go_pop = 0
 endfunction
 
 function! s:status() abort
