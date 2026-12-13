@@ -59,11 +59,6 @@ function! s:attach() abort
     let l:saved.x[l:k] = maparg(l:k, 'x', 0, 1)
   endfor
   let b:the_note_go_saved = l:saved
-  " 左下のバー（普通の文字の色）。見ている所は動かさない
-  let b:the_note_go_win = {'ls': &laststatus, 'stl': &l:statusline}
-  let l:view = winsaveview()
-  set laststatus=2
-  call winrestview(l:view)
   nnoremap <buffer><silent><nowait> <Tab>   :call <SID>jump(1)<CR>
   nnoremap <buffer><silent><nowait> <S-Tab> :call <SID>jump(-1)<CR>
   nnoremap <buffer><silent><nowait> <Space> :call <SID>toggle()<CR>
@@ -77,6 +72,7 @@ function! s:attach() abort
   augroup the_note_go_buf
     autocmd! * <buffer>
     autocmd TextChanged,InsertLeave <buffer> call s:paint()
+    autocmd InsertLeave,CursorHold <buffer> call s:show()
   augroup END
   call s:status()
 endfunction
@@ -94,22 +90,30 @@ function! s:detach() abort
     let l:m = get(b:the_note_go_saved.x, l:k, {})
     if !empty(l:m) && get(l:m, 'buffer', 0) | call mapset('x', 0, l:m) | endif
   endfor
-  let l:view = winsaveview()
-  let &laststatus = b:the_note_go_win.ls
-  let &l:statusline = b:the_note_go_win.stl
-  call winrestview(l:view)
   call s:unpaint()
   augroup the_note_go_buf
     autocmd! * <buffer>
   augroup END
-  unlet b:the_note_go b:the_note_go_saved b:the_note_go_win
+  unlet b:the_note_go b:the_note_go_saved
+endfunction
+
+" いちばん下のコマンドの行の左に出す（窓の高さは変わらない。ほかの知らせのあとは、少し止まると戻る）
+function! s:show() abort
+  if !exists('b:the_note_go') || mode() !=# 'n' | return | endif
+  let l:t = get(b:the_note_go, 'bar', '')
+  while strdisplaywidth(l:t) > &columns - 2
+    let l:t = strcharpart(l:t, 0, strchars(l:t) - 1)
+  endwhile
+  redraw
+  echo l:t
 endfunction
 
 function! s:status() abort
   let l:st = b:the_note_go
   let l:n = len(l:st.sel)
   let l:t = ' go ｜ ' . (l:st.order ==# 'thread' ? 'スレッド優先' : '時系列') . (l:n ? ' ｜ 選択 ' . l:n : '') . ' ｜ ' . s:bar
-  let &l:statusline = '%#Normal#' . escape(l:t, '%') . '%='
+  let b:the_note_go.bar = l:t
+  call s:show()
 endfunction
 
 " ---------------------------------------------------------------- ブロックの位置（直したら作り直す）

@@ -1069,7 +1069,7 @@ call cursor(index(the_note#lines(), '三') + 1, 1)
 let s:before = [getline(1, '$'), line('.'), col('.')]
 call the_note#go#open()
 call Ok([getline(1, '$'), line('.'), col('.')] == s:before && &modifiable, 'go: 押しても何も変わらない（本文・カーソル・直せる。スクロールは画面の試験で）')
-call Ok(&l:statusline =~# 'go ｜ 時系列' && &l:statusline =~# 'c 分類' && &laststatus == 2 && maparg('c', 'n') =~# 'classify' && maparg('j', 'n') !~# 'go#' && maparg('<Up>', 'n') !~# 'go#', 'go: 左下のバーに「go ｜ 時系列」と操作・c は分類・上下はそのまま')
+call Ok(b:the_note_go.bar =~# 'go ｜ 時系列' && b:the_note_go.bar =~# 'c 分類' && maparg('c', 'n') =~# 'classify' && maparg('j', 'n') !~# 'go#' && maparg('<Up>', 'n') !~# 'go#', 'go: コマンドの行に「go ｜ 時系列」と操作・c は分類・上下はそのまま')
 call the_note#go#t('jump', 1)
 call Ok(getline('.') ==# '最後のブロック', 'go Tab: 次のブロック: ' . getline('.'))
 call the_note#go#t('jump', -1)
@@ -1084,7 +1084,7 @@ let s:l2 = search('^べつの話の二行目', 'w')
 call setpos("'<", [0, s:l2, 1, 0]) | call setpos("'>", [0, s:l2, len('べつの話の二行目') - 2, 0])
 execute "normal! `<v`>\<Esc>"
 call the_note#go#t('add_range')
-call Ok(len(b:the_note_go.sel) == 2 && b:the_note_go.sel[1].text ==# 'べつの話の二行目' && &l:statusline =~# '選択 2' && !empty(filter(getmatches(), 'v:val.group ==# "TheNoteGoSel"')), 'go v＋Space: 範囲を足す（文字単位）: ' . string(b:the_note_go.sel))
+call Ok(len(b:the_note_go.sel) == 2 && b:the_note_go.sel[1].text ==# 'べつの話の二行目' && b:the_note_go.bar =~# '選択 2' && !empty(filter(getmatches(), 'v:val.group ==# "TheNoteGoSel"')), 'go v＋Space: 範囲を足す（文字単位）: ' . string(b:the_note_go.sel))
 " c: 分類（既存の分類先の画面の結果を渡す）
 let s:gt = the_note#go#t('targets', 0)
 let s:items = []
@@ -1119,9 +1119,9 @@ call Ok(index(json_decode(join(readfile(g:the_note_dir . '/.the-note/excluded.js
 " 別のノートへ移っても go のまま・選択は持ち越さない
 call the_note#go#t('toggle')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:gb . '.md')
-call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && &l:statusline =~# 'go ｜', 'go: ほかのノートでも go のまま・選択は持ち越さない')
+call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && b:the_note_go.bar =~# 'go ｜', 'go: ほかのノートでも go のまま・選択は持ち越さない')
 call the_note#go#open()
-call Ok(!exists('b:the_note_go') && maparg('c', 'n') ==# '' && &l:statusline !~# 'go ｜', 'go: もう一度 go で普通に戻る')
+call Ok(!exists('b:the_note_go') && maparg('c', 'n') ==# '' && 1, 'go: もう一度 go で普通に戻る')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:ga . '.md')
 call Ok(!exists('b:the_note_go'), 'go: 戻したあとは、ほかのノートでも普通')
 if empty(g:fail)
