@@ -7,11 +7,13 @@
 " （b:the_note_go_view があるとき、the-note の s:buf_lines が the_note#go#unorder を通す）。区切りの数が合わなければ保存しない。
 
 highlight default TheNoteGoSel ctermbg=238 guibg=#3a3f4b
-highlight default TheNoteGoThread ctermfg=75 guifg=#5fafff
-highlight default TheNoteGoSim ctermfg=176 guifg=#d787d7
+highlight default TheNoteGoThread ctermfg=211 guifg=#ff87af
+highlight default TheNoteGoSim ctermfg=114 guifg=#87d787
 
-let s:bar = 'Tab 移動 Space ブロック v 行 V スレッド o スレッド順 s 類似 c 分類 x 不要 Esc 解除 u 戻す ga 名前 go 終了'
-let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'v', 'V', 'o', 's', 'c', 'x', '<Esc>', 'u']
+let s:bar = 'Tab 移動 Space ブロック v 行 V スレッド o スレッド順 s 類似 m 未分類だけ c 分類 x 不要 Esc 解除 u 戻す ga 名前 go 終了'
+" グループのノート: 中のリンク（ノート・印・グループ）や、グループ自体（題の行）を選んで、移す・ここにも残して足す
+let s:gbar = 'Tab 移動 v/Space 選ぶ（題の行はこのグループ） c 移す + ほかにも入れる Esc 解除 u 戻す go 終了'
+let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'v', 'V', 'o', 's', 'm', 'c', '+', 'x', '<Esc>', 'u']
 let s:seps = ['-', '~', '---']
 
 function! s:py() abort
@@ -49,7 +51,8 @@ endfunction
 function! s:attach() abort
   if exists('b:the_note_go') | return | endif
   let b:the_note_go = {'id': expand('%:t:r'), 'sel': [], 'tick': -1, 'busy': 0, 'stale': 0, 'lay': {},
-        \ 'opseq': undotree().seq_cur, 'thread': 0, 'sim': 0}
+        \ 'opseq': undotree().seq_cur, 'thread': 0, 'sim': 0, 'unc': 0,
+        \ 'group': the_note#call('is_group', expand('%:t:r'))}
   let l:saved = {}
   for l:k in s:nkeys
     let l:saved[l:k] = maparg(l:k, 'n', 0, 1)
@@ -62,7 +65,9 @@ function! s:attach() abort
   nnoremap <buffer><silent><nowait> V       :call <SID>toggle_thread()<CR>
   nnoremap <buffer><silent><nowait> o       :call <SID>set_order('thread')<CR>
   nnoremap <buffer><silent><nowait> s       :call <SID>set_order('sim')<CR>
-  nnoremap <buffer><silent><nowait> c       :call <SID>classify()<CR>
+  nnoremap <buffer><silent><nowait> m       :call <SID>set_order('unc')<CR>
+  nnoremap <buffer><silent><nowait> c       :call <SID>classify('move')<CR>
+  nnoremap <buffer><silent><nowait> +       :call <SID>classify('add')<CR>
   nnoremap <buffer><silent><nowait> x       :call <SID>exclude()<CR>
   nnoremap <buffer><silent><nowait> <Esc>   :call <SID>clear()<CR>
   nnoremap <buffer><silent><nowait> u       :call <SID>undo()<CR>
@@ -80,6 +85,7 @@ function! s:detach() abort
   if !empty(get(b:, 'the_note_go_view', {}))
     let b:the_note_go.thread = 0
     let b:the_note_go.sim = 0
+    let b:the_note_go.unc = 0
     call s:fresh(2)
   endif
   for l:k in s:nkeys
@@ -116,12 +122,13 @@ endfunction
 
 function! s:order_name() abort
   let l:st = b:the_note_go
-  return l:st.thread && l:st.sim ? 'スレッド＋類似' : l:st.thread ? 'スレッド優先' : l:st.sim ? '類似' : '時系列'
+  if l:st.group | return 'グループ' | endif
+  return (l:st.thread && l:st.sim ? 'スレッド＋類似' : l:st.thread ? 'スレッド優先' : l:st.sim ? '類似' : '時系列') . (l:st.unc ? '・未分類だけ' : '')
 endfunction
 
 function! s:status() abort
   let l:n = len(b:the_note_go.sel)
-  let b:the_note_go.bar = 'go｜' . s:order_name() . (l:n ? '｜選択 ' . l:n : '') . '｜' . s:bar
+  let b:the_note_go.bar = 'go｜' . s:order_name() . (l:n ? '｜選択 ' . l:n : '') . '｜' . (b:the_note_go.group ? s:gbar : s:bar)
   call s:show()
 endfunction
 
@@ -149,14 +156,15 @@ function! the_note#go#unorder(buf, lines) abort
   if empty(l:parts)
     throw 'go: 区切り（- ~ ---）の数が合わないので保存しません。u で戻すか、区切りの行を戻してください'
   endif
-  let l:by = repeat([[]], l:v.n)
+  " 隠しているブロック（未分類だけ）は、覚えている中身をそのまま戻す
+  let l:by = map(range(l:v.all), 'get(l:v.hidden, v:val, [])')
   for l:j in range(l:v.n)
     let [l:a, l:b] = l:parts[l:j]
     let l:by[l:v.perm[l:j]] = l:b >= l:a ? a:lines[l:a - 1 : l:b - 1] : []
   endfor
   let l:out = a:lines[: l:v.h - 1]
   if l:v.h == 0 | let l:out = [] | endif
-  for l:i in range(l:v.n)
+  for l:i in range(l:v.all)
     if l:i | call add(l:out, '---') | endif
     call extend(l:out, l:by[l:i])
   endfor
@@ -181,7 +189,7 @@ function! s:to_time(lnum) abort
   let l:parts = s:split(l:lines, l:v)
   if empty(l:parts) || a:lnum <= l:v.h | return a:lnum | endif
   if a:lnum > len(l:lines) - l:v.t | return a:lnum | endif
-  let l:len = map(range(l:v.n), 0)
+  let l:len = map(range(l:v.all), 'len(get(l:v.hidden, v:val, []))')
   for l:j in range(l:v.n)
     let l:len[l:v.perm[l:j]] = l:parts[l:j][1] - l:parts[l:j][0] + 1
   endfor
@@ -205,17 +213,18 @@ function! s:arrange(lay) abort
   for l:b in a:lay.blocks
     call add(l:key, l:st.thread && l:b.thread >= 0 ? 't' . l:b.thread : l:st.sim && l:b.sim >= 0 ? 's' . l:b.sim : '')
   endfor
-  if !l:st.thread && !l:st.sim | return [range(l:n), repeat(['---'], l:n)] | endif
+  let l:show = l:st.unc ? filter(range(l:n), '!a:lay.blocks[v:val].cls') : range(l:n)
+  if !l:st.thread && !l:st.sim | return [l:show, repeat(['---'], len(l:show))] | endif
   let l:perm = []
   let l:seen = {}
-  for l:i in range(l:n)
+  for l:i in l:show
     if l:key[l:i] ==# '' || has_key(l:seen, l:key[l:i]) | continue | endif
     let l:seen[l:key[l:i]] = 1
-    call extend(l:perm, filter(range(l:n), 'l:key[v:val] ==# l:key[l:i]'))
+    call extend(l:perm, filter(copy(l:show), 'l:key[v:val] ==# l:key[l:i]'))
   endfor
-  call extend(l:perm, filter(range(l:n), 'l:key[v:val] ==# ""'))
+  call extend(l:perm, filter(copy(l:show), 'l:key[v:val] ==# ""'))
   let l:syms = ['']
-  for l:j in range(1, l:n - 1)
+  for l:j in range(1, len(l:perm) - 1)
     let [l:a, l:b] = [l:key[l:perm[l:j - 1]], l:key[l:perm[l:j]]]
     call add(l:syms, l:a !=# '' && l:a ==# l:b ? (l:a[0] ==# 't' ? '-' : '~') : '---')
   endfor
@@ -235,9 +244,20 @@ function! s:fresh(...) abort
     echohl ErrorMsg | echo v:exception | echohl None
     return 0
   endtry
+  if l:st.group
+    let l:st.lay = {'yoff': the_note#call('yoff'), 'n': 0, 'dpos': [], 'len': [], 'vis': [], 'perm': [], 'syms': [], 'blocks': [], 'tpos': []}
+    let l:st.tick = b:changedtick
+    let l:st.stale = 0
+    let l:st.opseq = undotree().seq_cur
+    let l:to = get(l:cur, 'text', '') =~# '\S' ? the_note#call('find_line', getline(1, '$'), l:cur.t, l:cur.text) : l:cur.t
+    if l:to != line('.') | call cursor(l:to, 1) | endif
+    call s:status()
+    call s:paint()
+    return 1
+  endif
   let l:time = the_note#call('buf_lines', bufnr('%'))
   try
-    let l:lay = json_decode(system(s:py() . ' go-order ' . shellescape(expand('%:p'))))
+    let l:lay = json_decode(system(s:py() . ' go-order ' . shellescape(expand('%:p')) . (l:st.unc ? ' cls' : '')))
   catch
     return 0
   endtry
@@ -246,7 +266,7 @@ function! s:fresh(...) abort
   if l:n == 0 | let l:st.lay = {} | return 0 | endif
   " 並べ方は o / s のときだけ決め直す（打っている途中で、まとまりが変わって文が動かないように）
   let l:old = l:st.lay
-  if (a:0 && a:1 == 2) || empty(l:old) || l:old.n != l:n
+  if (a:0 && a:1 == 2) || empty(l:old) || len(l:old.blocks) != l:n
     let [l:perm, l:syms] = s:arrange(l:lay)
   else
     let [l:perm, l:syms] = [l:old.perm, l:old.syms]
@@ -259,14 +279,20 @@ function! s:fresh(...) abort
   let l:blk = map(copy(l:lay.blocks), 'l:time[v:val.lo - l:yoff : v:val.hi - l:yoff - 1]')
   let l:show = l:h ? l:time[: l:h - 1] : []
   let l:dpos = repeat([0], l:n)
-  for l:j in range(l:n)
+  let l:vis = repeat([0], l:n)
+  for l:j in range(len(l:perm))
     if l:j | call add(l:show, l:syms[l:j]) | endif
     let l:dpos[l:perm[l:j]] = len(l:show) + 1
+    let l:vis[l:perm[l:j]] = 1
     call extend(l:show, l:blk[l:perm[l:j]])
+  endfor
+  let l:hidden = {}
+  for l:i in range(l:n)
+    if !l:vis[l:i] | let l:hidden[l:i] = l:blk[l:i] | endif
   endfor
   call extend(l:show, l:tail ? l:time[len(l:time) - l:tail :] : [])
   let l:view = l:perm == range(l:n) && l:syms[1:] == repeat(['---'], l:n - 1) ? {} :
-        \ {'h': l:h, 't': l:tail, 'n': l:n, 'perm': l:perm}
+        \ {'h': l:h, 't': l:tail, 'n': len(l:perm), 'all': l:n, 'perm': l:perm, 'hidden': l:hidden}
   let b:the_note_go_view = {}
   if l:show !=# the_note#call('buf_lines_raw', bufnr('%'))
     call the_note#call('go_put', bufnr('%'), l:show)
@@ -280,7 +306,7 @@ function! s:fresh(...) abort
     let l:t += len(l:blk[l:i]) + 1
   endfor
   let l:st.lay = {'yoff': l:yoff, 'h': l:h, 'n': l:n, 'blocks': l:lay.blocks, 'dpos': l:dpos, 'tpos': l:tpos,
-        \ 'len': map(copy(l:blk), 'len(v:val)'), 'perm': l:perm, 'syms': l:syms, 'total': len(l:show)}
+        \ 'len': map(copy(l:blk), 'len(v:val)'), 'vis': l:vis, 'perm': l:perm, 'syms': l:syms, 'total': len(l:show)}
   " 印が上に入ると、同じ文は少し下へずれる。同じ文を近くで探し直す
   let l:to = s:to_show(l:cur.t)
   if get(l:cur, 'text', '') =~# '\S'
@@ -303,6 +329,11 @@ function! s:to_show(t) abort
   let l:L = b:the_note_go.lay
   for l:i in range(l:L.n)
     if a:t >= l:L.tpos[l:i] - 1 && a:t < l:L.tpos[l:i] + l:L.len[l:i]
+      if !l:L.vis[l:i]
+        " 隠したブロックの中なら、次に見えているブロックの頭へ
+        let l:nx = filter(range(l:i, l:L.n - 1), 'l:L.vis[v:val]')
+        return empty(l:nx) ? line('$') : l:L.dpos[l:nx[0]]
+      endif
       return l:L.dpos[l:i] + max([0, a:t - l:L.tpos[l:i]])
     endif
   endfor
@@ -320,6 +351,7 @@ endfunction
 
 " o / s: スレッド優先 ⇔ 時系列、類似 ⇔ 戻す。カーソルの文は同じ文に
 function! s:set_order(which) abort
+  if b:the_note_go.group | echo 'グループのノートでは使いません' | return | endif
   let b:the_note_go[a:which] = !b:the_note_go[a:which]
   call s:fresh(2)
 endfunction
@@ -328,7 +360,7 @@ endfunction
 function! s:block_at(lnum) abort
   let l:L = b:the_note_go.lay
   for l:i in range(l:L.n)
-    if a:lnum >= l:L.dpos[l:i] && a:lnum < l:L.dpos[l:i] + l:L.len[l:i] | return l:i | endif
+    if l:L.vis[l:i] && a:lnum >= l:L.dpos[l:i] && a:lnum < l:L.dpos[l:i] + l:L.len[l:i] | return l:i | endif
   endfor
   return -1
 endfunction
@@ -346,6 +378,12 @@ endfunction
 " Tab / Shift+Tab: 次・前のブロックの頭へ（見えている順）
 function! s:jump(dir) abort
   if !s:fresh() | return | endif
+  if b:the_note_go.group
+    let l:l = line('.') + a:dir
+    while l:l >= 1 && l:l <= line('$') && empty(s:member(l:l)) | let l:l += a:dir | endwhile
+    if l:l >= 1 && l:l <= line('$') | call cursor(l:l, 1) | endif
+    return
+  endif
   let l:L = b:the_note_go.lay
   let l:tops = map(copy(l:L.perm), 's:block_top(v:val)')
   let l:cur = line('.')
@@ -364,6 +402,7 @@ endfunction
 " 選んだもの: {'kind': 'block', 'b': ブロック} か {'kind': 'line', 't': 元の順の行, 'show': 画面の文}
 " Space: カーソルのブロックを選ぶ ⇔ 外す
 function! s:toggle() abort
+  if b:the_note_go.group | return s:toggle_line() | endif
   if !s:fresh() | return | endif
   let l:i = s:block_at(line('.'))
   if l:i < 0 | return | endif
@@ -372,6 +411,7 @@ endfunction
 
 " V: カーソルのブロックのスレッドを全部選ぶ ⇔ 外す（スレッドでなければブロックだけ）
 function! s:toggle_thread() abort
+  if b:the_note_go.group | return | endif
   if !s:fresh() | return | endif
   let l:i = s:block_at(line('.'))
   if l:i < 0 | return | endif
@@ -396,6 +436,7 @@ endfunction
 " v: カーソルの行を選ぶ ⇔ 外す
 function! s:toggle_line() abort
   if getline('.') !~# '\S' || index(s:seps, getline('.')) >= 0 | return | endif
+  if b:the_note_go.group && empty(s:member(line('.'))) | echo 'ここは選べません（中のリンクか、題の行）' | return | endif
   if !s:fresh() | return | endif
   let l:t = s:to_time(line('.'))
   let l:sel = b:the_note_go.sel
@@ -436,7 +477,7 @@ function! s:paint() abort
   let l:pos = []
   for l:x in b:the_note_go.sel
     if l:x.kind ==# 'block'
-      if l:x.b < l:L.n
+      if l:x.b < l:L.n && l:L.vis[l:x.b]
         call extend(l:pos, filter(range(l:L.dpos[l:x.b], l:L.dpos[l:x.b] + l:L.len[l:x.b] - 1), 'getline(v:val) =~# ''\S'''))
       endif
     else
@@ -449,6 +490,61 @@ function! s:paint() abort
   for l:j in range(0, len(l:pos) - 1, 8)
     call matchaddpos('TheNoteGoSel', l:pos[l:j : l:j + 7], 5)
   endfor
+endfunction
+
+" ---------------------------------------------------------------- グループのノート
+
+" 選べる行か: 題の行なら、このグループ自体。中のリンク（ノート・印・グループ）ならそれ。
+" 親（up:）・逆リンク（backlinks:）などの行は選べない。[種類, ID, 行(印のときは相手のノートの印の行)] か []
+function! s:member(lnum) abort
+  let l:id = b:the_note_go.id
+  if getline(a:lnum) =~# '^# ' | return ['group', l:id, 0] | endif
+  let l:line = the_note#gl(a:lnum)
+  let l:m = matchlist(l:line, '\[\([^\]]*\)\](\(\d\{14}\|index\)\.md\%(#\([^)]*\)\)\=)')
+  if empty(l:m) || l:m[2] ==# l:id || l:m[2] ==# 'index' | return [] | endif
+  let l:j = a:lnum - 1
+  while l:j >= 1
+    let l:h = getline(l:j)
+    if l:h =~# '^\(up\|backlinks\|context\|from\):\s*$' | return [] | endif
+    if l:h =~# '^\(group\|note\|down\):\s*$' || l:h !~# '\S' || l:h =~# '^#' | break | endif
+    let l:j -= 1
+  endwhile
+  if l:m[3] !=# ''
+    let l:want = the_note#call('anchor_key', l:m[3])
+    let l:lines = the_note#call('read', l:m[2])
+    for l:k in range(len(l:lines))
+      let l:t = the_note#call('mark_text', l:lines[l:k])
+      if l:t !=# '' && the_note#call('anchor_key', the_note#call('anchor', l:t)) ==# l:want
+        return ['block', l:m[2], l:k + 1]
+      endif
+    endfor
+    return []
+  endif
+  return [the_note#call('is_group', l:m[2]) ? 'group' : 'note', l:m[2], 0]
+endfunction
+
+" c（移す）/ +（ここにも残して、ほかにも入れる）: 選んだもの（無ければカーソルの行）
+function! s:group_dest(op) abort
+  let l:sel = copy(b:the_note_go.sel)
+  if empty(l:sel) && !empty(s:member(line('.')))
+    let l:sel = [{'kind': 'line', 't': line('.'), 'show': getline('.')}]
+  endif
+  call s:paint()
+  let l:items = []
+  for l:x in l:sel
+    let l:it = s:member(the_note#call('find_line', getline(1, '$'), l:x.t, l:x.show))
+    if !empty(l:it) | call add(l:items, l:it[2] ? l:it : l:it[: 1] + [1]) | endif
+  endfor
+  if empty(l:items) | echo '中のリンクか、題の行を選んでください' | return | endif
+  let l:id = b:the_note_go.id
+  " このグループ自体を動かすときは、その親から
+  let l:self = !empty(filter(copy(l:items), 'v:val[1] ==# l:id'))
+  let l:from = l:self ? get(the_note#call('ups_in', the_note#call('read', l:id)), 0, '') : l:id
+  if l:self && len(l:items) > 1
+    echo 'このグループ自体は、ほかと別に動かしてください'
+    return
+  endif
+  call s:open_dest(a:op, l:items, l:from, [])
 endfunction
 
 " ---------------------------------------------------------------- 分類・分類不要
@@ -501,16 +597,23 @@ function! s:items(sel) abort
 endfunction
 
 " c: 分類先へ（既存の分類先の画面）。決めたら選択を消して go に戻る、やめたら選択はそのまま
-function! s:classify() abort
+" ふつうのノートでは c も + も分類（入れる）。グループのノートでは c は移す、+ はほかにも入れる
+function! s:classify(op) abort
+  if b:the_note_go.group | return s:group_dest(a:op) | endif
   let l:sel = s:targets()
   if empty(l:sel) | return | endif
   let [l:items, l:ranges, l:_] = s:items(l:sel)
+  call s:open_dest('classify', l:items, '', l:ranges)
+endfunction
+
+" 既存の行き先の画面（トピックインデックス）を開く
+function! s:open_dest(op, items, from, ranges) abort
   let l:buf = bufnr('%')
-  let b:the_note_go.busy = 1   " 分類先（浮かべた端末）に移っても、go のまま
+  let b:the_note_go.busy = 1   " 行き先（浮かべた端末）に移っても、go のまま
   let l:state = {'kind': 'dest', 'mode': 'input', 'act': 'group', 'sel': [],
-        \ 'dest': {'op': 'classify', 'items': l:items, 'from': '', 'stack': [], 'back': v:null, 'sel': [], 'review': v:false}}
+        \ 'dest': {'op': a:op, 'items': a:items, 'from': a:from, 'stack': [], 'back': v:null, 'sel': [], 'review': v:false}}
   let l:ctx = {'act': 'group', 'buf': l:buf, 'lnum': line('.'), 'flnum': line('.'), 'self': '',
-        \ 'state': l:state, 'after': function('s:back', [l:buf, b:the_note_go.id, l:ranges, s:keep()])}
+        \ 'state': l:state, 'after': function('s:back', [l:buf, b:the_note_go.id, a:ranges, s:keep()])}
   call the_note#browse#start('blocks', the_note#call('dir'), '', 0, 0, l:ctx)
 endfunction
 
@@ -568,6 +671,7 @@ endfunction
 
 " x: 分類不要 ⇔ 戻す（行を選んでいれば行だけ、そうでなければブロックごと）
 function! s:exclude() abort
+  if b:the_note_go.group | return | endif
   let l:sel = s:targets()
   if empty(l:sel) | return | endif
   let [l:_, l:__, l:items] = s:items(l:sel)

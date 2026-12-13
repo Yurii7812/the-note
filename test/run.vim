@@ -6,6 +6,7 @@ runtime plugin/the_note.vim
 let g:fail = []
 function! Ok(cond, msg) abort
   if !a:cond | call add(g:fail, a:msg) | endif
+  if $GOLOG !=# "" | call writefile([(a:cond ? "ok " : "NG ") . a:msg[:150]], $GOLOG, "a") | endif
 endfunction
 function! s:ups_in_test(lines) abort
   return filter(copy(a:lines), 'v:val =~# "^\\(up\\|context\\|from\\|group\\):$"')
@@ -1142,6 +1143,44 @@ call Ok(index(json_decode(join(readfile(g:the_note_dir . '/.the-note/excluded.js
 call the_note#go#t('set_order', 'sim')
 call Ok(b:the_note_go.bar =~# '類似', 'go s: 類似に切り替え')
 call the_note#go#t('set_order', 'sim')
+" m: 未分類だけ（分類したブロックを隠す。保存は隠したものも元のまま）
+call cursor(search('^元の話の本文$', 'w'), 1)
+let [s:items, s:rgs, s:_] = the_note#go#t('items', [{'kind': 'block', 'b': 0}])
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
+      \ 'state': {'result': {'op': 'classify', 'items': s:items, 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), s:ga, [], the_note#go#t('keep'), 1)
+let s:F = readfile(s:gfile)
+call the_note#go#t('set_order', 'unc')
+call Ok(index(getline(1, '$'), '元の話の本文') < 0 && index(getline(1, '$'), '最後のブロック') > 0 && b:the_note_go.bar =~# '未分類だけ', 'go m: 分類したブロックを隠す: ' . string(getline(1, '$')))
+call setline(search('^最後のブロック$', 'w'), '最後のブロック（直した）')
+silent update
+call the_note#go#t('sync')
+let s:F2 = readfile(s:gfile)
+call Ok(index(s:F2, '元の話の本文') >= 0 && index(s:F2, '最後のブロック（直した）') > index(s:F2, '三'), 'go m: 隠したまま直しても、隠したブロックは消えない: ' . string(s:F2))
+call the_note#go#t('set_order', 'unc')
+call Ok(index(getline(1, '$'), '元の話の本文') > 0, 'go m: もう一度で全部')
+" グループのノート: 中のリンクを選んで移す・ほかにも入れる
+call timer_stopall()
+let s:gx = the_note#create_group('go移し先', 'index')
+execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:g1 . '.md')
+call Ok(exists('b:the_note_go') && b:the_note_go.group && b:the_note_go.bar =~# 'c 移す', 'go: グループのノートでは移す・ほかにも入れる')
+let s:ml = search(s:ga . '\|元の話', 'w')
+let s:mem = the_note#go#t('member', s:ml)
+call Ok(s:mem[0] ==# 'block' && s:mem[1] ==# s:ga, 'go グループ: 中の印のリンクを選べる: ' . string(s:mem) . the_note#gl(s:ml))
+call Ok(empty(the_note#go#t('member', search('^up:', 'w') + 1)), 'go グループ: 親（up:）の行は選べない')
+call Ok(the_note#go#t('member', 1)[0:1] == ['group', s:g1], 'go グループ: 題の行はこのグループ自体')
+call cursor(s:ml, 1)
+call the_note#go#t('toggle_line')
+call Ok(len(b:the_note_go.sel) == 1, 'go グループ: v で選ぶ')
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
+      \ 'state': {'result': {'op': 'add', 'items': [s:mem], 'groups': [s:gx], 'from': s:g1, 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), s:g1, [], the_note#go#t('keep'), 1)
+call Ok(join(Body(s:gx)) =~# s:ga . '.md#元の話' && join(Body(s:g1)) =~# s:ga . '.md#元の話', 'go +: ほかにも入れる（ここにも残る）')
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
+      \ 'state': {'result': {'op': 'move', 'items': [s:mem], 'groups': [s:gx], 'from': s:g1, 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), s:g1, [], the_note#go#t('keep'), 1)
+call Ok(join(Body(s:gx)) =~# s:ga . '.md#元の話' && join(Body(s:g1)) !~# s:ga . '.md#元の話', 'go c: 移す（ここから外れる）: ' . string(Body(s:g1)))
+execute 'edit ' . fnameescape(s:gfile)
 " 別のノートへ移っても go のまま・選択は持ち越さない
 call the_note#go#t('toggle')
 execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:gb . '.md')
