@@ -2,7 +2,8 @@
 "   ↑↓ 文章を移る・→ 全文・← 4行に戻す・z 全部を全文 ⇔ 4行・o 時系列 ⇔ スレッド優先・Enter 元の文章の所へ・q 閉じる
 " 元のノートは変えない。並び順と4行の設定は覚えておく。
 
-let s:bar = ' ↑↓ 移動  ←→ 開閉  z 全文  o 並び順  Enter 元の所へ  q 閉じる '
+let s:bar = ' ↑↓ 移動  ←→ 開閉  z 全文  o 並び順  Space 選ぶ  c 分類  x 不要  r 名前  u 戻す  Enter 元の所へ  q 閉じる '
+highlight default TheNoteGoSel ctermbg=238 guibg=#3a3f4b
 
 function! s:py() abort
   return 'python3 -I ' . shellescape(the_note#call('root') . '/bin/the-note-browse')
@@ -24,7 +25,7 @@ function! the_note#go#open() abort
   noswapfile enew
   setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nomodifiable
   setlocal nonumber norelativenumber wrap linebreak breakindent
-  let b:the_note_go = {'id': l:id, 'from': l:from, 'opened': {}, 'entries': []}
+  let b:the_note_go = {'id': l:id, 'from': l:from, 'opened': {}, 'entries': [], 'sel': []}
   let b:the_note_go_ls = &laststatus
   set laststatus=2
   autocmd BufWipeout <buffer> let &laststatus = getbufvar(str2nr(expand('<abuf>')), 'the_note_go_ls', 1)
@@ -43,6 +44,12 @@ function! the_note#go#open() abort
   nnoremap <buffer><silent><nowait> z       :call <SID>all()<CR>
   nnoremap <buffer><silent><nowait> o       :call <SID>order()<CR>
   nnoremap <buffer><silent><nowait> <CR>    :call <SID>jump()<CR>
+  nnoremap <buffer><silent><nowait> <Space> :call <SID>toggle()<CR>
+  nnoremap <buffer><silent><nowait> c       :call <SID>classify()<CR>
+  nnoremap <buffer><silent><nowait> x       :call <SID>exclude()<CR>
+  nnoremap <buffer><silent><nowait> r       :call <SID>name()<CR>
+  nnoremap <buffer><silent><nowait> u       :call <SID>undo()<CR>
+  nnoremap <buffer><silent><nowait> <Esc>   :call <SID>clear()<CR>
   nnoremap <buffer><silent><nowait> q       :call <SID>quit()<CR>
   nnoremap <buffer><silent><nowait> go      :call <SID>quit()<CR>
   call s:render({}, l:from.flnum)
@@ -69,7 +76,7 @@ function! s:render(opt, ...) abort
   setlocal nomodifiable nomodified
   let l:st.top = 2
   silent! execute 'file ' . fnameescape('go: ' . l:r.title . ' ' . bufnr('%'))
-  let &l:statusline = '%#Normal#' . s:bar . '%='
+  call s:status()
   " 選ぶ文章: 開いたときはカーソルの所の文章、切り替えたときは同じ文章
   let l:e = {}
   if a:0
@@ -86,6 +93,117 @@ function! s:render(opt, ...) abort
       normal! zz
     endif
   endif
+  call s:paint()
+endfunction
+
+function! s:status() abort
+  let l:n = len(b:the_note_go.sel)
+  let &l:statusline = '%#Normal#' . s:bar . (l:n ? '｜ 選択 ' . l:n . ' ' : '') . '%='
+endfunction
+
+" ---------------------------------------------------------------- 分類（選ぶ・分類先・不要・名前・取り消し）
+
+function! s:skey(e) abort
+  return a:e.id . ':' . a:e.k
+endfunction
+
+" Space: 選ぶ ⇔ 外す（離れた所もいくつでも）
+function! s:toggle() abort
+  let l:e = s:entry_at(line('.'))
+  if empty(l:e) | return | endif
+  let l:sel = b:the_note_go.sel
+  let l:i = index(l:sel, s:skey(l:e))
+  if l:i >= 0
+    call remove(l:sel, l:i)
+  else
+    call add(l:sel, s:skey(l:e))
+  endif
+  call s:status()
+  call s:paint()
+endfunction
+
+function! s:clear() abort
+  let b:the_note_go.sel = []
+  call s:status()
+  call s:paint()
+endfunction
+
+" 選んだ文章に背景の色
+function! s:paint() abort
+  for l:m in getmatches()
+    if l:m.group ==# 'TheNoteGoSel' | call matchdelete(l:m.id) | endif
+  endfor
+  let l:st = b:the_note_go
+  let l:lines = []
+  for l:e in l:st.entries
+    if index(l:st.sel, s:skey(l:e)) >= 0
+      call extend(l:lines, range(l:e.s + l:st.top, l:e.e + l:st.top))
+    endif
+  endfor
+  for l:j in range(0, len(l:lines) - 1, 8)
+    call matchaddpos('TheNoteGoSel', l:lines[l:j : l:j + 7], 5)
+  endfor
+endfunction
+
+" 選んだもの（無ければ今の文章）: [['block', ID, 行]]
+function! s:targets() abort
+  let l:sel = copy(b:the_note_go.sel)
+  if empty(l:sel)
+    let l:e = s:entry_at(line('.'))
+    if empty(l:e) | return [] | endif
+    let l:sel = [s:skey(l:e)]
+  endif
+  return map(l:sel, '["block", split(v:val, ":")[0], str2nr(split(v:val, ":")[1])]')
+endfunction
+
+" c: 分類先へ（グループを探す・階層を動く・Space で複数・新しいグループ）。名前の無い所は自動の名前で印。決めてもやめても go に戻る
+function! s:classify() abort
+  let l:items = s:targets()
+  if empty(l:items) | return | endif
+  let l:buf = bufnr('%')
+  let l:state = {'kind': 'dest', 'mode': 'input', 'act': 'group', 'sel': [],
+        \ 'dest': {'op': 'classify', 'items': l:items, 'from': '', 'stack': [], 'back': v:null, 'sel': [], 'review': v:false}}
+  let l:ctx = {'act': 'group', 'buf': l:buf, 'lnum': line('.'), 'flnum': line('.'), 'self': '',
+        \ 'state': l:state, 'after': function('s:back', [l:buf])}
+  call the_note#browse#start('blocks', the_note#call('dir'), '', 0, 0, l:ctx)
+endfunction
+
+function! s:back(buf, done) abort
+  if bufnr('%') != a:buf || !exists('b:the_note_go') | return | endif
+  if a:done | let b:the_note_go.sel = [] | endif
+  call s:changed()
+endfunction
+
+" ファイルを変えたあと: 読み直して作り直す
+function! s:changed() abort
+  silent! checktime
+  call s:render({})
+endfunction
+
+" x: 分類不要 ⇔ 戻す（ブロックごと）
+function! s:exclude() abort
+  let l:items = s:targets()
+  if empty(l:items) | return | endif
+  let l:n = str2nr(trim(system(s:py() . ' go-excl ' . shellescape(the_note#call('dir')) . ' ' . shellescape(json_encode(l:items)))))
+  if l:n == 0 | return | endif
+  let b:the_note_go.sel = []
+  call s:changed()
+  echo abs(l:n) . ' 件を' . (l:n > 0 ? '分類不要にしました' : '未分類に戻しました') . '（u で取り消し）'
+endfunction
+
+" r: 名前を付ける・変える
+function! s:name() abort
+  let l:e = s:entry_at(line('.'))
+  if empty(l:e) | return | endif
+  call system(s:py() . ' undo-snap ' . shellescape(the_note#call('dir')))
+  call the_note#call('block_name', l:e.id, l:e.k, 1)
+  call s:changed()
+endfunction
+
+" u: 分類・不要・名前を取り消す（何回でも）
+function! s:undo() abort
+  echo trim(system(s:py() . ' undo ' . shellescape(the_note#call('dir'))))
+  call s:changed()
 endfunction
 
 function! s:entry_at(lnum) abort

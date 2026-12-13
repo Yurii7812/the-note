@@ -1144,8 +1144,6 @@ function! the_note#setup() abort
   inoremap <buffer><silent> <C-l> <Cmd>call the_note#divider()<CR>
   nnoremap <buffer><silent> <C-l> :call the_note#divider()<CR>
   nnoremap <buffer><silent> go :call the_note#go#open()<CR>
-  " gc: 分類（go が読み返す画面になったので、分類の置き場所が決まるまで戻す）
-  nnoremap <buffer><silent> gc :call the_note#blocks('group')<CR>
   nnoremap <buffer><silent> gz :call the_note#blocks('org')<CR>
   nnoremap <buffer><silent> gu :call the_note#go_up()<CR>
   nnoremap <buffer><silent> gx :call the_note#squeeze_blanks()<CR>
@@ -2927,6 +2925,17 @@ endfunction
 " 一覧の m / a / d と、行き先で決めた分類（state.result）を実行する。実行の前に取り消し用の写しを取る（一覧の u）
 "   op: classify（分類）/ move（from から外して group へ）/ add（group にも）/ remove（from から外す）
 "   items: [[block|note|group, ID, 行]]。名前の無いブロックは names['ID:行']（無ければ最初の文）を名前にする
+" 行 k（1 から）の文が want でなければ、近くで同じ文の行を探す（無ければ k のまま）
+function! s:find_line(lines, k, want) abort
+  if a:want ==# '' || get(a:lines, a:k - 1, '') ==# a:want | return a:k | endif
+  for l:d in range(1, 40)
+    for l:j in [a:k + l:d, a:k - l:d]
+      if l:j >= 1 && get(a:lines, l:j - 1, v:null) ==# a:want | return l:j | endif
+    endfor
+  endfor
+  return a:k
+endfunction
+
 function! s:apply_result(ctx, res) abort
   let l:st = copy(get(a:ctx, 'state', {}))
   for l:k in ['result', 'pending', 'dest', 'naming', 'name', 'help']
@@ -2953,10 +2962,18 @@ function! s:apply_result(ctx, res) abort
   let l:keys = {}
   let l:done = {}
   let l:n = 0
+  " 印を入れると、関係の行（backlinks: など）が上に足されて行がずれることがある。先に各行の文を覚えておき、近くの同じ文の行を使う
+  let l:want = {}
+  for l:it in a:res.items
+    if l:it[0] ==# 'block' && s:exists(l:it[1])
+      let l:want[l:it[1] . ':' . l:it[2]] = get(s:read(l:it[1]), str2nr(l:it[2]) - 1, '')
+    endif
+  endfor
   for l:it in sort(copy(a:res.items), {x, y -> x[1] ==# y[1] ? y[2] - x[2] : (x[1] <# y[1] ? -1 : 1)})
     let [l:kind, l:id, l:k] = [l:it[0], l:it[1], str2nr(l:it[2])]
     if !s:exists(l:id) | continue | endif
     if l:kind ==# 'block'
+      let l:k = s:find_line(s:read(l:id), l:k, get(l:want, l:id . ':' . l:it[2], ''))
       let l:line = get(s:read(l:id), l:k - 1, '')
       let l:t = s:mark_text(l:line)
       if l:t ==# ''

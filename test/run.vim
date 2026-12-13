@@ -472,7 +472,7 @@ call system(s:py . ' init ' . shellescape(s:st) . ' ' . shellescape(g:the_note_d
 let s:groups = system(s:py . ' list ' . shellescape(s:st) . ' G1')
 call Ok(stridx(s:groups, "group\t" . s:g1 . "\t") >= 0, 'mg のグループ検索')
 call delete(s:st)
-call Ok(maparg('gc', 'n') =~# "blocks('group')" && empty(maparg('gt', 'n')) && maparg('go', 'n') =~# 'go#open' && maparg('gl', 'n') =~# "blocks('link')" && maparg('gs', 'n') =~# 'browse_open', 'gt は無い・gc / gl / gs はブロックの一覧・go は読み返す画面')
+call Ok(empty(maparg('gc', 'n')) && empty(maparg('gt', 'n')) && maparg('go', 'n') =~# 'go#open' && maparg('gl', 'n') =~# "blocks('link')" && maparg('gs', 'n') =~# 'browse_open', 'gc・gt は無い（分類は go）・gl / gs はブロックの一覧')
 call Ok(maparg('ga', 'n') =~# 'name_block' && maparg('gm', 'n') =~# 'open#current' && maparg('gx', 'n') =~# 'squeeze_blanks' && maparg('gr', 'n') =~# 'retitle' && empty(maparg('nt', 'n')), 'ga は名前・gm はアプリ・gr は題・gx・nt は無い')
 " 11a. ブロック（--- で区切る）。名前はブロックの先頭の ### だけ
 let s:bid = '20000101000097'
@@ -1098,6 +1098,24 @@ call Ok(index(readfile(g:the_note_dir . '/' . s:ga . '.md'), '六') > 0 && len(r
 call the_note#go#open()
 call the_note#go#t('quit')
 call Ok(bufnr('%') == s:gbuf, 'go q: 元のノートへ')
+" go の分類: Space で選ぶ → c（分類先）→ 戻ると go のまま・名前の無い所は自動の印・u で取り消し
+call the_note#go#open()
+call search('^べつの話の一行目$', 'w')
+call the_note#go#t('toggle')
+call the_note#go#t('move', -1)
+call the_note#go#t('toggle')
+call Ok(len(b:the_note_go.sel) == 2 && &l:statusline =~# '選択 2' && !empty(filter(getmatches(), 'v:val.group ==# "TheNoteGoSel"')), 'go Space: 離れた文章を選ぶ・色')
+let s:gt = the_note#go#t('targets')
+call the_note#browse_done({'purpose': 'blocks', 'act': 'group', 'buf': bufnr('%'), 'lnum': 1, 'self': '', 'after': 1,
+      \ 'state': {'result': {'op': 'classify', 'items': s:gt, 'groups': [s:g1], 'from': '', 'group': ''}}}, '', [])
+call the_note#go#t('back', bufnr('%'), 1)
+call Ok(exists('b:the_note_go') && empty(b:the_note_go.sel) && index(getline(1, '$'), '### べつの話の一行目二三四') >= 0 || exists('b:the_note_go') && empty(b:the_note_go.sel) && join(getline(1, '$')) =~# '### べつの話', 'go c: 分類して go のまま（自動の印）: ' . string(getline(1, '$')))
+call Ok(join(Body(s:g1)) =~# s:ga . '.md#べつの話', 'go c: グループに入る: ' . string(Body(s:g1)))
+call the_note#go#t('undo')
+call Ok(join(Body(s:g1)) !~# s:ga . '.md#べつの話' && join(getline(1, '$')) !~# '### べつの話', 'go u: 取り消し')
+call the_note#go#t('exclude')
+call Ok(json_decode(join(readfile(g:the_note_dir . '/.the-note/excluded.json'), '')) != [], 'go x: 分類不要')
+call the_note#go#t('quit')
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')
 else
