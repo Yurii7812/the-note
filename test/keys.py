@@ -55,12 +55,10 @@ keys('子の本文' + ESC, 1.8)        # Esc だけで即保存
 if not any('子の本文' in lines for _, lines in notes_by_title().values()):
     fail.append('Esc で即時保存されない')
 keys('gr新しい子' + CR)              # あとで題を付ける
-keys('gs', 1.2)                     # 探す画面（打つと全体から）
-keys('2026', 0.8)
-keys(CR, 0.8)                       # 日付ノートを開く
+keys('gj', 1.5)                     # 今日の日記を開く（入力の状態）
+keys(ESC, 1.8)
 keys('gl', 1.5)                     # ブロックへのリンク: Esc（一覧）→ o で個別ノートの中も → / で入力 → 探して Enter（名前は自動で付く）
-keys(ESC, 1.8)                      # -Nu NONE の Vim は Esc の後 1 秒、続きのキーを待つ
-keys('o', 1.0)
+keys(ESC, 1.8)                      # -Nu NONE の Vim は Esc の後 1 秒、続きのキーを待つ（中身ははじめから探す）
 keys('/', 1.0)
 keys('子の本文', 1.5)
 keys(CR, 1.5)

@@ -137,7 +137,12 @@ function! s:start_blocks(vault, ctx, st, out, pre) abort
     call add(l:opts, '--bind=' . l:k . ':' . l:Key(l:k))
   endfor
   " 範囲・種類の切り替え（Tab）は 2026-12-13 に廃止
-  call extend(l:opts, ['--bind=tab:ignore', '--bind=btab:ignore', '--bind=ctrl-q:abort'])
+  if a:ctx.act =~# '^\%(go\|link\)$'
+    " gs・gl: Tab で このノート ⇔ 全体（2026-12-13 の gs の仕様）
+    call extend(l:opts, ['--bind=tab:' . l:Key('tab'), '--bind=btab:ignore', '--bind=ctrl-q:abort'])
+  else
+    call extend(l:opts, ['--bind=tab:ignore', '--bind=btab:ignore', '--bind=ctrl-q:abort'])
+  endif
   if has_key(l:s, 'query') && l:s.query !=# '' | call add(l:opts, '--query=' . l:s.query) | endif
   let l:ready = tempname()
   call s:ready_bind(l:opts, l:ready)

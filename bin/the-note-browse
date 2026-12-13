@@ -872,6 +872,8 @@ def block_rows(s, q, notes):
         rs = unc_block_rows(s, q, notes)
     elif kd == 'groups':
         rs = group_view_rows(s, q, notes)
+    elif (pos or neg) and s.get('act') in ('go', 'link'):
+        rs = search7(s, q, notes)
     elif pos or neg:
         rs = search_rows(s, q, notes)
     else:
@@ -987,6 +989,123 @@ def search_rows(s, q, notes):
     for rank, row, key in later:
         add(rank, row, key)
     return [r for _, _, r in sorted(ranked, key=lambda x: (x[0], x[1]))]
+
+
+# ---------------------------------------------------------------- gs の検索（2026-12-13 の仕様）
+# 優先（1 が検索欄のすぐ上＝一覧の一番下）: 1 グループ名・2 グループの中身・3 日記の印の名前・4 日記の印の中身と印の無い本文・
+# 5 個別ノートの題・6 個別ノートの印・7 個別ノートの本文。同じものは一番上の優先で1回だけ。
+# o で中身（2・4・7）を出す ⇔ 出さない（はじめは出す）。Tab で範囲（このノート ⇔ 全体）。1〜5 で種類（すべて・グループ・個別ノート・印・本文）。
+# 左は1件1行。名前・題・行に検索の語があるときだけ色を付ける。
+FILTERS7 = {'1': 'all', '2': 'group', '3': 'note', '4': 'mark', '5': 'body'}
+FILTER7_NAMES = {'group': 'グループ', 'note': '個別ノート', 'mark': '印', 'body': '本文'}
+MARKC = '\x1b[38;5;167m'
+
+
+def one_line(t, width=120):
+    t = re.sub(r'\s+', ' ', plain(t)).strip()
+    return t if len(t) <= width else t[:width - 1] + '…'
+
+
+def unit_lines(u):
+    return head_lines(u) if not u.get('inner') else u['lines']
+
+
+def mark_row(n, u, pos, where):
+    tail = f'  {DIM}{n.title if not is_journal(n) else date_of(n.id)}{OFF}' if where else ''
+    return ('block', n.id, u['k'], f'{MARKC}🔖{OFF} {hl(one_line(u["name"]), pos)}{tail}')
+
+
+def around(t, pos, width=60):
+    """当たった語が見えるように、長い行は語の少し前から"""
+    t = re.sub(r'\s+', ' ', plain(t)).strip()
+    j = min([t.lower().find(w.lower()) for w in pos if w.lower() in t.lower()] or [0])
+    if len(t) > width and j > 15:
+        t = '…' + t[j - 10:]
+    return t if len(t) <= width else t[:width - 1] + '…'
+
+
+def body_row(n, k, l, pos, where):
+    tail = f'  {DIM}{n.title if not is_journal(n) else date_of(n.id)}{OFF}' if where else ''
+    return ('block', n.id, k, f'{DIM}·{OFF}  {hl(around(l, pos), pos)}{tail}')
+
+
+def group_row7(notes, g, pos):
+    path = paths_of(notes, g.id)[:1]
+    tail = f'  {DIM}{path[0]}{OFF}' if path and ' › ' in path[0] else ''
+    return ('group', g.id, 1, f'{YEL}📁{OFF} {hl(g.title, pos)}{tail}')
+
+
+def note_row7(n, pos):
+    return ('note', n.id, 1, f'▤  {hl(n.title, pos)}')
+
+
+def unit_hits(n, pos, neg, where, content, out_add, ranks):
+    """ノート n の印と本文。ranks = (印の名前, 中身)"""
+    for u in units_of(n):
+        ul = unit_lines(u)
+        if u['name']:
+            if hit(u['name'], pos, neg):
+                out_add(ranks[0], 'mark', mark_row(n, u, pos, where), (n.id, u['k']), u['name'])
+            elif content and hit('\n'.join(l for _, l in ul), pos, neg):
+                out_add(ranks[1], 'mark', mark_row(n, u, pos, where), (n.id, u['k']), '')
+        elif content:
+            for k, l in ul:
+                if hit(l, pos, neg):
+                    out_add(ranks[1], 'body', body_row(n, k, l, pos, where), (n.id, 'L', k), plain(l))
+
+
+def search7(s, q, notes):
+    pos, neg = terms(q)
+    exact = q.strip()
+    filt = s.get('filter7') or 'all'
+    content = s.get('content', True)
+    ranked, seen = [], set()
+
+    def add(rank, kind, row, key, name):
+        if key in seen or (filt != 'all' and filt != kind):
+            return
+        seen.add(key)
+        ranked.append((rank, 0 if name and name.strip() == exact else 1, len(ranked), row))
+
+    me = notes.get(s.get('self', ''))
+    if s.get('rng') == 'note' and me:
+        if me.is_group:
+            return group_inside(s, notes, me.id, pos, neg)
+        if hit(me.title, pos, neg) and not is_journal(me):
+            add(5, 'note', note_row7(me, pos), ('n', me.id), me.title)
+        unit_hits(me, pos, neg, False, True, add, (3, 4) if is_journal(me) else (6, 7))
+        return [r for *_, r in sorted(ranked, key=lambda x: x[:3])]
+    groups = sorted((g for g in notes.values() if g.is_group and g.id != 'index'), key=lambda n: n.id, reverse=True)
+    for g in groups:
+        if hit(g.title, pos, neg):
+            add(1, 'group', group_row7(notes, g, pos), ('g', g.id), g.title)
+    if content:
+        ch = children_map(notes)
+        for g in groups:
+            if ('g', g.id) in seen:
+                continue
+            texts = []
+            for n, b in group_blocks(notes, g.id):
+                texts += [b['name']] + [l for _, l in b['lines']]
+            for c in ch.get(g.id, []):
+                if c in notes and not notes[c].is_group:
+                    texts += [notes[c].title, *notes[c].body]
+            if hit('\n'.join(texts), pos, neg):
+                add(2, 'group', group_row7(notes, g, pos), ('g', g.id), '')
+    plain_notes = sorted((n for n in notes.values() if not n.is_group), key=lambda n: n.id, reverse=True)
+    for n in plain_notes:
+        if is_journal(n):
+            if hit(n.title, pos, neg):   # 日記の日付（題）は、日記の印の名前と同じ所
+                add(3, 'note', note_row7(n, pos), ('n', n.id), n.title)
+            unit_hits(n, pos, neg, True, content, add, (3, 4))
+    for n in plain_notes:
+        if not is_journal(n):
+            if hit(n.title, pos, neg):
+                add(5, 'note', note_row7(n, pos), ('n', n.id), n.title)
+            unit_hits(n, pos, neg, True, content, add, (6, 7))
+        if len(ranked) >= 3000:
+            break
+    return [r for *_, r in sorted(ranked, key=lambda x: x[:3])]
 
 
 def group_inside(s, notes, cur, pos, neg):
@@ -1690,7 +1809,11 @@ KEYDEFS = [
     ('Space', '選択', 'list_gc list_unc list_excl list_org dest_list', 0),
     ('←→', '階層', 'dest_list list_groups list_org', 2),
     ('→', '中へ', 'list_go list_link list_gc', 2),
-    ('1-4', '絞る', 'list_go list_link list_gc', 4),
+    ('1-4', '絞る', 'list_gc', 4),
+    ('1-5', '種類', 'list_go list_link', 4),
+    ('Tab', 'このノート/全体', 'list_go list_link input', 3),
+    ('o', '中身', 'list_go list_link', 5),
+    ('Space', '複数選ぶ', 'list_go list_link', 6),
     ('e', 'リンク先', 'list_go list_link list_gc', 6),
     ('v', '未分類', 'list_gc', 3),
     ('x', '除外', 'list_unc', 2),
@@ -1713,8 +1836,11 @@ HELP = [
     ('決める', [('Enter', '移動 / リンク / 分類先へ / 行き先の決定 / グループを開く'), ('Space', '選ぶ ⇔ 外す（gc・行き先。位置は変わらない）')]),
     ('名前・印', [('r', '名前を付ける・変える。ライン（ふつうの行）なら、その行に印'),
                ('→ / l', 'ブロックの中へ: Enter・r でその行に印、s でその行の上で分ける')]),
-    ('絞り込み', [('1', 'すべて'), ('2', '印（名前の付いた所）'), ('3', 'ブロック'), ('4', 'ライン（1行ずつ）'),
-               ('', '同じ数字をもう一度で、すべてに戻る。開き直すと、すべて')]),
+    ('gs の絞り込み', [('1', 'すべて'), ('2', 'グループ'), ('3', '個別ノート'), ('4', '印'), ('5', '本文'),
+               ('', '同じ数字をもう一度で、すべてに戻る'), ('o', '中身（グループの中身・印の中身・本文）も探す ⇔ 名前だけ'),
+               ('Tab', 'このノートだけ ⇔ 全体'),
+               ('', '並び（下ほど先）: グループ名 → グループの中身 → 日記の印の名前 → 日記の中身 → ノートの題 → ノートの印 → ノートの本文')]),
+    ('gc の絞り込み', [('1', 'すべて'), ('2', '印（名前の付いた所）'), ('3', 'ブロック'), ('4', 'ライン（1行ずつ）')]),
     ('gc', [('v', '未分類の一覧 / 未分類 → 除外済み → すべて'), ('x', '未分類の一覧から外す ⇔ 戻す')]),
     ('そのほか', [('e', '結果の下に、入っているグループとリンク先（↳）を出す ⇔ 隠す（覚えておく）'), ('u', '直前の操作を取り消す'), ('o', '個別ノートの中も探す ⇔ 題だけ'), ('t', '決めたあと続ける ⇔ 1回でやめる'),
               ('/ i', '検索の入力へ'), ('i / Esc', 'i でインサート（文字を打つ）・Esc でノーマル（1文字のキーで操作）。左下に今のモード'), ('q', '閉じる'), ('Ctrl+Q / Ctrl+C', 'どこからでも閉じる'), ('?', 'この一覧 ⇔ 元の一覧')]),
@@ -2150,9 +2276,15 @@ def state_prompt(s, notes):
         parts.append(VIEW_NAMES.get(s.get('view', 'unc'), '未分類'))
     elif s.get('self') in notes:
         parts.append(notes[s['self']].title[:16])
-    if s.get('filter') in FILTER_NAMES and kind == 'blocks':
+    if s.get('act') in ('go', 'link') and kind == 'blocks':
+        parts.append('このノート' if s.get('rng') == 'note' else '全体')
+        if s.get('filter7') in FILTER7_NAMES:
+            parts.append(FILTER7_NAMES[s['filter7']] + 'だけ')
+        if not s.get('content', True):
+            parts.append('名前だけ')
+    elif s.get('filter') in FILTER_NAMES and kind == 'blocks':
         parts.append(FILTER_NAMES[s['filter']] + 'だけ')
-    if inner_pref():
+    if inner_pref() and s.get('act') not in ('go', 'link'):
         parts.append('中身も')
     if cont_pref():
         parts.append('続けて')
@@ -2402,6 +2534,30 @@ def do_modal_key(s, st, name, kind, i, line):
         return
     if name in ('b', 'bspace'):
         return go_back(s, st)
+    if act in ('go', 'link') and kd == 'blocks' and not s.get('split'):
+        if name in FILTERS7:
+            f = FILTERS7[name]
+            s['filter7'] = 'all' if s.get('filter7', 'all') == f else f
+            save_state(st, s)
+            print(again)
+            return
+        if name == 'o':
+            s['content'] = not s.get('content', True)
+            save_state(st, s)
+            print(again)
+            return
+        if name == 'tab':
+            s['rng'] = 'all' if s.get('rng') == 'note' else 'note'
+            save_state(st, s)
+            print(again)
+            return
+        if name == 'space' and kind in ('block', 'note'):
+            it = [kind, i, int(line or 1)]
+            sel = s.setdefault('sel', [])
+            sel.remove(it) if it in sel else sel.append(it)
+            save_state(st, s)
+            print(again)
+            return
     if name in FILTERS:
         if kd != 'blocks' or s.get('split'):
             return
