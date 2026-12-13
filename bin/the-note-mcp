@@ -351,7 +351,7 @@ def mark_lines(n, text, before):
         k = ks[0]
     # 印は文の入口（2026-12-13 利用者決定）: ブロックの先頭ならブロックの名前、途中ならブロックの中の印。ブロックは分けない。上下は空行で区切る
     top = [''] if k > 0 and lines[k - 1].strip() else []
-    lines[k:k] = top + ['### ' + text] + ([''] if k < len(lines) and lines[k].strip() else [])
+    lines[k:k] = top + [tn.mark_line(lines, text, n.path)] + ([''] if k < len(lines) and lines[k].strip() else [])
     return lines
 
 
@@ -683,7 +683,10 @@ def t_rename_mark(a):
             if m.group(2) != n.id or not m.group(3) or tn.anchor_key(m.group(3)) != tn.anchor_key(old):
                 return m.group(0)
             label = re.sub(r'[\[\]]', '', label_title) if m.group(1) == re.sub(r'[\[\]]', '', old) else m.group(1)
-            return f'[{label}]({n.id}.md#{tn.anchor(label_title)})'
+            # 新しい形の印は ID のまま（名前を変えてもリンク先は変えない）
+            dest = tn.anchor(old) if tn.MARK_KEY.match(old.strip()) else tn.anchor(label_title)
+            label = re.sub(r'[\[\]]', '', label_title) if m.group(1) == tn.mark_label(old) else label
+            return f'[{label}]({n.id}.md#{dest})'
         # Explicitly convert the old summary shape into a single linked mark.
         dedup = a.get('deduplicate') is True
         if dedup and (not requested or requested.group(3) or requested.group(2) == n.id):
@@ -702,7 +705,7 @@ def t_rename_mark(a):
         for x in notes.values():
             lines = [tn.LINK.sub(repl, l) for l in x.lines]
             if x.id == n.id:
-                lines[i] = '### ' + title
+                lines[i] = tn.rename_mark_line(lines[i], title)
                 lines = [l for k, l in enumerate(lines) if k not in dup_rows]
             if lines != x.lines:
                 tn.write_lines(x.path, lines)

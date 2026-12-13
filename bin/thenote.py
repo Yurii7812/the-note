@@ -138,8 +138,15 @@ def back_lines(lines):
     return lines[b + 1:] if b < len(lines) else []
 
 
+# 新しい形の印（中の形）: ### m-8f392c 表示名（自動の名前）/ ### m-8f392c* 表示名（自分で付けた名前）
+MARK_KEY = re.compile(r'^(m-[0-9a-z]+)(\*?)(?:\s+(.*?))?\s*$')
+
+
 def mark_label(t):
     """A heading consisting of one internal link is named by its visible label."""
+    k = MARK_KEY.match(t.strip())
+    if k:
+        return k.group(3) or k.group(1)
     m = LINK.fullmatch(t.strip())
     return m.group(1) if m else t
 
@@ -156,13 +163,201 @@ def slug(t):
 
 
 def anchor(t):
-    """印へのリンクの # のあと（スラッグ。表示名は元の文字のまま）"""
-    return slug(mark_label(t))
+    """印へのリンクの # のあと（スラッグ。表示名は元の文字のまま。新しい形の印は ID）"""
+    k = MARK_KEY.match(t.strip())
+    return k.group(1) if k else slug(mark_label(t))
 
 
 def anchor_key(a):
     """くらべるとき用。古い形（記号あり・%20）のリンクも同じ印を指す"""
-    return slug(mark_label(a or ''))
+    k = MARK_KEY.match((a or '').strip())
+    return k.group(1) if k else slug(mark_label(a or ''))
+
+
+# ---------------------------------------------------------------- 保存の形（2026-12-14）
+# プログラムの中は今までの形（### 印・up: などの見出し）のまま。ファイルとの読み書きの所だけで新しい形に変える。
+#   印:   ### m-8f392c            ⇔  <a id="m-8f392c"></a> / 空行 / 🔖
+#   関係: up: と [G](g.md) の行  ⇔  🏷️ [G](g.md)（題のすぐ下と、🔖 のすぐ下だけ）
+#   普通の見出し ### 語 は、中では ###<U+200B> 語（印と見分ける。ファイルでは ### 語 のまま）
+# vault の .the-note/format が 2 のときだけ変える（移行前の vault はそのまま）。
+
+ICONS = [('refparent', '⏫🔗'), ('refgroup', '📁🔗'), ('parent', '⏫'), ('group', '📁'),
+         ('up', '🏷️'), ('backlinks', '↖'), ('from', '↳'), ('context', '↳')]
+ICON_OF = {k: v for k, v in ICONS if k != 'context'}
+ICON_OF['context'] = '↳'
+_ICON_RE = re.compile(r'^(⏫🔗|📁🔗|⏫|📁|🏷\ufe0f?|↖|↳)[ \t]+(.*?)\s*$')
+_NAME_OF = {'⏫🔗': 'refparent', '📁🔗': 'refgroup', '⏫': 'parent', '📁': 'group', '🏷️': 'up', '🏷': 'up',
+            '↖': 'backlinks', '↳': 'from'}
+ANCHOR_RE = re.compile(r'^<a id="(m-[0-9a-z]+)"( data-name="manual")?></a>\s*$')
+BOOK_RE = re.compile(r'^🔖(?:[ \t]+(.*?))?\s*$')
+MARK_ID = re.compile(r'^m-[0-9a-z]+$')
+ZW = '\u200b'
+BOOKMARK = '🔖'
+
+
+def vault_format(v):
+    try:
+        with open(os.path.join(v, '.the-note', 'format'), encoding='utf-8') as f:
+            return int(f.read().strip() or 1)
+    except (OSError, ValueError):
+        return 1
+
+
+def _icon_line(line):
+    m = _ICON_RE.match(line)
+    if not m or not LINK.search(m.group(2)):
+        return None
+    return _NAME_OF[m.group(1)], m.group(2)
+
+
+def _icon_block(lines, i, out):
+    """i から続くアイコンの行を、見出しの形にして out に足す。次の行の番号を返す"""
+    cur = None
+    while i < len(lines):
+        r = _icon_line(lines[i])
+        if not r:
+            break
+        if r[0] != cur:
+            out.append(r[0] + ':')
+            cur = r[0]
+        out.append(r[1])
+        i += 1
+    return i
+
+
+def to_internal(lines):
+    """ファイルの行 → 中の形"""
+    out, i, code = [], 0, False
+    y = yaml_len(lines)
+    out.extend(lines[:y])
+    i = y
+    title_done = False
+    while i < len(lines):
+        l = lines[i]
+        if l.lstrip().startswith('```'):
+            code = not code
+        if code:
+            out.append(l)
+            i += 1
+            continue
+        if not title_done and l.startswith('# '):
+            title_done = True
+            out.append(l)
+            i = _icon_block(lines, i + 1, out)
+            continue
+        m = ANCHOR_RE.match(l)
+        if m:
+            j = i + 1
+            if j < len(lines) and not lines[j].strip():
+                j += 1
+            b = BOOK_RE.match(lines[j]) if j < len(lines) else None
+            if b:
+                out.append('### ' + m.group(1) + ('*' if m.group(2) else '') + (' ' + b.group(1) if b.group(1) else ''))
+                i = _icon_block(lines, j + 1, out)
+                continue
+        if re.match(r'^###[ \t]', l):
+            l = '###' + ZW + l[3:]
+        out.append(l)
+        i += 1
+    return out
+
+
+def _flush_meta(block):
+    """見出しの形のかたまり → アイコンの行（行末の空白2つで Markdown でも改行）。知らない見出しはそのまま"""
+    out, cur = [], None
+    for l in block:
+        m = re.match(r'^(\w+):\s*$', l)
+        if m:
+            cur = m.group(1)
+            if cur not in ICON_OF:
+                out.append(l)
+            continue
+        out.append(ICON_OF[cur] + ' ' + l.strip() if cur in ICON_OF else l)
+    return out
+
+
+def _meta_block(lines, i, pat):
+    """i から続く関係の見出しのかたまり（見出しとリンクの行）の終わり（次の行）"""
+    j = i
+    if j >= len(lines) or not pat.match(lines[j]):
+        return i
+    while j < len(lines) and lines[j].strip() and (pat.match(lines[j]) or LINK.search(lines[j])):
+        j += 1
+    return j
+
+
+def _hard_breaks(block):
+    return [l + '  ' for l in block[:-1]] + block[-1:]
+
+
+def to_file(lines):
+    """中の形 → ファイルの行"""
+    out, i, code = [], 0, False
+    y = yaml_len(lines)
+    out.extend(lines[:y])
+    i = y
+    group = is_group_lines(lines)
+    title_done = False
+    while i < len(lines):
+        l = lines[i]
+        if l.lstrip().startswith('```'):
+            code = not code
+        if code:
+            out.append(l)
+            i += 1
+            continue
+        if not title_done and l.startswith('# '):
+            title_done = True
+            out.append(l)
+            j = _meta_block(lines, i + 1, HEAD_G if group else HEAD)
+            out.extend(_hard_breaks(_flush_meta(lines[i + 1:j])))
+            i = j
+            continue
+        m = MARK.match(l)
+        k = MARK_KEY.match(m.group(1)) if m else None
+        if k:
+            j = _meta_block(lines, i + 1, META)
+            out += ['<a id="' + k.group(1) + '"' + (' data-name="manual"' if k.group(2) else '') + '></a>', '']
+            out.extend(_hard_breaks([BOOKMARK + (' ' + k.group(3) if k.group(3) else '')] + _flush_meta(lines[i + 1:j])))
+            i = j
+            continue
+        out.append(l.replace('###' + ZW, '###', 1) if l.startswith('###' + ZW) else l)
+        i += 1
+    return out
+
+
+def new_mark_id(lines, seed=''):
+    """新しい印の ID（ノートの中で重ならない）"""
+    import random
+    used = '\n'.join(lines)
+    h = hashlib.sha256((seed + str(random.random())).encode()).hexdigest()
+    for k in range(0, 50):
+        mid = 'm-' + h[k:k + 6]
+        if mid not in used:
+            return mid
+    return 'm-' + h[:10]
+
+
+def mark_line(lines, name, path):
+    """差し込む印の行。新しい形の vault では ID の印（名前は自分で付けた名前）"""
+    if vault_format(os.path.dirname(path)) >= 2:
+        return '### ' + new_mark_id(lines, name) + ('* ' + name if name else '')
+    return '### ' + name
+
+
+def rename_mark_line(line, name):
+    """印の行の名前だけを変える（新しい形なら ID はそのまま・自分で付けた名前になる）"""
+    m = MARK.match(line)
+    k = MARK_KEY.match(m.group(1)) if m else None
+    return '### ' + k.group(1) + '* ' + name if k else '### ' + name
+
+
+def read_note(path, fmt=None):
+    with open(path, encoding='utf-8') as f:
+        lines = f.read().split('\n')
+    if fmt is None:
+        fmt = vault_format(os.path.dirname(path))
+    return to_internal(lines) if fmt >= 2 else lines
 
 
 def vault():
@@ -185,8 +380,7 @@ class Note:
     def __init__(self, path):
         self.path = path
         self.id = os.path.basename(path)[:-3]
-        with open(path, encoding='utf-8') as f:
-            self.lines = f.read().split('\n')
+        self.lines = read_note(path)
         self.yaml = {}
         self.ylen = 0
         if self.lines and self.lines[0] == '---':
@@ -265,8 +459,7 @@ class Note:
         y.update(updates)
         block = ['---'] + [f'{k}: {v}' for k, v in y.items()] + ['---']
         lines = block + self.lines[self.ylen:]
-        with open(self.path, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(lines))
+        write_lines(self.path, lines)
 
 
 def load(v):
@@ -335,6 +528,8 @@ def head_lines(notes, parents, anchors=None):
 
 
 def write_lines(path, lines):
+    if path.endswith('.md') and vault_format(os.path.dirname(path)) >= 2:
+        lines = to_file(lines)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines))

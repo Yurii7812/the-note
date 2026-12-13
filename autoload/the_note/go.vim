@@ -298,7 +298,7 @@ endfunction
 function! s:reload() abort
   let l:path = expand('%:p')
   if !filereadable(l:path) | return 0 | endif
-  let l:disk = readfile(l:path)
+  let l:disk = the_note#readnote(l:path)
   let l:display = the_note#call('with_up_labels', l:disk)
   if !&modified && l:display !=# the_note#call('full_lines', bufnr('%'))
     if the_note#call('yaml_len', l:display) == 0 | let b:the_note_yaml = [] | endif

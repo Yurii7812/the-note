@@ -39,13 +39,46 @@ function! s:all_ids() abort
 endfunction
 
 " 開いているバッファがあればその中身、無ければファイル
+" 保存の形（autoload/the_note/fmt.vim）。vault の .the-note/format が 2 なら、ファイルは新しい形（🔖・アイコン）
+function! s:fmt2() abort
+  return the_note#fmt#Format(s:dir()) >= 2
+endfunction
+
+function! s:readnote(p, ...) abort
+  let l:l = a:0 ? readfile(a:p, '', a:1) : readfile(a:p)
+  return s:fmt2() ? the_note#fmt#ToInternal(l:l) : l:l
+endfunction
+
+function! s:writenote(lines, p) abort
+  return writefile(s:fmt2() ? the_note#fmt#ToFile(a:lines) : a:lines, a:p)
+endfunction
+
+" 開いたバッファ（ファイルの形）を中の形にする（取り消しの履歴に残さない・変更なしのまま）
+function! s:buf_internal(buf) abort
+  if !s:fmt2() | return | endif
+  let l:raw = getbufline(a:buf, 1, '$')
+  let l:int = the_note#fmt#ToInternal(l:raw)
+  if l:int ==# l:raw | return | endif
+  let l:mod = getbufvar(a:buf, '&modified')
+  let l:ul = getbufvar(a:buf, '&undolevels')
+  call setbufvar(a:buf, '&undolevels', -1)
+  call setbufline(a:buf, 1, l:int)
+  if len(l:raw) > len(l:int) | silent call deletebufline(a:buf, len(l:int) + 1, '$') | endif
+  call setbufvar(a:buf, '&undolevels', l:ul)
+  call setbufvar(a:buf, '&modified', l:mod)
+endfunction
+
+function! the_note#readnote(p) abort
+  return s:readnote(a:p)
+endfunction
+
 function! s:read(id) abort
   let l:p = s:path(a:id)
   let l:b = bufnr(l:p)
   if l:b > 0 && bufloaded(l:b)
     return s:full_lines(l:b)
   endif
-  return filereadable(l:p) ? readfile(l:p) : []
+  return filereadable(l:p) ? s:readnote(l:p) : []
 endfunction
 
 " ---------------------------------------------------------------- 読む
@@ -221,7 +254,7 @@ function! s:sort_chunks(list) abort
     endif
     let l:j = l:i
     while l:j + 1 < len(a:list) && a:list[l:j + 1] !~# '^\s*$' | let l:j += 1 | endwhile
-    let l:chunk = a:list[l:i : l:j]
+    let l:chunk = map(a:list[l:i : l:j], 's:fresh_label(v:val)')
     if empty(filter(copy(l:chunk), 'v:val !~# s:link_pat'))
       let l:keyed = map(copy(l:chunk), '[s:order_key(v:val), printf("%06d", v:key), v:val]')
       let l:chunk = map(sort(l:keyed), 'v:val[2]')
@@ -230,6 +263,20 @@ function! s:sort_chunks(list) abort
     let l:i = l:j + 1
   endwhile
   return l:out
+endfunction
+
+" 一覧の中の、新しい形の印へのリンク（#m-…）の表示名を、印の今の名前に合わせる
+function! s:fresh_label(line) abort
+  let l:m = matchlist(a:line, s:link_pat)
+  if empty(l:m) || l:m[3] !~# '^m-[0-9a-z]\+$' | return a:line | endif
+  for l:l in s:read(l:m[2])
+    let l:n = matchlist(l:l, '^###\s\+\(m-[0-9a-z]\+\)\*\=\%(\s\+\(.\{-}\)\)\=\s*$')
+    if !empty(l:n) && l:n[1] ==# l:m[3]
+      let l:name = substitute(l:n[2] !=# '' ? l:n[2] : l:n[1], '[][]', '', 'g')
+      return l:name ==# l:m[1] ? a:line : substitute(a:line, '\V[' . escape(l:m[1], '\') . '](', '[' . escape(l:name, '\&') . '](', '')
+    endif
+  endfor
+  return a:line
 endfunction
 
 " 作られた時刻（14桁）。YAML の created: か、ファイル名の時刻。分からなければ ''
@@ -337,7 +384,7 @@ function! s:blink(e, ...) abort
   for l:i in s:match_all(l:lines, '^###\s\+\S', 0)
     let l:t = s:mark_text(l:lines[l:i])
     if l:t !=# '' && s:anchor_key(l:t) ==# l:key
-      let l:name = substitute(l:t, '[][]', '', 'g')
+      let l:name = s:mark_disp(l:t)
       return '[' . l:name . '](' . l:id . '.md)'
     endif
   endfor
@@ -432,7 +479,7 @@ function! s:read_head(id) abort
   if l:b > 0 && bufloaded(l:b)
     return s:full_lines(l:b)[: 29]
   endif
-  return filereadable(l:p) ? readfile(l:p, '', 30) : []
+  return filereadable(l:p) ? s:readnote(l:p, 30) : []
 endfunction
 
 let s:head_pat = '^\(context\|from\|group\|up\|parent\|refparent\|refgroup\|backlinks\):\s*$'
@@ -944,6 +991,7 @@ function! s:render(lines, children, ...) abort
   let l:lines = s:has_dead(a:lines) ? s:drop_dead(a:lines) : copy(a:lines)
   let l:lines = s:rescue_tail(l:lines)
   let l:lines = s:convert_marks(l:lines)
+  if s:fmt2() | let l:lines = the_note#fmt#RefreshNames(l:lines) | endif
   if a:0 > 1 | let l:lines = s:put_mark_meta(l:lines, a:2) | endif
   let l:backs = a:0 && type(a:1) == v:t_list ? a:1 : s:backs_in(l:lines)
   " 親や子として出ているノートは、バックリンクに重ねて出さない
@@ -1283,7 +1331,7 @@ function! s:store(id, new) abort
     " 書きかけのバッファはバッファだけ直す（保存は利用者がする）
     call s:set_buffer(l:b, l:new)
   else
-    call writefile(l:new, l:p)
+    call s:writenote(l:new, l:p)
     if l:b > 0 && bufloaded(l:b)
       call setbufvar(l:b, 'the_note_base', l:new)
       " Vim の中の中身もそろえる（隠れているノートは、すぐには読み直されないため）
@@ -1315,6 +1363,7 @@ endfunction
 function! the_note#setup() abort
   let l:p = expand('<afile>:p')
   if !s:is_note(l:p) | return | endif
+  call s:buf_internal(bufnr('%'))
   let b:the_note_yaml = []
   let b:the_note_ups = s:ups_in(s:lines())
   let b:the_note_refparents = s:refparents(s:lines())
@@ -1323,7 +1372,7 @@ function! the_note#setup() abort
   let b:the_note_mark_heads = s:mark_heads(s:lines())
   let b:the_note_marks = s:mark_texts(s:lines())
   let b:the_note_title = s:title_in(getline(1, 20), expand('<afile>:t:r'))
-  let b:the_note_base = filereadable(l:p) ? readfile(l:p) : v:null
+  let b:the_note_base = filereadable(l:p) ? s:readnote(l:p) : v:null
   let b:the_note_tidy = 0
   nnoremap <buffer><silent> gr        :call the_note#retitle(1)<CR>
   nnoremap <buffer><silent> <Tab>     :call the_note#jump_link(1)<CR>
@@ -1376,9 +1425,10 @@ function! the_note#setup() abort
     autocmd BufUnload <buffer> call s:cancel_autosave(str2nr(expand('<abuf>')))
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
     autocmd FileChangedShell <buffer> call s:shell_changed(str2nr(expand('<abuf>')))
+    autocmd FileChangedShellPost <buffer> call s:buf_internal(str2nr(expand('<abuf>')))
     autocmd FileChangedShellPost,BufEnter <buffer> if str2nr(expand('<abuf>')) == bufnr('%') | call s:hide_yaml() | call s:up_labels() | call s:fold_quiet() | endif
     " （checktime で別のバッファの分が来ることもあるので、b: ではなく <abuf> に）
-    autocmd FileChangedShellPost <buffer> call setbufvar(str2nr(expand('<abuf>')), 'the_note_base', readfile(expand('<afile>:p')))
+    autocmd FileChangedShellPost <buffer> call setbufvar(str2nr(expand('<abuf>')), 'the_note_base', s:readnote(expand('<afile>:p')))
     if l:group
       autocmd BufEnter,FileChangedShellPost,TextChanged,InsertLeave <buffer> if str2nr(expand('<abuf>')) == bufnr('%') | call the_note#go#tasks_refresh() | endif
     endif
@@ -1390,7 +1440,7 @@ function! the_note#setup() abort
   " 無いノートへのリンクは、開いたときに消す（あとで自動で保存される）
   if s:has_dead(s:lines())
     let l:new = call('s:render', [s:full_lines(bufnr('%'))] + s:rel_args(expand('<afile>:t:r')))
-    call writefile(l:new, expand('<afile>:p'))
+    call s:writenote(l:new, expand('<afile>:p'))
     call s:set_buffer(bufnr('%'), l:new)
     setlocal nomodified
     let b:the_note_base = l:new
@@ -1677,9 +1727,9 @@ function! s:create(title, parent, ...) abort
   if a:parent !=# ''
     " a:2 は印の文字（印の子）
     let l:lines += s:head_lines([a:parent], a:0 > 1 && a:2 !=# ''
-          \ ? {a:parent: [substitute(a:2, '[][]', '', 'g'), s:anchor(a:2)]} : {})
+          \ ? {a:parent: [s:mark_disp(a:2), s:anchor(a:2)]} : {})
   endif
-  call writefile(l:lines + [''], s:path(l:id))
+  call s:writenote(l:lines + [''], s:path(l:id))
   if a:parent !=# ''
     call s:update(a:parent)
   endif
@@ -1691,7 +1741,7 @@ function! s:create_tag_group(title, parent) abort
     throw 'この場所ではグループ名を使えません: ' . a:title
   endif
   let l:id = s:new_id()
-  call writefile(['---', s:created_line(l:id), '---', '# ' . a:title, 'parent:', s:link(a:parent)], s:path(l:id))
+  call s:writenote(['---', s:created_line(l:id), '---', '# ' . a:title, 'parent:', s:link(a:parent)], s:path(l:id))
   call s:update(a:parent)
   return l:id
 endfunction
@@ -2112,7 +2162,7 @@ function! s:write_cmd() abort
     " 外（AI・GUI など）で書き換えられていたら、入力中は書かない（Esc の保存で合わせる）
     if s:outside_changed(l:file) | return | endif
     let l:lines = s:full_lines(bufnr('%'))
-    if writefile(l:lines, l:file) != 0
+    if s:writenote(l:lines, l:file) != 0
       throw '書けません: ' . l:file
     endif
     let b:the_note_base = l:lines
@@ -2124,7 +2174,7 @@ function! s:write_cmd() abort
   if l:file ==# expand('%:p') && get(b:, 'the_note_tidy', 0) && type(get(b:, 'the_note_base', v:null)) == v:t_list
     let l:lines = s:full_lines(bufnr('%'))
     if s:plain_edit(b:the_note_base, l:lines)
-      if writefile(l:lines, l:file) != 0
+      if s:writenote(l:lines, l:file) != 0
         throw '書けません: ' . l:file
       endif
       setlocal nomodified
@@ -2134,7 +2184,7 @@ function! s:write_cmd() abort
   endif
   call s:before_write()
   let l:lines = s:full_lines(bufnr('%'))
-  if writefile(l:lines, l:file) != 0
+  if s:writenote(l:lines, l:file) != 0
     throw '書けません: ' . l:file
   endif
   if l:file ==# expand('%:p')
@@ -2179,14 +2229,14 @@ endfunction
 
 function! s:outside_changed(file) abort
   let l:base = get(b:, 'the_note_base', v:null)
-  return type(l:base) == v:t_list && filereadable(a:file) && readfile(a:file) !=# l:base
+  return type(l:base) == v:t_list && filereadable(a:file) && s:readnote(a:file) !=# l:base
 endfunction
 
 " 保存の前: 外の変更と自分の変更を合わせる。合わせられないときだけ聞く。1 = このまま保存する / 0 = 保存しない
 function! s:merge_outside(file) abort
   if !s:outside_changed(a:file) | return 1 | endif
   let l:base = b:the_note_base
-  let l:disk = readfile(a:file)
+  let l:disk = s:readnote(a:file)
   let l:mine = s:full_lines(bufnr('%'))
   if l:mine ==# l:base
     " 自分は何も変えていない: 黙って読み直す
@@ -2266,7 +2316,7 @@ function! s:clash_note(mine) abort
   else
     let l:body = ['---', s:created_line(l:id), '---'] + l:body
   endif
-  call writefile(l:body, s:path(l:id))
+  call s:writenote(l:body, s:path(l:id))
   return l:id
 endfunction
 
@@ -2339,7 +2389,7 @@ endfunction
 function! s:ensure_index() abort
   if !filereadable(s:path('index'))
     if !isdirectory(s:dir()) | call mkdir(s:dir(), 'p') | endif
-    call writefile(['# index', ''], s:path('index'))
+    call s:writenote(['# index', ''], s:path('index'))
   endif
 endfunction
 
@@ -2619,7 +2669,23 @@ function! s:mark_text(line) abort
 endfunction
 
 " 印へのリンクの # のあと。Markdown ビューアと同じ形（スラッグ: 小文字・記号なし・空白は -）
+let s:mark_id_pat = '^\s*\(m-[0-9a-z]\+\)\(\*\=\)\%(\s\+\(.\{-}\)\)\=\s*$'
+
+" 印の表示名（新しい形の ### m-… 名前 なら名前。古い形なら [] を除いた文字）
+function! s:mark_disp(t) abort
+  let l:m = matchlist(a:t, s:mark_id_pat)
+  if !empty(l:m) | return l:m[3] !=# '' ? l:m[3] : l:m[1] | endif
+  let l:l = matchlist(trim(a:t), '^' . s:link_pat . '$')
+  return substitute(empty(l:l) ? a:t : l:l[1], '[][]', '', 'g')
+endfunction
+
+function! the_note#mark_disp(t) abort
+  return s:mark_disp(a:t)
+endfunction
+
 function! s:anchor(text) abort
+  let l:m = matchlist(a:text, s:mark_id_pat)
+  if !empty(l:m) | return l:m[1] | endif
   let l:t = tolower(substitute(a:text, '%20', ' ', 'g'))
   let l:t = substitute(l:t, '[\x00-\x1f\x21-\x2c\x2e\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f'
         \ . '\u00a1-\u00a9\u00ab-\u00b4\u00b6-\u00b9\u00bb-\u00bf\u2000-\u206f'
@@ -2791,7 +2857,15 @@ function! s:put_mark(id, flnum, name) abort
   if s:mark_text(l:lines[l:k]) !=# '' && !s:in_meta(l:lines, l:k)
     return s:mark_text(l:lines[l:k])
   endif
-  let l:name = a:name
+  if s:fmt2()
+    " 新しい形: 名前ではなく ID の印（名前は本文から自動で付く。ga で自分で付けられる）
+    let l:name = the_note#fmt#NewId(l:lines, a:id . a:flnum)
+    let l:tmp = l:lines[: l:k - 1] + ['### ' . l:name, ''] + l:lines[l:k :]
+    let l:auto = the_note#fmt#AutoName(l:tmp, l:k)
+    let l:name .= l:auto !=# '' ? ' ' . l:auto : ''
+  else
+    let l:name = a:name
+  endif
   let l:have = map(s:mark_texts(l:lines), 's:anchor_key(v:val)')
   let l:n = 2
   while index(l:have, s:anchor_key(l:name)) >= 0
@@ -2925,7 +2999,7 @@ function! s:split_block(id, k) abort
 endfunction
 
 function! s:mark_link(id, t) abort
-  return '[' . substitute(a:t, '[][]', '', 'g') . '](' . a:id . '.md#' . s:anchor(a:t) . ')'
+  return '[' . s:mark_disp(a:t) . '](' . a:id . '.md#' . s:anchor(a:t) . ')'
 endfunction
 
 " gs / gl / gc: ブロックの一覧を開く。state は前の画面の続き、more は画面をまたいで覚えること
@@ -3002,6 +3076,7 @@ endfunction
 
 function! the_note#name_block() abort
   if !s:is_note(expand('%:p')) | return | endif
+  if s:fmt2() | return s:name_mark2() | endif
   let l:id = expand('%:t:r')
   let l:lines = s:lines()
   let [l:top, l:h, l:first] = s:block_at(l:lines, line('.') - 1)
@@ -3019,6 +3094,38 @@ function! the_note#name_block() abort
   endif
   let l:t = s:block_name(l:id, l:k + 1 + s:yoff(), 1)
   if l:t !=# '' | echo 'ブロックの名前: ' . l:t | endif
+endfunction
+
+" ga（新しい形）: カーソルの行か、その上で一番近い印の表示名を直す。印が無ければ何もしない（新しく作らない）。
+" 今の名前が入った欄から。Enter で決める・Esc でやめる・Ctrl+U で全部消す。空で決めると自動の名前に戻る
+function! s:name_mark2() abort
+  let l:n = search('^###\s\+m-[0-9a-z]\+', 'bcnW')
+  if l:n <= 0
+    echohl WarningMsg | echo 'この上に印がありません' | echohl None
+    return
+  endif
+  let l:m = matchlist(getline(l:n), '^###\s\+\(m-[0-9a-z]\+\)\(\*\=\)\%(\s\+\(.\{-}\)\)\=\s*$')
+  let l:cur = l:m[3]
+  let l:new = exists('g:the_note_ga_answer') ? g:the_note_ga_answer : inputdialog('印の名前（空で自動）: ', l:cur, "\x01")
+  if l:new ==# "\x01" || l:new ==# l:cur
+    redraw | echo ''
+    return
+  endif
+  let l:view = winsaveview()
+  let l:new = trim(l:new)
+  if l:new ==# ''
+    let l:line = '### ' . l:m[1]
+  else
+    let l:line = '### ' . l:m[1] . '* ' . l:new
+  endif
+  call setline(l:n, l:line)
+  silent write
+  call winrestview(l:view)
+  redraw | echo ''
+endfunction
+
+function! the_note#name_mark2() abort
+  return s:name_mark2()
 endfunction
 
 " 一覧で選んだあと
@@ -3353,7 +3460,7 @@ function! s:row_link(row, ...) abort
   if l:kind ==# 'mark'
     let l:t = s:mark_text(get(s:read(l:id), l:lnum - 1, ''))
     if l:t !=# ''
-      return '[' . (a:0 ? a:1 : substitute(l:t, '[][]', '', 'g')) . '](' . l:id . '.md#' . s:anchor(l:t) . ')'
+      return '[' . (a:0 ? a:1 : s:mark_disp(l:t)) . '](' . l:id . '.md#' . s:anchor(l:t) . ')'
     endif
   endif
   return a:0 ? '[' . a:1 . '](' . l:id . '.md)' : s:link(l:id)
@@ -3570,7 +3677,7 @@ endfunction
 
 function! s:list_mark(group, id, text) abort
   if trim(a:text) ==# '' | return 0 | endif
-  let l:line = '[' . substitute(a:text, '[][]', '', 'g') . '](' . a:id . '.md#' . s:anchor(a:text) . ')'
+  let l:line = '[' . s:mark_disp(a:text) . '](' . a:id . '.md#' . s:anchor(a:text) . ')'
   let l:lines = s:read(a:group)
   if index(map(copy(l:lines), 's:anchor_key(substitute(v:val, s:task_box, "", ""))'), s:anchor_key(l:line)) >= 0 | return 0 | endif
   let l:tidy = s:down_list(l:lines)
@@ -3938,6 +4045,8 @@ highlight default link TheNoteFile TheNoteLink
 highlight default link TheNoteImage TheNoteLink
 highlight default TheNoteURL ctermfg=75 cterm=NONE guifg=#5fafff gui=NONE
 highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
+highlight default TheNoteMarkName ctermbg=235 guibg=#2e2626
+highlight Conceal ctermfg=167 ctermbg=NONE guifg=#DC3838 guibg=NONE
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax(...) abort
@@ -3956,6 +4065,14 @@ function! the_note#syntax(...) abort
   syntax match TheNoteFileTail /\](attachments\/[^)]*)/ contained conceal
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
+  if s:fmt2()
+    " 新しい形の印: ### m-… は赤い 🔖 に隠し、横に表示名（薄い背景）。関係の見出しはアイコンに
+    syntax match TheNoteMarkName /^###\s\+m-[0-9a-z]\+.*$/ contains=TheNoteBook
+    syntax match TheNoteBook /^###\s\+m-[0-9a-z]\+\*\=\s\=/ contained conceal cchar=🔖
+    for [l:name, l:icon] in [['up', '🏷'], ['group', '📁'], ['parent', '⏫'], ['refparent', '⏫'], ['refgroup', '📁'], ['backlinks', '↖'], ['from', '↳'], ['context', '↳']]
+      execute 'syntax match TheNoteRel_' . l:name . ' /^' . l:name . ':$/ conceal cchar=' . l:icon
+    endfor
+  endif
   syntax match TheNoteURL /https\?:\/\/[^[:space:]<>()"']\+/ containedin=ALL contains=NONE
   " 色づけの状態を、見ている位置から途中で数え始めずに、いつもファイルの頭から数える
   " （途中から数えると、``` や ` の対応を取り違えて、そこから先の見出しの色が消えることがある。数えるのは 0.03 秒ほど）

@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""vault を新しい保存の形（印は <a id="m-…"></a> と 🔖、関係はアイコン）に移す（2026-12-14）。
+
+  the-note-format2 [--vault フォルダ]          何を変えるかを出すだけ（書かない）
+  the-note-format2 --apply [--vault フォルダ]  vault 全体を .the-note-backups/format2-日時 に写してから書く
+
+- 印は ### 名前 の行だけ（関係の見出しの中・コードの中は除く）。#### や ## は触らない。
+- 印へのリンク（#名前）は #m-… に。リンクの文字（表示名）はそのまま。
+- 元の印の名前は表示名として残す（🔖 名前）。自動で付けた名前（auto-names.json）は自動の名前、ほかは自分で付けた名前。
+  元の名前は .the-note/old-mark-names.json にも残す（ノートID#m-… → 名前）。
+- 印そのものがリンク（### [題](ID.md)）なら、そのリンクを印のすぐ下の本文の1行目に残す。
+- .the-note の auto-names / ranges / excluded と、グループの YAML checked: のキー（ノートID#名前）も付け替える。
+- リンク先の印が無いリンクは変えずに一覧に出す。2回目は何もしない（.the-note/format が 2）。
+元に戻す: バックアップのフォルダの中身を vault に写し戻す。"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import thenote as tn  # noqa: E402
+
+
+def mark_lines(lines):
+    """印の行の番号（コード・関係のかたまり・YAML を除く）"""
+    out, code = [], False
+    y = tn.yaml_len(lines)
+    for k, l in enumerate(lines):
+        if l.lstrip().startswith('```'):
+            code = not code
+            continue
+        if code or k < y:
+            continue
+        if tn.MARK.match(l) and not tn.in_meta(lines, k):
+            out.append(k)
+    return out
+
+
+def new_id(nid, name, used):
+    h = hashlib.sha1((nid + '\n' + name).encode()).hexdigest()
+    for k in range(0, 34):
+        mid = 'm-' + h[k:k + 6]
+        if mid not in used:
+            used.add(mid)
+            return mid
+    raise RuntimeError('ID が作れません: ' + nid + ' ' + name)
+
+
+def plan(v):
+    files = sorted(f for f in os.listdir(v) if re.fullmatch(r'(\d{14}|index)\.md', f))
+    raw = {}
+    for f in files:
+        with open(os.path.join(v, f), encoding='utf-8') as fh:
+            raw[f[:-3]] = fh.read().split('\n')
+    ids, names = {}, {}          # (ノートID, anchor_key) → m-…
+    for nid, lines in raw.items():
+        used = set()
+        for k in mark_lines(lines):
+            name = tn.MARK.match(lines[k]).group(1)
+            key = tn.anchor_key(name)
+            if (nid, key) in ids:
+                continue
+            mid = new_id(nid, name, used)
+            ids[(nid, key)] = mid
+            names[nid + '#' + mid] = name
+    missing = []
+
+    def relink(m):
+        label, target, a = m.group(1), m.group(2), m.group(3)
+        if not a or tn.MARK_ID.match(a):
+            return m.group(0)
+        mid = ids.get((target, tn.anchor_key(a)))
+        if not mid:
+            missing.append(f'{target}#{a}')
+            return m.group(0)
+        return f'[{label}]({target}.md#{mid})'
+
+    autos = {}
+    try:
+        with open(os.path.join(v, '.the-note', 'auto-names.json'), encoding='utf-8') as f:
+            autos = json.load(f)
+    except (OSError, ValueError):
+        pass
+    auto_keys = {k.split('#', 1)[0] + '#' + tn.anchor_key(k.split('#', 1)[1]) for k in autos if '#' in k}
+    new = {}
+    for nid, lines in raw.items():
+        out = list(lines)
+        marks = set(mark_lines(lines))
+        code = False
+        for k, l in enumerate(lines):
+            if l.lstrip().startswith('```'):
+                code = not code
+                continue
+            if code:
+                continue
+            out[k] = tn.LINK.sub(relink, l)
+        # 印の行（下から。リンクの印は下の本文に残す）
+        for k in sorted(marks, reverse=True):
+            name = tn.MARK.match(lines[k]).group(1)
+            mid = ids[(nid, tn.anchor_key(name))]
+            # 自動で付けた名前（auto-names.json にある）は自動の名前のまま。ほかは自分で付けた名前として残す
+            auto = f'{nid}#{tn.anchor_key(name)}' in auto_keys
+            out[k] = '### ' + mid + ('' if auto else '*') + ' ' + tn.mark_label(name).replace('[', '').replace(']', '')
+            if tn.LINK.fullmatch(name.strip()):
+                e = tn.meta_end(out, k)
+                out[e + 1:e + 1] = ['', tn.LINK.sub(relink, name.strip())]
+        new[nid] = out
+
+    def remap(key):
+        if '#' not in key:
+            return key
+        nid, a = key.split('#', 1)
+        mid = ids.get((nid, tn.anchor_key(a)))
+        return nid + '#' + mid if mid else key
+
+    side = {}
+    for name in ('auto-names.json', 'ranges.json', 'excluded.json'):
+        p = os.path.join(v, '.the-note', name)
+        if not os.path.exists(p):
+            continue
+        with open(p, encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            side[p] = {remap(k): val for k, val in data.items()}
+        elif isinstance(data, list):
+            side[p] = [remap(x) if isinstance(x, str) else x for x in data]
+    for nid, out in new.items():
+        y = tn.yaml_len(out)
+        for k in range(1, max(1, y - 1)):
+            if out[k].startswith('checked:'):
+                try:
+                    keys = json.loads(out[k][8:].strip())
+                    out[k] = 'checked: ' + json.dumps([remap(x) for x in keys], ensure_ascii=False)
+                except ValueError:
+                    pass
+    return raw, new, names, side, missing
+
+
+def main():
+    v = tn.vault()
+    apply = '--apply' in sys.argv
+    if tn.vault_format(v) >= 2:
+        print('もう新しい形です（何もしません）:', v)
+        return
+    raw, new, names, side, missing = plan(v)
+    files = {nid: tn.to_file(lines) for nid, lines in new.items()}
+    changed = [nid for nid in files if files[nid] != raw[nid]]
+    print(f'印: {len(names)} 個 / 書き換えるノート: {len(changed)} 個 / 付け替える補助データ: {len(side)} 個')
+    if missing:
+        print('リンク先の印が見つからないリンク（変えない）:', ' '.join(sorted(set(missing))))
+    if not apply:
+        print('（まだ書いていません。--apply で書きます）')
+        return
+    bk = os.path.join(v, '.the-note-backups', 'format2-' + datetime.datetime.now().strftime('%Y%m%d%H%M%S'))
+    shutil.copytree(v, bk, ignore=shutil.ignore_patterns('.the-note-backups'))
+    for nid in changed:
+        p = os.path.join(v, nid + '.md')
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(files[nid]))
+        os.replace(tmp, p)
+    for p, data in side.items():
+        with open(p, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+    os.makedirs(os.path.join(v, '.the-note'), exist_ok=True)
+    with open(os.path.join(v, '.the-note', 'old-mark-names.json'), 'w', encoding='utf-8') as f:
+        json.dump(names, f, ensure_ascii=False, indent=0)
+    with open(os.path.join(v, '.the-note', 'format'), 'w', encoding='utf-8') as f:
+        f.write('2\n')
+    print('書きました。バックアップ:', bk)
+
+
+if __name__ == '__main__':
+    main()

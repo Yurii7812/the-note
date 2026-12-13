@@ -6,10 +6,10 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fail=0
 export THE_NOTE_BROWSE_PREFS="$T/browse.json"  # 本物の設定に触らない
-for t in run keys fold; do
+for t in run fmt2 keys fold; do
   rm -rf "$T/notes" "$T/result"; mkdir -p "$T/notes"
-  if [ $t = run ]; then
-    NOTES=$T/notes timeout 60 vim -Nu NONE -i NONE -n -es -S test/run.vim || true
+  if [ $t = run ] || [ $t = fmt2 ]; then
+    NOTES=$T/notes timeout -s KILL 110 vim -Nu NONE -i NONE -n -es -S test/$t.vim || true
   else
     timeout 120 python3 -I test/$t.py "$T/notes" > "$T/result" || true
   fi
