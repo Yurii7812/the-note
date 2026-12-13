@@ -2,14 +2,25 @@
 " 説明はここの表（と go の表 the_note#go#keys()）だけから作る。割り当てが無いキーは出さない（廃止したキーが残らない）。
 " メッセージは下から2行目に出る（the-note の vimrc は cmdheight=2）。cmdheight が 1 のときは : の入力中だけ隠す。
 
+" 画面と同じ背景に、控えめなグレーの文字（白い帯・反転・太字にしない）。明るい背景ならやや濃いグレー
+function! s:colors() abort
+  if &background ==# 'light'
+    highlight TheNoteKeysBar ctermfg=244 ctermbg=NONE cterm=NONE guifg=#6c7078 guibg=NONE gui=NONE
+  else
+    highlight TheNoteKeysBar ctermfg=245 ctermbg=NONE cterm=NONE guifg=#80858D guibg=NONE gui=NONE
+  endif
+endfunction
+call s:colors()
+
 " [キー, 説明, モード（割り当てを確かめる。'' は Vim の標準なので確かめない）]
+" 説明するのは the-note だけのキーと、分かりにくいキーだけ（hjkl・Enter・Esc などは出さない。2026-12-13）
 let s:tables = {
-      \ 'normal': [['gj', '日記', 'n'], ['gi', 'Index', 'n'], ['gs', '探す', 'n'], ['gl', 'リンク', 'n'],
-      \            ['gn', '新しいノート', 'n'], ['gt', '分類', 'n'], ['go', '整理', 'n'], ['gr', '題', 'n'],
-      \            ['<CR>', '開く', 'n'], ['<BS>', '戻る', 'n'], ['<C-j>', '新しいブロック', 'n'], ['gh', 'ガイド', 'n']],
+      \ 'normal': [['gj', '日記', 'n'], ['gi', 'Index', 'n'], ['gs', '探す', 'n'], ['go', '整理', 'n'],
+      \            ['gt', '分類', 'n'], ['gl', 'リンク', 'n'], ['gn', '新しいノート', 'n'], ['ga', '印の名前', 'n'],
+      \            ['gr', '題', 'n'], ['<C-j>', '新しいブロック', 'n'], ['gh', 'ヘルプ', 'n']],
       \ 'insert': [['<C-j>', '新しいブロック', 'i'], ['<C-l>', 'ここで分ける', 'i'], ['<C-v>', '貼る', 'i'],
-      \            ['<C-t>', '時刻', 'i'], ['<C-d>', '日付', 'i'], ['<Esc>', '入力を終える', '']],
-      \ 'visual': [['gt', '分類', 'x'], ['gl', 'リンクにする', 'x'], ['gn', '子ノートにする', 'x'], ['<Esc>', 'やめる', '']],
+      \            ['<C-t>', '時刻', 'i'], ['<C-d>', '日付', 'i']],
+      \ 'visual': [['gt', '分類', 'x'], ['gl', 'リンクにする', 'x'], ['gn', '子ノートにする', 'x']],
       \ 'check':  [['<Space>', 'チェック切替', 'n']],
       \ }
 
@@ -90,7 +101,7 @@ function! s:put(t) abort
   endif
   if l:t ==# '' | call s:hide() | return | endif
   let l:opt = {'line': &lines, 'col': 1, 'minwidth': &columns, 'maxwidth': &columns, 'wrap': 0,
-        \ 'highlight': 'StatusLine', 'zindex': 1}
+        \ 'highlight': 'TheNoteKeysBar', 'zindex': 1}
   if get(g:, 'the_note_go_pop', 0) && !empty(popup_getpos(g:the_note_go_pop))
     call popup_settext(g:the_note_go_pop, l:t)
     call popup_move(g:the_note_go_pop, l:opt)
@@ -122,6 +133,7 @@ endfunction
 augroup the_note_keys
   autocmd!
   autocmd BufEnter,WinEnter,VimResized,CmdlineLeave * call the_note#keys#show()
+  autocmd ColorScheme,OptionSet background * call s:colors()
   " モードの切り替えの途中では画面を触らず、落ち着いてから出す
   autocmd ModeChanged * call s:later()
   autocmd CmdlineEnter * if &cmdheight < 2 | call s:hide() | endif

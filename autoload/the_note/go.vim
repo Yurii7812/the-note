@@ -17,18 +17,15 @@ let s:keys = [
       \ ['gt', '分類', '', ''],
       \ ['x', '不要', ':call <SID>exclude()<CR>', ''],
       \ ['u', '戻す', ':call <SID>undo()<CR>', ''],
-      \ ['<Esc>', '解除', ':call <SID>clear()<CR>', ''],
+      \ ['<Esc>', '', ':call <SID>clear()<CR>', ''],
       \ ['m', '未分類/全部', ':call <SID>set_order(''unc'')<CR>', 'n'],
       \ ['o', 'スレッド順', ':call <SID>set_order(''thread'')<CR>', ''],
       \ ['s', '類似', ':call <SID>set_order(''sim'')<CR>', ''],
-      \ ['z', '折りたたみ', ':call <SID>fold_all()<CR>', ''],
-      \ ['<Left>', '', ':call <SID>fold_one(1)<CR>', ''],
-      \ ['<Right>', '開く/閉じる', ':call <SID>fold_one(0)<CR>', ''],
       \ ['r', '参照先', '<Cmd>call the_note#tag#reference()<CR>', 'g'],
       \ ['c', 'チェック', '<Cmd>call <SID>check()<CR>', 'g'],
       \ ['C', 'チェック欄', '<Cmd>call <SID>task_mode()<CR>', 'g'],
       \ ['a', 'グループ編集', '<Cmd>call <SID>group_menu()<CR>', 'g'],
-      \ ['?', '全部', '<Cmd>call <SID>help()<CR>', ''],
+      \ ['?', 'ヘルプ', '<Cmd>call <SID>help()<CR>', ''],
       \ ['go', '終了', '', ''],
       \ ]
 let s:nkeys = map(filter(copy(s:keys), 'v:val[2] !=# ""'), 'v:val[0]')
@@ -42,11 +39,11 @@ function! the_note#go#bar() abort
   let l:items = []
   for l:k in s:keys
     if l:k[1] !=# '' && l:k[0] !=# '?' && s:here(l:k)
-      let l:n = l:k[0] ==# '<Right>' ? '←→' : l:k[0] ==# '<Tab>' ? 'Tab' : the_note#keys#name(l:k[0])
+      let l:n = l:k[0] ==# '<Tab>' ? 'Tab' : the_note#keys#name(l:k[0])
       call add(l:items, l:n . ' ' . l:k[1])
     endif
   endfor
-  return the_note#keys#line(get(b:the_note_go, 'bar', 'GO'), l:items, '? 全部')
+  return the_note#keys#line(get(b:the_note_go, 'bar', 'GO'), l:items, '? ヘルプ')
 endfunction
 let s:seps = ['-', '~', '---']
 let s:task_box = '^\s*[-*+]\s\+\[[ xX]\]\s\+'
@@ -88,7 +85,7 @@ endfunction
 function! s:attach() abort
   if exists('b:the_note_go') | return | endif
   let b:the_note_go = {'id': expand('%:t:r'), 'sel': [], 'tick': -1, 'stale': 0, 'lay': {},
-        \ 'opseq': undotree().seq_cur, 'thread': 0, 'sim': 0, 'unc': 1, 'closed': {},
+        \ 'opseq': undotree().seq_cur, 'thread': 0, 'sim': 0, 'unc': 1,
         \ 'group': the_note#call('is_group', expand('%:t:r'))}
   let l:saved = {}
   for l:k in s:nkeys
@@ -127,10 +124,6 @@ function! s:detach() abort
     if !empty(l:m) && get(l:m, 'buffer', 0) | call mapset('n', 0, l:m) | endif
   endfor
   call s:unpaint()
-  if has_key(b:the_note_go, 'foldopt')
-    silent! normal! zE
-    let [&l:foldmethod, &l:foldtext, &l:foldenable] = b:the_note_go.foldopt
-  endif
   augroup the_note_go_buf
     autocmd! * <buffer>
   augroup END
@@ -161,10 +154,11 @@ function! s:help() abort
   let l:lines = []
   for l:k in s:keys
     if l:k[1] !=# '' && s:here(l:k)
-      let l:n = l:k[0] ==# '<Tab>' ? 'Tab / Shift+Tab' : l:k[0] ==# '<Right>' ? '← / →' : the_note#keys#name(l:k[0])
+      let l:n = l:k[0] ==# '<Tab>' ? 'Tab / Shift+Tab' : the_note#keys#name(l:k[0])
       call add(l:lines, printf('%-16s %s', l:n, l:k[1]))
     endif
   endfor
+  call add(l:lines, printf('%-16s %s', 'Esc', '選択を解除'))
   call popup_create(l:lines, {'title': ' go の操作 ', 'padding': [0, 1, 0, 1],
         \ 'border': [], 'mapping': 0, 'filter': function('s:help_key'), 'maxwidth': max([12, &columns - 6])})
 endfunction
@@ -392,9 +386,6 @@ function! s:fresh(...) abort
   let l:view = get(l:cur, 'view', winsaveview())
   let l:view.topline = max([1, l:to - l:cur.row + 1])
   let l:view.lnum = l:to
-  call s:fold_render()
-  let l:closed = foldclosed(l:view.lnum)
-  if l:closed >= 0 | let l:view.lnum = l:closed | endif
   call winrestview(l:view)
   let l:st.tick = b:changedtick
   let l:st.stale = 0
@@ -477,129 +468,6 @@ function! s:block_top(i) abort
   return l:l
 endfunction
 
-function! s:fold_render() abort
-  let l:st = b:the_note_go
-  let l:L = l:st.lay
-  if !has_key(l:st, 'foldopt')
-    if empty(l:st.closed) | return | endif
-    let l:st.foldopt = [&l:foldmethod, &l:foldtext, &l:foldenable]
-    setlocal foldmethod=manual foldenable
-    let &l:foldtext = expand('<SID>') . 'fold_text()'
-  endif
-  silent! normal! zE
-  if l:st.group
-    let l:first = 0
-    let l:prev = 0
-    let l:last = ''
-    for l:pos in l:L.positions + [0]
-      let l:key = get(l:L.member_at, l:pos, '')
-      let l:thread = get(get(l:st.member_meta, l:key, {}), 'thread', '')
-      if l:thread !=# l:last || l:pos != l:prev + 1
-        if l:prev > l:first && has_key(l:st.closed, l:last)
-          execute l:first . ',' . l:prev . 'fold'
-        endif
-        let l:first = l:pos
-      endif
-      let [l:prev, l:last] = [l:pos, l:thread]
-    endfor
-    return
-  endif
-  let l:perm = l:L.perm
-  let l:j = 0
-  while l:j < len(l:perm)
-    let l:i = l:perm[l:j]
-    let l:thread = l:L.blocks[l:i].thread
-    let l:start = l:L.dpos[l:i]
-    let l:end = l:start + l:L.len[l:i] - 1
-    let l:j += 1
-    if !has_key(l:st.closed, l:thread) | continue | endif
-    while l:j < len(l:perm) && l:L.blocks[l:perm[l:j]].thread == l:thread
-      let l:k = l:perm[l:j]
-      let l:end = l:L.dpos[l:k] + l:L.len[l:k] - 1
-      let l:j += 1
-    endwhile
-    if l:end > l:start | execute l:start . ',' . l:end . 'fold' | endif
-  endwhile
-endfunction
-
-function! s:fold_text() abort
-  let l:head = v:foldstart
-  while l:head < v:foldend && getline(l:head) !~# '\S' | let l:head += 1 | endwhile
-  let l:text = substitute(getline(l:head), '^\s*###\s*', '', '')
-  let l:suffix = ' +' . (v:foldend - v:foldstart) . '行'
-  let l:width = max([1, winwidth(0) - strdisplaywidth(l:suffix) - 10])
-  while strdisplaywidth(l:text) > l:width
-    let l:text = strcharpart(l:text, 0, strchars(l:text) - 1)
-  endwhile
-  let l:selected = 0
-  let l:L = b:the_note_go.lay
-  for l:x in b:the_note_go.sel
-    if b:the_note_go.group
-      let l:inside = filter(copy(get(l:L.members, l:x.link, [])), 'v:val >= v:foldstart && v:val <= v:foldend')
-      if !empty(l:inside) | let l:selected = 1 | break | endif
-      continue
-    endif
-    if l:x.b >= l:L.n || !l:L.vis[l:x.b] | continue | endif
-    let l:pos = l:x.kind ==# 'block' ? l:L.dpos[l:x.b] : s:line_target(l:x)
-    if l:x.kind ==# 'line' && l:pos > 0 | let l:pos = s:to_show(l:pos) | endif
-    if l:pos >= v:foldstart && l:pos <= v:foldend
-      let l:selected = 1
-      break
-    endif
-  endfor
-  return '▸ ' . (l:selected ? '● ' : '') . l:text . l:suffix
-endfunction
-
-function! s:fold_update() abort
-  let l:view = winsaveview()
-  call s:fold_render()
-  let l:start = foldclosed(l:view.lnum)
-  if l:start >= 0 | let l:view.lnum = l:start | endif
-  call winrestview(l:view)
-  call s:paint()
-endfunction
-
-function! s:fold_all() abort
-  if !s:fresh() | return | endif
-  let l:st = b:the_note_go
-  if l:st.group
-    let l:threads = uniq(sort(map(values(l:st.member_meta), 'v:val.thread')))
-    call filter(l:threads, 'v:val !=# ""')
-  else
-    let l:threads = uniq(sort(map(filter(copy(l:st.lay.blocks), 'v:val.thread >= 0'), 'v:val.thread'), 'n'))
-  endif
-  let l:closed = b:the_note_go.closed
-  let b:the_note_go.closed = {}
-  if !empty(l:threads) && len(l:closed) != len(l:threads)
-    for l:t in l:threads | let b:the_note_go.closed[l:t] = 1 | endfor
-  endif
-  call s:fold_update()
-endfunction
-
-function! s:fold_one(close) abort
-  if s:fresh()
-    let l:st = b:the_note_go
-    if l:st.group
-      let l:key = get(l:st.lay.member_at, line('.'), '')
-      let l:thread = get(get(l:st.member_meta, l:key, {}), 'thread', '')
-    else
-      let l:i = s:block_at(line('.'))
-      let l:t = l:i < 0 ? -1 : l:st.lay.blocks[l:i].thread
-      let l:thread = l:t < 0 ? '' : string(l:t)
-    endif
-    if l:thread !=# ''
-      if a:close
-        let l:st.closed[l:thread] = 1
-      elseif has_key(l:st.closed, l:thread)
-        call remove(l:st.closed, l:thread)
-      endif
-      call s:fold_update()
-      return
-    endif
-  endif
-  execute 'normal! ' . (a:close ? 'h' : 'l')
-endfunction
-
 " ---------------------------------------------------------------- 動く・選ぶ
 
 " Tab / Shift+Tab: 次・前のブロックの頭へ（見えている順）
@@ -612,7 +480,7 @@ function! s:jump(dir) abort
     return
   endif
   let l:L = b:the_note_go.lay
-  let l:tops = map(filter(copy(l:L.perm), 'l:L.blocks[v:val].k && (foldclosed(l:L.dpos[v:val]) < 0 || foldclosed(l:L.dpos[v:val]) == l:L.dpos[v:val])'), 's:block_top(v:val)')
+  let l:tops = map(filter(copy(l:L.perm), 'l:L.blocks[v:val].k'), 's:block_top(v:val)')
   let l:cur = line('.')
   if a:dir > 0
     let l:to = filter(copy(l:tops), 'v:val > l:cur')
@@ -719,8 +587,7 @@ function! s:paint() abort
       endif
     endif
     for l:p in l:pos
-      let l:f = foldclosed(l:p)
-      call add(l:x.kind ==# 'line' ? l:line : l:block, l:f < 0 ? l:p : l:f)
+      call add(l:x.kind ==# 'line' ? l:line : l:block, l:p)
     endfor
   endfor
   for [l:pos, l:name, l:priority] in [[l:block, 'TheNoteGoSel', 10], [l:line, 'TheNoteGoLine', 11]]
@@ -821,9 +688,6 @@ function! s:group_view(cur) abort
   let l:view = get(a:cur, 'view', winsaveview())
   let l:view.lnum = l:to
   let l:view.topline = max([1, l:to - a:cur.row + 1])
-  call s:fold_render()
-  let l:closed = foldclosed(l:to)
-  if l:closed >= 0 | let l:view.lnum = l:closed | endif
   call winrestview(l:view)
   call s:after_sel()
   return 1
