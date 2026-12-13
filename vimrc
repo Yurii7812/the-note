@@ -18,6 +18,9 @@ execute 'set runtimepath^=' . fnameescape(s:root)
 " 画面は、カーソルが一番上・一番下に来たときだけ動く（Vim 標準の defaults.vim は scrolloff=5 で、端の手前で動いてしまう）
 set scrolloff=0 sidescrolloff=0 scrolljump=1
 
+" いちばん下の行は、使えるキーの説明（autoload/the_note/keys.vim）。メッセージはその上の行に出す
+set cmdheight=2
+
 " この PC だけの追加の設定（任意）
 if filereadable(expand('~/.config/the-note/vimrc'))
   source ~/.config/the-note/vimrc

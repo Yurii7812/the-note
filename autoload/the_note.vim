@@ -201,7 +201,73 @@ function! s:down_out(tidy, tasks) abort
   for l:x in [l:g, l:n]
     while !empty(l:x) && l:x[-1] =~# '^\s*$' | call remove(l:x, -1) | endwhile
   endfor
+  let l:g = s:sort_chunks(l:g)
+  let l:n = s:sort_chunks(l:n)
   return (empty(l:g) ? [] : ['group:'] + l:g) + (empty(l:g) || empty(l:n) ? [] : ['']) + (empty(l:n) ? [] : ['note:'] + l:n)
+endfunction
+
+" 子の一覧の並び（2026-12-13）: 空行で区切ったかたまりごとに、古いものが上。
+"   グループ・ノートは作られた時刻（YAML の created:、無ければファイル名の時刻）。
+"   日記（diary:）とその中の印は、日記の日付。同じ日・同じノートの中は、本文の位置の順。
+"   分類した時刻・足した順は使わない。リンクでない行があるかたまりは並べ替えない
+function! s:sort_chunks(list) abort
+  let l:out = []
+  let l:i = 0
+  while l:i < len(a:list)
+    if a:list[l:i] =~# '^\s*$'
+      call add(l:out, a:list[l:i])
+      let l:i += 1
+      continue
+    endif
+    let l:j = l:i
+    while l:j + 1 < len(a:list) && a:list[l:j + 1] !~# '^\s*$' | let l:j += 1 | endwhile
+    let l:chunk = a:list[l:i : l:j]
+    if empty(filter(copy(l:chunk), 'v:val !~# s:link_pat'))
+      let l:keyed = map(copy(l:chunk), '[s:order_key(v:val), printf("%06d", v:key), v:val]')
+      let l:chunk = map(sort(l:keyed), 'v:val[2]')
+    endif
+    call extend(l:out, l:chunk)
+    let l:i = l:j + 1
+  endwhile
+  return l:out
+endfunction
+
+" 作られた時刻（14桁）。YAML の created: か、ファイル名の時刻。分からなければ ''
+function! s:created_of(id, lines) abort
+  let l:y = s:yaml_len(a:lines)
+  let l:k = l:y > 0 ? match(a:lines[: l:y - 1], '^created:') : -1
+  if l:k >= 0
+    let l:v = matchstr(a:lines[l:k], '\d\{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d')
+    if l:v !=# '' | return substitute(l:v, '\D', '', 'g') | endif
+  endif
+  return a:id =~# '^\d\{14}$' ? a:id : ''
+endfunction
+
+" 新しいノートの YAML の created: の行（ID はその時刻）
+function! s:created_line(id) abort
+  let l:z = strftime('%z')
+  let l:i = a:id
+  return printf('created: "%s-%s-%sT%s:%s:%s%s:%s"', l:i[0:3], l:i[4:5], l:i[6:7],
+        \ l:i[8:9], l:i[10:11], l:i[12:13], l:z[0:2], l:z[3:4])
+endfunction
+
+function! s:order_key(line) abort
+  let l:m = matchlist(a:line, s:link_pat)
+  if empty(l:m) | return '' | endif
+  let l:id = l:m[2]
+  let l:lines = s:read(l:id)
+  let l:y = s:yaml_len(l:lines)
+  let l:day = l:y > 0 ? matchstr(join(l:lines[: l:y - 1], "\n"), '\%(^\|\n\)diary:\s*\zs\d\{4}-\d\d-\d\d') : ''
+  let l:t = l:day !=# '' ? substitute(l:day, '-', '', 'g') . '000000' : s:created_of(l:id, l:lines)
+  if l:t ==# '' | let l:t = repeat('0', 14) | endif
+  let l:pos = 0
+  if l:m[3] !=# ''
+    let l:key = s:anchor_key(l:m[3])
+    for l:k in s:match_all(l:lines, '^###\s\+\S', 0)
+      if s:anchor(s:mark_text(l:lines[l:k])) ==# l:key | let l:pos = l:k + 1 | break | endif
+    endfor
+  endif
+  return l:t . printf('%08d', l:pos) . l:id
 endfunction
 
 " 本文の終わり（プログラムが書く所の始まり）。無ければ -1
@@ -1607,7 +1673,7 @@ function! s:create(title, parent, ...) abort
     call mkdir(s:dir(), 'p')
   endif
   let l:id = s:new_id()
-  let l:lines = (a:0 && a:1 ? ['---', 'type: group', '---'] : []) + ['# ' . a:title]
+  let l:lines = ['---'] + (a:0 && a:1 ? ['type: group'] : []) + [s:created_line(l:id), '---', '# ' . a:title]
   if a:parent !=# ''
     " a:2 は印の文字（印の子）
     let l:lines += s:head_lines([a:parent], a:0 > 1 && a:2 !=# ''
@@ -1625,7 +1691,7 @@ function! s:create_tag_group(title, parent) abort
     throw 'この場所ではグループ名を使えません: ' . a:title
   endif
   let l:id = s:new_id()
-  call writefile(['# ' . a:title, 'parent:', s:link(a:parent)], s:path(l:id))
+  call writefile(['---', s:created_line(l:id), '---', '# ' . a:title, 'parent:', s:link(a:parent)], s:path(l:id))
   call s:update(a:parent)
   return l:id
 endfunction
@@ -2193,6 +2259,13 @@ function! s:clash_note(mine) abort
   " 自分の版の down: / backlinks: は外す（元のノートの方が持つ）
   let l:d = s:down_start(l:body)
   if l:d >= 0 | let l:body = l:body[: l:d - 1] | endif
+  let l:y2 = s:yaml_len(l:body)
+  if l:y2 > 0
+    call filter(l:body, 'v:key >= l:y2 || v:val !~# "^created:"')
+    call insert(l:body, s:created_line(l:id), 1)
+  else
+    let l:body = ['---', s:created_line(l:id), '---'] + l:body
+  endif
   call writefile(l:body, s:path(l:id))
   return l:id
 endfunction
@@ -3765,7 +3838,8 @@ function! the_note#rebuild() abort
   let l:n = 0
   for [l:id, l:old] in items(l:lines)
     let l:kids = filter(reverse(sort(get(l:children, l:id, []))), 's:plain_child(l:lines[v:val], l:id)')
-    let l:new = s:render(l:old, l:kids, reverse(sort(get(l:backs, l:id, []))), s:mark_rel(l:id))
+    let l:bk = match(l:old[: 20], '^diary:') >= 0 ? [] : reverse(sort(get(l:backs, l:id, [])))
+    let l:new = s:render(l:old, l:kids, l:bk, s:mark_rel(l:id))
     if l:new !=# l:old
       call s:store(l:id, l:new)
       let l:n += 1

@@ -33,6 +33,11 @@ def notes_by_title():
     d = {}
     for p in glob.glob(notes + '/*.md'):
         lines = open(p, encoding='utf-8').read().split('\n')
+        if lines[0] == '---' and '---' in lines[1:]:  # 作成日時（created:）は比べない
+            e = lines.index('---', 1)
+            lines = [l for i, l in enumerate(lines) if i > e or not l.startswith('created:')]
+            if lines[:2] == ['---', '---']:
+                lines = lines[2:]
         t = next((l for l in lines if l.startswith('# ')), '# ')
         d[t[2:]] = (os.path.basename(p)[:-3], lines)
     return d

@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -146,7 +147,7 @@ def run():
         today = datetime.date.today().strftime('%Y-%m-%d')
         m.t_journal({'text': 'メモ1'})
         m.t_journal({'text': 'メモ2'})
-        dayfiles = [f for f in p.glob('*.md') if f.read_text(encoding='utf-8').startswith('---\ndiary: ' + today + '\n---\n# ' + today + '\n')]
+        dayfiles = [f for f in p.glob('*.md') if re.sub(r'(?m)^created: .*\n', '', f.read_text(encoding='utf-8')).startswith('---\ndiary: ' + today + '\n---\n# ' + today + '\n')]
         assert len(dayfiles) == 1, dayfiles
         body = dayfiles[0].read_text(encoding='utf-8')
         # 題を変えても同じ日記に書く

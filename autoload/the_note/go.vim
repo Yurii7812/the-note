@@ -6,15 +6,51 @@ highlight default TheNoteGoSim ctermfg=114 guifg=#87d787
 
 highlight default TheNoteGoLine ctermbg=24 guibg=#225476
 
-let s:nkeys = ['<Tab>', '<S-Tab>', '<Space>', 'v', 'V', 'o', 's', 'm', 'z', 'x', '<Esc>', 'u', '<Left>', '<Right>', 'r', 'c', 'C', 'a', '?']
+" go のキーの表。割り当て・下の説明・? の一覧は、どれもここから作る。
+" [キー, 説明（'' は下に出さない）, 動き（'' は割り当てない。ほかで割り当て済みのキー）, どこで（'' 全部・'n' ノート・'g' グループ）]
+let s:keys = [
+      \ ['<Tab>', '移動', ':call <SID>jump(1)<CR>', ''],
+      \ ['<S-Tab>', '', ':call <SID>jump(-1)<CR>', ''],
+      \ ['<Space>', 'ブロック', ':call <SID>toggle()<CR>', ''],
+      \ ['v', '行', ':call <SID>toggle_line()<CR>', ''],
+      \ ['V', 'スレッド', ':call <SID>toggle_thread()<CR>', ''],
+      \ ['gt', '分類', '', ''],
+      \ ['x', '不要', ':call <SID>exclude()<CR>', ''],
+      \ ['u', '戻す', ':call <SID>undo()<CR>', ''],
+      \ ['<Esc>', '解除', ':call <SID>clear()<CR>', ''],
+      \ ['m', '未分類/全部', ':call <SID>set_order(''unc'')<CR>', 'n'],
+      \ ['o', 'スレッド順', ':call <SID>set_order(''thread'')<CR>', ''],
+      \ ['s', '類似', ':call <SID>set_order(''sim'')<CR>', ''],
+      \ ['z', '折りたたみ', ':call <SID>fold_all()<CR>', ''],
+      \ ['<Left>', '', ':call <SID>fold_one(1)<CR>', ''],
+      \ ['<Right>', '開く/閉じる', ':call <SID>fold_one(0)<CR>', ''],
+      \ ['r', '参照先', '<Cmd>call the_note#tag#reference()<CR>', 'g'],
+      \ ['c', 'チェック', '<Cmd>call <SID>check()<CR>', 'g'],
+      \ ['C', 'チェック欄', '<Cmd>call <SID>task_mode()<CR>', 'g'],
+      \ ['a', 'グループ編集', '<Cmd>call <SID>group_menu()<CR>', 'g'],
+      \ ['?', '全部', '<Cmd>call <SID>help()<CR>', ''],
+      \ ['go', '終了', '', ''],
+      \ ]
+let s:nkeys = map(filter(copy(s:keys), 'v:val[2] !=# ""'), 'v:val[0]')
+
+function! s:here(k) abort
+  return a:k[3] ==# '' || a:k[3] ==# (b:the_note_go.group ? 'g' : 'n')
+endfunction
+
+" 下の行: 状態 ＋ キー（入らなければ落とす。? 全部 は残す）
+function! the_note#go#bar() abort
+  let l:items = []
+  for l:k in s:keys
+    if l:k[1] !=# '' && l:k[0] !=# '?' && s:here(l:k)
+      let l:n = l:k[0] ==# '<Right>' ? '←→' : l:k[0] ==# '<Tab>' ? 'Tab' : the_note#keys#name(l:k[0])
+      call add(l:items, l:n . ' ' . l:k[1])
+    endif
+  endfor
+  return the_note#keys#line(get(b:the_note_go, 'bar', 'GO'), l:items, '? 全部')
+endfunction
 let s:seps = ['-', '~', '---']
 let s:task_box = '^\s*[-*+]\s\+\[[ xX]\]\s\+'
 
-augroup the_note_go_status
-  autocmd!
-  autocmd WinLeave,BufLeave,CmdlineEnter,InsertEnter * call s:hide_popup()
-  autocmd WinEnter,BufEnter,CmdlineLeave,InsertLeave,VimResized * call s:show()
-augroup END
 
 function! s:py() abort
   return 'python3 -I ' . shellescape(the_note#call('root') . '/bin/the-note-browse')
@@ -59,27 +95,11 @@ function! s:attach() abort
     let l:saved[l:k] = maparg(l:k, 'n', 0, 1)
   endfor
   let b:the_note_go_saved = l:saved
-  nnoremap <buffer><silent><nowait> <Tab>   :call <SID>jump(1)<CR>
-  nnoremap <buffer><silent><nowait> <S-Tab> :call <SID>jump(-1)<CR>
-  nnoremap <buffer><silent><nowait> <Space> :call <SID>toggle()<CR>
-  nnoremap <buffer><silent><nowait> v       :call <SID>toggle_line()<CR>
-  nnoremap <buffer><silent><nowait> V       :call <SID>toggle_thread()<CR>
-  nnoremap <buffer><silent><nowait> o       :call <SID>set_order('thread')<CR>
-  nnoremap <buffer><silent><nowait> s       :call <SID>set_order('sim')<CR>
-  nnoremap <buffer><silent><nowait> m       :call <SID>set_order('unc')<CR>
-  nnoremap <buffer><silent><nowait> z       :call <SID>fold_all()<CR>
-  nnoremap <buffer><silent> <Left>  :call <SID>fold_one(1)<CR>
-  nnoremap <buffer><silent> <Right> :call <SID>fold_one(0)<CR>
-  if b:the_note_go.group
-    nnoremap <buffer><silent> r <Cmd>call the_note#tag#reference()<CR>
-    nnoremap <buffer><silent> c <Cmd>call <SID>check()<CR>
-    nnoremap <buffer><silent> C <Cmd>call <SID>task_mode()<CR>
-    nnoremap <buffer><silent> a <Cmd>call <SID>group_menu()<CR>
-  endif
-  nnoremap <buffer><silent><nowait> x       :call <SID>exclude()<CR>
-  nnoremap <buffer><silent><nowait> <Esc>   :call <SID>clear()<CR>
-  nnoremap <buffer><silent><nowait> u       :call <SID>undo()<CR>
-  nnoremap <buffer><silent><nowait> ?       <Cmd>call <SID>help()<CR>
+  for l:k in s:keys
+    if l:k[2] !=# '' && s:here(l:k)
+      execute 'nnoremap <buffer><silent><nowait> ' . l:k[0] . ' ' . l:k[2]
+    endif
+  endfor
   augroup the_note_go_buf
     autocmd! * <buffer>
     autocmd TextChanged,InsertLeave <buffer> call s:sync()
@@ -111,7 +131,6 @@ function! s:detach() abort
     silent! normal! zE
     let [&l:foldmethod, &l:foldtext, &l:foldenable] = b:the_note_go.foldopt
   endif
-  call s:hide()
   augroup the_note_go_buf
     autocmd! * <buffer>
   augroup END
@@ -119,37 +138,14 @@ function! s:detach() abort
   unlet b:the_note_go b:the_note_go_saved
   let b:the_note_go_view = {}
   if l:group | call the_note#go#tasks_refresh() | endif
+  call the_note#keys#show()
   return 1
 endfunction
 
-" いちばん下の行に、ポップアップの窓で出す（メッセージや画面の書き直しで消えない。go の間ずっと）
+" 下の行は the_note#keys が出す（go の間は the_note#go#bar の中身）
 function! s:show() abort
-  if get(s:, "task_confirm_open", 0) | return | endif
-  if exists('b:the_note_go')
-    let l:hint = b:the_note_go.group ?
-          \ (s:tasks_enabled() ? 'C チェック欄を外す' : 'C チェック欄を作る') : ''
-    let l:hint = (l:hint ==# '' ? '' : l:hint . ' | ') . '? 操作'
-    let l:bar = get(b:the_note_go, 'bar', 'GO')
-    let l:t = strdisplaywidth(l:bar . ' | ' . l:hint) <= &columns ? l:bar . ' | ' . l:hint : 'GO | ' . l:hint
-  elseif !empty(get(b:, 'the_note_task_members', {}))
-    let l:t = 'Space チェック切替'
-  else
-    call s:hide()
-    return
-  endif
-  let l:opt = {'line': &lines, 'col': 1, 'minwidth': &columns, 'maxwidth': &columns, 'wrap': 0,
-        \ 'highlight': 'StatusLine', 'zindex': 1}
-  if get(g:, 'the_note_go_pop', 0) && !empty(popup_getpos(g:the_note_go_pop))
-    call popup_settext(g:the_note_go_pop, l:t)
-    call popup_move(g:the_note_go_pop, l:opt)
-    call popup_show(g:the_note_go_pop)
-  else
-    let g:the_note_go_pop = popup_create(l:t, l:opt)
-  endif
-endfunction
-
-function! s:hide_popup() abort
-  if get(g:, 'the_note_go_pop', 0) | call popup_hide(g:the_note_go_pop) | endif
+  if get(s:, 'task_confirm_open', 0) | return | endif
+  call the_note#keys#show()
 endfunction
 
 function! s:help_key(win, key) abort
@@ -160,26 +156,17 @@ function! s:help_key(win, key) abort
   return popup_filter_menu(a:win, a:key)
 endfunction
 
+" ? の一覧（表から作る）
 function! s:help() abort
-  let l:lines = ['Space  ブロック選択    v  行選択    V  スレッド選択',
-        \ 'Tab / Shift+Tab  移動    Esc  選択解除',
-        \ 'gt  タグ付け    x  分類不要    u  取り消し',
-        \ 'z / ← →  折りたたみ    o  並び順    s  類似']
-  if b:the_note_go.group
-    let l:lines += ['C  チェック欄を作る・外す    c  チェック切替',
-          \ 'a  グループ編集    r  参照先を登録',
-          \ '通常画面の Space  チェック切替']
-  else
-    call add(l:lines, 'm  未分類 / 全表示')
-  endif
-  call add(l:lines, 'go  モードを終了')
+  let l:lines = []
+  for l:k in s:keys
+    if l:k[1] !=# '' && s:here(l:k)
+      let l:n = l:k[0] ==# '<Tab>' ? 'Tab / Shift+Tab' : l:k[0] ==# '<Right>' ? '← / →' : the_note#keys#name(l:k[0])
+      call add(l:lines, printf('%-16s %s', l:n, l:k[1]))
+    endif
+  endfor
   call popup_create(l:lines, {'title': ' go の操作 ', 'padding': [0, 1, 0, 1],
         \ 'border': [], 'mapping': 0, 'filter': function('s:help_key'), 'maxwidth': max([12, &columns - 6])})
-endfunction
-
-function! s:hide() abort
-  if get(g:, 'the_note_go_pop', 0) | call popup_close(g:the_note_go_pop) | endif
-  let g:the_note_go_pop = 0
 endfunction
 
 function! s:order_name() abort
@@ -987,13 +974,13 @@ function! s:run_check(group, key) abort
   let l:out = trim(system(l:cmd))
   if l:out ==# 'confirm'
     let s:task_confirm_open = 1
-    call s:hide()
+    call the_note#keys#pause(1)
     try
       redraw
       let l:answer = inputdialog('チェック済みの項目があります。外すには yes: ', '', '')
     finally
       let s:task_confirm_open = 0
-      call s:show()
+      call the_note#keys#pause(0)
     endtry
     if l:answer !=# 'yes' | return 0 | endif
     let l:out = trim(system(l:cmd . ' yes'))

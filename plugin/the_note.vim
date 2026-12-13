@@ -15,6 +15,10 @@ augroup the_note
   autocmd!
   autocmd BufRead,BufNewFile *.md call the_note#setup()
   autocmd BufEnter *.md call the_note#panel_refresh()
+  " いちばん下の行に、そのとき使えるキーを常に出す（autoload/the_note/keys.vim）
+  if has('popupwin')
+    autocmd BufEnter *.md call the_note#keys#show()
+  endif
 augroup END
 
 " gj と gi はどこからでも

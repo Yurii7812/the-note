@@ -315,6 +315,12 @@ def new_id(v):
         t += datetime.timedelta(seconds=1)
 
 
+def created_value(i):
+    """YAML の created: の値（ID はその時刻）"""
+    t = datetime.datetime.strptime(i, '%Y%m%d%H%M%S').astimezone()
+    return '"' + t.isoformat() + '"'
+
+
 def head_lines(notes, parents, anchors=None):
     anchors = anchors or {}
     hl = lambda p: f'[{anchors[p][0]}]({p}.md#{anchors[p][1]})' if p in anchors else link(notes, p)  # noqa: E731
@@ -339,7 +345,8 @@ def create(v, notes, title, body, parents, yaml):
     if (yaml or {}).get('type') == 'group' and any(n.is_group and n.title.strip() == title.strip() for n in notes.values()):
         raise ValueError(f'同じ名前のグループが既にあります: {title}')
     i = new_id(v)
-    y = ['---'] + [f'{k}: {val}' for k, val in yaml.items()] + ['---'] if yaml else []
+    yaml = {**(yaml or {}), 'created': created_value(i)}
+    y = ['---'] + [f'{k}: {val}' for k, val in yaml.items()] + ['---']
     head = head_lines(notes, [p for p in parents if p in notes])
     lines = y + [f'# {title}'] + head + [''] + (body.rstrip('\n').split('\n') if body.strip() else []) + ['']
     while lines and not lines[-1].strip():
@@ -417,6 +424,40 @@ def migrate_group_heads(v):
             done.append(f)
     return done
 
+
+def migrate_created(v, apply=False):
+    """YAML に created: が無いノートに、ファイル名の時刻から created: を足す（根拠の無い index などは足さない）。
+    apply=False なら何も書かずに一覧だけ返す。apply=True なら先に vault を .the-note-backups/created-日時 に写す"""
+    add, skip = [], []
+    for f in sorted(os.listdir(v)):
+        if not f.endswith('.md'):
+            continue
+        p = os.path.join(v, f)
+        with open(p, encoding='utf-8') as fh:
+            lines = fh.read().split('\n')
+        n = yaml_len(lines)
+        if n and any(l.startswith('created:') for l in lines[1:n - 1]):
+            continue
+        i = f[:-3]
+        if not re.fullmatch(r'\d{14}', i):
+            skip.append(f)
+            continue
+        line = f'created: {created_value(i)}'
+        add.append((p, [lines[0], line] + lines[1:] if n else ['---', line, '---'] + lines))
+    if apply and add:
+        import shutil
+        bk = os.path.join(v, '.the-note-backups', 'created-' + datetime.datetime.now().strftime('%Y%m%d%H%M%S'))
+        os.makedirs(bk)
+        for p, _ in add:
+            shutil.copy2(p, bk)
+        for p, lines in add:
+            write_lines(p, lines)
+    return [os.path.basename(p) for p, _ in add], skip
+
+
+if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'created':
+    a, s = migrate_created(vault(), '--apply' in sys.argv)
+    print(('足した' if '--apply' in sys.argv else '足す（まだ書いていない。--apply で書く）'), len(a), '個 / 根拠が無いので足さない:', ' '.join(s) or 'なし')
 
 if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'migrate':
     print(len(migrate_group_heads(vault())), '個のグループを直しました')
