@@ -156,6 +156,16 @@ def main():
         os.replace(tmp, p)
     with open(os.path.join(v, '.the-note', 'format'), 'w') as f:
         f.write('3\n')
+    # グループと index の題の下（🏷️ など）も形式 3 の書き方に（中身は同じ。落ち着くまで2回）
+    for _ in range(2):
+        for f in sorted(os.listdir(v)):
+            p = os.path.join(v, f)
+            if not re.fullmatch(r'(\d{14}|index)\.md', f):
+                continue
+            with open(p, encoding='utf-8') as fh:
+                raw = fh.read().split('\n')
+            if f == 'index.md' or tn.is_group_lines(raw):
+                tn.write_lines(p, tn.read_note(p))
     tn.retag_plan(v)          # 今のグループのパスを覚える（あとで名前を変えたときに tag を合わせる）
     changed, unknown = tn.sync_groups(v)
     print(f'書きました。バックアップ: {bk}')
