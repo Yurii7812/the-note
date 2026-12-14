@@ -156,6 +156,7 @@ def main():
         os.replace(tmp, p)
     with open(os.path.join(v, '.the-note', 'format'), 'w') as f:
         f.write('3\n')
+    tn.retag_plan(v)          # 今のグループのパスを覚える（あとで名前を変えたときに tag を合わせる）
     changed, unknown = tn.sync_groups(v)
     print(f'書きました。バックアップ: {bk}')
     print(f'グループの一覧を tag から作り直し: {len(changed)} 個')

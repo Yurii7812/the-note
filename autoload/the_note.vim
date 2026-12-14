@@ -1723,6 +1723,19 @@ endfunction
 " 形式 3: グループの note: の一覧をブロックの tag から作り直す（正本は tag）。知らないグループは知らせるだけ
 function! s:sync_tag_groups() abort
   let l:v = s:dir()
+  " グループの名前・親が変わっていたら、tag のパスを今のものに
+  for [l:nid, l:lines] in items(the_note#py('_tn.retag_plan(_A(1))', l:v))
+    if l:nid ==# expand('%:t:r')
+      let l:view = winsaveview()
+      call s:set_buffer(bufnr('%'), l:lines)
+      call winrestview(l:view)
+      call s:writenote(l:lines, s:path(l:nid))
+      setlocal nomodified
+      let b:the_note_base = l:lines
+    else
+      call s:store(l:nid, l:lines)
+    endif
+  endfor
   let l:r = the_note#py('_tn.group_plan(_A(1))', l:v)
   for [l:gid, l:lines] in items(l:r[0])
     call s:store(l:gid, l:lines)

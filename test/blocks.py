@@ -133,6 +133,18 @@ with tempfile.TemporaryDirectory() as v:
     ok(g.index(f'[自由に書ける](20010101000010.md#{bid})') < g.index(f'[分類するタイミング](20010101000010.md#{bid})'),
        f'改名は同じ場所で: {g}')
     ok(tn.find_anchor(r(v, '20010101000010'), bid) >= 0, 'ID でブロックが見つかる')
+    # グループの名前を変えると tag のパスも変わる（前のパスを覚えておく）
+    tn.retag_plan(v)
+    g = r(v, '20010101000002')
+    g[g.index('# 紙のPKM')] = '# 紙'
+    w(v, '20010101000002', '\n'.join(g))
+    plan = tn.retag_plan(v)
+    new = plan.get('20010101000010', [])
+    ok('tag: PKM/紙(自由に書ける)' in new and 'tag: PKM/紙(分類するタイミング)' in new and 'tag: 勉強法(分類するタイミング)' in new,
+       f'グループの改名で tag のパスを合わせる: {new}')
+    if new:
+        tn.write_lines(os.path.join(v, '20010101000010.md'), new)
+    ok(tn.retag_plan(v) == {}, '2回目は何も変えない')
 
     # ---- gs: どのタイトルでも探せる・ID やアンカーは出さない
     br = load('the-note-browse')
@@ -180,6 +192,26 @@ with tempfile.TemporaryDirectory() as v:
     with contextlib.redirect_stdout(io.StringIO()) as out:
         f3.main()
     ok('何もしません' in out.getvalue(), '2回目は何もしない')
+
+# ---- MCP: 同じ形で読む・印の道具は使わない（AI は tag を付けない）
+with tempfile.TemporaryDirectory() as v:
+    os.makedirs(os.path.join(v, '.the-note'))
+    with open(os.path.join(v, '.the-note', 'format'), 'w') as f:
+        f.write('3\n')
+    w(v, 'index', '# index\n')
+    w(v, '20010101000010', '# メモ\n\n---\ntag: 勉強法(集中)\n\n本文。\n\n-\n\n未分類。\n')
+    os.environ['THE_NOTE_VAULT'] = v
+    os.environ['THE_NOTE_MCP_APPENDS'] = os.path.join(v, '.appends.json')
+    mcp = load('the-note-mcp')
+
+    def call(name, args):
+        return mcp.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}}, 'test')['result']
+    call('read_manual', {})
+    got = call('read_note', {'id': '20010101000010'})
+    ok(not got.get('isError') and 'tag: 勉強法(集中)' in got['content'][0]['text'] and '未分類 1' in got['content'][0]['text'], f'MCP read_note: {got}')
+    got = call('add_mark', {'id': '20010101000010', 'line': '本文。', 'mark': 'x'})
+    ok(got.get('isError') and 'tag' in got['content'][0]['text'], f'MCP の印の道具は使わない: {got}')
+    ok('<a id' not in r(v, '20010101000010') and '###' not in '\n'.join(r(v, '20010101000010')), 'MCP は何も書かない')
 
 shutil.rmtree(_HOME, ignore_errors=True)
 print('ok' if not fail else '\n'.join(fail))

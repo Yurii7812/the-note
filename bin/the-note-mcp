@@ -100,6 +100,10 @@ WRITE_OK = {'create_note', 'journal', 'add_related', 'edit_ai_note', 'delete_ai_
 LEVEL_NAMES = {'read': '読むだけ', 'write': '書くまで（分類・所属・印・改名・解体はしない）', 'all': 'すべて'}
 
 
+# 形式 3（区切りと tag）では使わない印の道具
+MARK_TOOLS = {'add_mark', 'add_mark_to_group', 'set_mark_groups', 'rename_mark', 'remove_mark'}
+
+
 def allowed(name, args):
     lv = settings()['ai']
     t = BY[name]
@@ -185,6 +189,13 @@ def drop_auto_name(v, i, name):
 def t_read_note(a):
     notes = load()
     n = need(notes, a['id'])
+    if tn.vault_format(vault()) >= 3:
+        # 形式 3: ファイルそのまま（区切り・tag・from も同じ形で読む）
+        with open(n.path, encoding='utf-8') as f:
+            text = f.read()
+        bl = tn.parse_blocks(text.split('\n'))
+        unc = sum(1 for b in bl if tn.unclassified(text.split('\n'), b))
+        return f'ファイル: {n.id}.md（区切り {len(bl) - 1}・未分類 {unc}）\n\n' + text
     new, why = n.new_part()
     tail = '' if n.is_group or is_ai_note(n) or not n.body else f'\n\n---- 処理の状態: {why or "処理済み"}（未処理 {len(new)} 行）'
     auto = [name for k, name in auto_names(vault()).items() if k.split('#', 1)[0] == n.id]
@@ -1061,6 +1072,12 @@ def rpc(msg, client=''):
         if p.get('name') != 'read_manual' and manual_seen.get(client) != manual_version():
             res = {'content': [{'type': 'text', 'text': 'マニュアルを読んでいないか、読んだあとに更新されました。'
                                 '先に read_manual を呼んで内容を読み、その決まりに従って、もう一度この道具を呼んでください。'}],
+                   'isError': True}
+            return {'jsonrpc': '2.0', 'id': msg['id'], 'result': res}
+        if tn.vault_format(vault()) >= 3 and (p.get('name') in MARK_TOOLS or (
+                p.get('name') == 'create_note' and ((p.get('arguments') or {}).get('mark_before') or (p.get('arguments') or {}).get('mark_after')))):
+            res = {'content': [{'type': 'text', 'text': 'この vault は区切り（--- と -）と tag の形です。印（###・🔖）は使いません。'
+                                '文章の分類（tag）とタイトルは利用者が gt / ga で付けます。AI は付けません。この操作はせず、利用者に伝えてください。'}],
                    'isError': True}
             return {'jsonrpc': '2.0', 'id': msg['id'], 'result': res}
         if not allowed(p.get('name'), p.get('arguments') or {}):

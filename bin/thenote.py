@@ -1004,6 +1004,49 @@ def block_entries(notes, paths_rev, write=True):
     return entries, unknown
 
 
+def _paths_file(v):
+    return os.path.join(v, '.the-note', 'group-paths.json')
+
+
+def retag_plan(v, notes=None):
+    """グループの名前や親が変わったとき: tag のパスを今のパスに書き換えた行 {ノート ID: 新しい行}。
+    前のパスは .the-note/group-paths.json（ID → パス）に覚えておく（ここで今のものに直す）"""
+    import json
+    notes = notes or load(v)
+    fwd = group_paths(notes)
+    try:
+        with open(_paths_file(v), encoding='utf-8') as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    old_rev = {p: i for i, p in old.items()} if isinstance(old, dict) else {}
+    rev = {p: i for i, p in fwd.items()}
+    out = {}
+    for nid, n in notes.items():
+        if n.is_group:
+            continue
+        lines = list(n.lines)
+        changed = False
+        for k, l in enumerate(lines):
+            m = TAG_LINE.match(l)
+            if not m:
+                continue
+            t = parse_tag(m.group(1))
+            if not t['path'] or t['path'] in rev:
+                continue
+            gid = old_rev.get(t['path'])
+            if gid and gid in fwd and fwd[gid] != t['path']:
+                lines[k] = tag_text(fwd[gid], t['title'])
+                changed = True
+        if changed:
+            out[nid] = lines
+    if fwd != old:
+        os.makedirs(os.path.dirname(_paths_file(v)), exist_ok=True)
+        with open(_paths_file(v), 'w', encoding='utf-8') as f:
+            json.dump(fwd, f, ensure_ascii=False)
+    return out
+
+
 def tag_ids(lines, seed=''):
     """tag の付いたブロックに ID が無ければ足した行（ブロックへのリンクに要る）"""
     while True:
