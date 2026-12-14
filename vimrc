@@ -84,3 +84,8 @@ function! s:insert_screen_move(down) abort
 endfunction
 inoremap <silent> <Up> <Cmd>call <SID>insert_screen_move(0)<CR>
 inoremap <silent> <Down> <Cmd>call <SID>insert_screen_move(1)<CR>
+
+" 印のアイコン（左端）: Nerd Font の記号フォントがあればブックマークの形（無ければ既定の ⚑）
+if !exists('g:the_note_mark_icon') && !empty(glob('~/.local/share/fonts/*NerdFont*') . glob('/usr/share/fonts/**/*NerdFont*'))
+  let g:the_note_mark_icon = ""
+endif
