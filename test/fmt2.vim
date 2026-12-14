@@ -85,14 +85,18 @@ try
   call the_note#name_block()
   call Ok(Raw(s:p) ==# ['# 印なし', '', '本文だけ'], 'ga: 印が無ければ作らない')
 
-  " 画面: 中の形（### m-…）で開き、🔖 に隠す。ファイルの形は出さない
+  " 画面: 中の形で開き、ID は隠して左端に印を表示する。ファイルの形は出さない
   %bwipeout!
   execute 'edit ' . fnameescape(g:the_note_dir . '/' . s:d . '.md')
   call Ok(search('^### ' . s:mid, 'nw') > 0 && search('<a id=', 'nw') == 0 && !&modified, '開くと中の形（アンカーの行は出ない）: ' . string(getline(1, '$')))
   syntax on
   call the_note#syntax()
   let s:ml = search('^### ' . s:mid, 'nw')
-  call Ok(synIDattr(synID(s:ml, 1, 0), 'name') ==# 'TheNoteBook' && synconcealed(s:ml, 1)[1] ==# '🔖', '🔖 に隠す: ' . string(synconcealed(s:ml, 1)))
+  call Ok(&l:signcolumn ==# 'yes', '印の有無に関わらず左端の欄を確保')
+  call Ok(synIDattr(synID(s:ml, 1, 0), 'name') ==# 'TheNoteBook' && synconcealed(s:ml, 1)[1] ==# '', '印の ID はアイコンを入れずに隠す')
+  let s:signs = sign_getplaced(bufnr('%'), {'group': 'the_note_marks'})[0].signs
+  call Ok(len(filter(copy(s:signs), 'v:val.lnum == s:ml && v:val.name ==# "TheNoteBookmark"')) == 1, '印の名前の行の左端に sign を置く')
+  call Ok(!&modified, '表示のためにバッファを変更しない')
   " 保存しても形は同じ（何度でも）
   let s:r1 = Raw(s:d)
   silent write!
