@@ -1238,6 +1238,7 @@ function! s:set_buffer_lines_(buf, new) abort
     endif
   endif
   call s:fold_buf(a:buf)
+  call s:refresh_mark_signs(a:buf)
 endfunction
 
 function! s:set_buffer_mid(buf, old, i, old_end, new_mid) abort
@@ -1881,6 +1882,7 @@ function! s:fold_quiet() abort
     call s:quiet('call s:fold_buf(' . bufnr('%') . ')')
   endif
   call s:shadow()
+  call s:refresh_mark_signs(bufnr('%'))
 endfunction
 
 function! the_note#toggle_yaml() abort
@@ -2103,6 +2105,7 @@ function! s:fold_changed() abort
     call s:fold_buf(bufnr('%'))
   endif
   call s:shadow()
+  call s:refresh_mark_signs(bufnr('%'))
 endfunction
 
 " 消した行のリンク先を取り戻せるように、直前の中身を覚えておく
@@ -4046,7 +4049,43 @@ highlight default link TheNoteImage TheNoteLink
 highlight default TheNoteURL ctermfg=75 cterm=NONE guifg=#5fafff gui=NONE
 highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
 highlight default TheNoteMarkName ctermbg=235 guibg=#2e2626
+highlight default TheNoteBookmarkSign ctermfg=167 guifg=#dc6565
 highlight Conceal ctermfg=167 ctermbg=NONE guifg=#DC3838 guibg=NONE
+
+" 印は本文の文字ではなく Vim の左端の専用欄に置く。
+" 保存形式・リンクのプロパティ・カーソル・undo は変更しない。
+function! s:refresh_mark_signs(buf) abort
+  if !bufloaded(a:buf) || !s:is_note(fnamemodify(bufname(a:buf), ':p')) || !s:fmt2() || !exists('*sign_place')
+    return
+  endif
+  " Nerd Font の場合は g:the_note_mark_icon = '' などを指定できる。
+  let l:icon = get(g:, 'the_note_mark_icon', '⚑')
+  if type(l:icon) != v:t_string || l:icon ==# '' || strdisplaywidth(l:icon) > 2
+    let l:icon = '⚑'
+  endif
+  let l:state = [getbufvar(a:buf, 'changedtick'), l:icon]
+  if getbufvar(a:buf, 'the_note_mark_sign_state', []) ==# l:state | return | endif
+  call sign_define('TheNoteBookmark', {'text': l:icon, 'texthl': 'TheNoteBookmarkSign'})
+  call sign_unplace('the_note_marks', {'buffer': a:buf})
+  let l:code = ''
+  let l:n = 0
+  for l:line in getbufline(a:buf, 1, '$')
+    let l:n += 1
+    let l:fence = matchstr(l:line, '^\s*\zs\%(`\{3,}\|\~\{3,}\)')
+    if l:fence !=# ''
+      if l:code ==# ''
+        let l:code = l:fence
+      elseif l:fence[0] ==# l:code[0] && strlen(l:fence) >= strlen(l:code) && l:line =~# '^\s*\%(`\{3,}\|\~\{3,}\)\s*$'
+        let l:code = ''
+      endif
+      continue
+    endif
+    if l:code ==# '' && l:line =~# '^###\s\+m-[0-9a-z]\+\*\=\%(\s\|$\)'
+      call sign_place(0, 'the_note_marks', 'TheNoteBookmark', a:buf, {'lnum': l:n, 'priority': 20})
+    endif
+  endfor
+  call setbufvar(a:buf, 'the_note_mark_sign_state', l:state)
+endfunction
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax(...) abort
@@ -4066,9 +4105,13 @@ function! the_note#syntax(...) abort
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
   if s:fmt2()
-    " 新しい形の印: ### m-… は赤い 🔖 に隠し、横に表示名（薄い背景）。関係の見出しはアイコンに
+    " 印の ID は隠し、表示名はそのまま。アイコンは左の signcolumn に表示する。
+    if s:is_note(expand('%:p'))
+      setlocal signcolumn=yes
+      call s:refresh_mark_signs(bufnr('%'))
+    endif
     syntax match TheNoteMarkName /^###\s\+m-[0-9a-z]\+.*$/ contains=TheNoteBook
-    syntax match TheNoteBook /^###\s\+m-[0-9a-z]\+\*\=\s\=/ contained conceal cchar=🔖
+    syntax match TheNoteBook /^###\s\+m-[0-9a-z]\+\*\=\s\=/ contained conceal
     for [l:name, l:icon] in [['up', '🏷'], ['group', '📁'], ['parent', '⏫'], ['refparent', '⏫'], ['refgroup', '📁'], ['backlinks', '↖'], ['from', '↳'], ['context', '↳']]
       execute 'syntax match TheNoteRel_' . l:name . ' /^' . l:name . ':$/ conceal cchar=' . l:icon
     endfor
@@ -4083,7 +4126,7 @@ endfunction
 augroup the_note_syntax
   autocmd!
   autocmd FileType,Syntax * call the_note#syntax()
-  autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor=nvc | endif
+  autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor=nvc | if s:fmt2() | setlocal signcolumn=yes | call s:refresh_mark_signs(bufnr('%')) | endif | endif
 augroup END
 
 " ---------------------------------------------------------------- \a 未所属（up の無いノート）
