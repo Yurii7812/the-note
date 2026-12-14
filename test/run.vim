@@ -1314,7 +1314,27 @@ call Ok(maparg('gC', 'n') =~# 'check#normal' && maparg('gC', 'x') =~# 'check#vis
 call cursor(3, 1)
 call the_note#subblock()
 call Ok(getline(4, 6) == ['', '-', ''] && line('.') == 6, 'Ctrl+K: 空行・-・空行: ' . string(getline(1, '$')))
-call Ok(len(prop_list(5, {'types': ['TheNoteSubLine']})) == 1 || (the_note#sublines() is 0 && len(prop_list(5, {'types': ['TheNoteSubLine']})) == 1), '「-」の行に緑の線')
+syntax on
+call the_note#syntax()
+call Ok(synIDattr(synID(5, 1, 0), 'name') ==# 'TheNoteDivSmall' && empty(prop_list(5)), '「-」は文字のまま小区切りの色（飾りなし）')
+call setline(7, 'tag: PKM/紙(紙の自由度)')
+call append(7, 'from: [紙のノート](20010113000000.md)')
+call Ok(synIDattr(synID(7, 1, 0), 'name') ==# 'TheNoteTagKey' && synconcealed(7, 1)[0] && !synconcealed(7, 6)[0], 'tag: だけをアイコンに')
+call Ok(synIDattr(synID(8, 1, 0), 'name') ==# 'TheNoteFromKey' && synconcealed(8, 1)[0] && getline(8) =~# '紙のノート', 'from: だけをアイコンに（リンクの名前は残す）')
+" リンク移動: 相手のページの、自分へのリンクの位置へ
+call writefile(['# 相手', '', '前の文', '', '---', '', '本文の中で', '[戻る先](20010114000000.md) を引く', '', '中身'], g:the_note_dir . '/20010115000000.md')
+call append(line('$'), '[相手](20010115000000.md)')
+silent write
+call cursor(line('$'), 2)
+call the_note#follow()
+call Ok(expand('%:t:r') ==# '20010115000000' && the_note#gl('.') =~# '20010114000000', 'リンク移動: 相手のページの自分へのリンクの所: ' . line('.'))
+call writefile(['# 無関係', '', '一行目'], g:the_note_dir . '/20010116000000.md')
+call the_note#go_back()
+call append(line('$'), '[無関係](20010116000000.md)')
+silent write
+call cursor(line('$'), 2)
+call the_note#follow()
+call Ok(expand('%:t:r') ==# '20010116000000' && line('.') == 1, 'リンク移動: 題の下のバックリンクだけなら題の行: ' . line('.'))
 " gh: ホーム。AI に許すことは 書くまで → すべて → 読むだけ
 call Ok(the_note#home#settings().ai ==# 'write', 'AI に許すこと: はじめは書くまで')
 call the_note#home#cycle_ai()

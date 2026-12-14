@@ -2542,11 +2542,15 @@ function! the_note#follow() abort
   if l:first ==# ''
     execute "normal! \<CR>"
   elseif filereadable(s:path(l:first))
+    let l:me = s:is_note(expand('%:p')) ? expand('%:t:r') : ''
+    let l:sec = l:me ==# '' ? '' : s:my_anchor(s:lines(), line('.'))
     call s:open(l:first, '', 1)
-    if l:anchor !=# ''
+    if l:me !=# l:first
+      call s:land(l:me, l:sec, l:anchor, l:name, l:first)
+    elseif l:anchor !=# ''
       call s:goto_mark(l:anchor)
     elseif l:name !=# '' && l:name !=# s:title(l:first)
-      " バックリンクの [印](ID.md): その印へ
+      " 同じノートの中の [印](ID.md): その印へ
       call s:goto_mark(l:name)
     endif
   else
@@ -2717,7 +2721,7 @@ function! s:goto_mark(anchor) abort
     if l:t !=# '' && s:anchor_key(l:t) ==# l:key
       call cursor(l:n, 1)
       normal! zz
-      return
+      return 1
     endif
   endfor
   " 名前のないブロック: 最初の行の文で指している
@@ -2726,9 +2730,85 @@ function! s:goto_mark(anchor) abort
     if l:t =~# '\S' && s:anchor_key(s:plain_line(l:t)) ==# l:key
       call cursor(l:n, 1)
       normal! zz
-      return
+      return 1
     endif
   endfor
+  return 0
+endfunction
+
+" リンクを開いたとき、相手のページの「自分との関係の位置」へ（2026-12-14 の仕様）:
+"   1 相手のページにある、自分へのリンク（自分の区切りを指すものを先に）
+"   2 リンクが指している区切り（印）  3 指している文  4 どれも無ければ先頭
+" 指している区切りがあるときは、その区切りの中にある自分へのリンクを 1 とする
+function! s:my_anchor(lines, lnum) abort
+  for l:j in range(a:lnum - 1, 0, -1)
+    if a:lines[l:j] ==# '---' | break | endif
+    let l:t = s:mark_text(a:lines[l:j])
+    if l:t !=# '' && !s:in_meta(a:lines, l:j) | return s:anchor(l:t) | endif
+  endfor
+  return ''
+endfunction
+
+" k 行目（0 から）が題・印のすぐ下の関係のかたまりなら、その題・印の行（0 から）。違えば -1
+function! s:rel_head(lines, k) abort
+  let l:i = a:k
+  while l:i >= 0 && a:lines[l:i] !~# '^\s*$'
+    if l:i < a:k && (a:lines[l:i] =~# '^###\s\+\S' || a:lines[l:i] =~# '^# ') | return l:i | endif
+    if a:lines[l:i] !~# s:meta_pat && a:lines[l:i] !~# '^\s*\[' | return -1 | endif
+    let l:i -= 1
+  endwhile
+  " 題・印の無い所の関係のかたまり（up: などで始まる）
+  return l:i + 1 < a:k && a:lines[l:i + 1] =~# s:meta_pat ? l:i + 1 : -1
+endfunction
+
+" 自分へのリンクの行。利用者が書いた所（本文）を先に、作られた関係の行（バックリンクなど）はあと
+function! s:find_back(me, sec, lo, hi) abort
+  let l:lines = s:lines()
+  let l:pats = (a:sec !=# '' ? ['(' . a:me . '.md#' . a:sec . ')'] : []) + ['(' . a:me . '.md)', '(' . a:me . '.md#']
+  for l:body in [1, 0]
+    for l:p in l:pats
+      for l:n in range(a:lo, a:hi)
+        if stridx(s:gl(l:n), l:p) >= 0 && (!l:body || s:rel_head(l:lines, l:n - 1) < 0)
+          return l:n
+        endif
+      endfor
+    endfor
+  endfor
+  return 0
+endfunction
+
+function! s:section_end(lnum) abort
+  let l:n = a:lnum + 1
+  while l:n <= line('$') && s:gl(l:n) !=# '---' && s:mark_text(s:gl(l:n)) ==# ''
+    let l:n += 1
+  endwhile
+  return l:n - 1
+endfunction
+
+" 見つけた行が印（題）のすぐ下の関係の行なら、その印（題）の行にする
+function! s:owner(n) abort
+  let l:h = s:rel_head(s:lines(), a:n - 1)
+  return l:h >= 0 ? l:h + 1 : a:n
+endfunction
+
+function! s:land(me, sec, anchor, name, target) abort
+  let l:top = s:yaml_len(s:lines()) + 1
+  if a:anchor !=# '' && s:goto_mark(a:anchor)
+    let l:at = s:find_back(a:me, a:sec, line('.'), s:section_end(line('.')))
+    if l:at | call cursor(s:owner(l:at), 1) | endif
+    return
+  endif
+  let l:at = a:me ==# '' ? 0 : s:find_back(a:me, a:sec, l:top, line('$'))
+  if l:at | let l:at = s:owner(l:at) | endif
+  if l:at
+    call cursor(l:at, 1)
+    normal! zz
+    return
+  endif
+  if a:name !=# '' && a:name !=# s:title(a:target) && s:goto_mark(a:name)
+    return
+  endif
+  call cursor(l:top, 1)
 endfunction
 
 " 最初の範囲: 今のノートが入っているグループ（無ければ親をたどる。見つからなければ index）
@@ -4069,21 +4149,16 @@ highlight default link TheNoteImage TheNoteLink
 highlight default TheNoteURL ctermfg=75 cterm=NONE guifg=#5fafff gui=NONE
 highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
 highlight default TheNoteMarkName ctermbg=235 guibg=#2e2626
-highlight default TheNoteSubBlock ctermfg=71 guifg=#4caf50
+" 区切り: --- 大区切り・- 小区切り（文字のまま。色だけ別。2026-12-14）
+highlight default TheNoteDivBig ctermfg=74 guifg=#5f9fcf
+highlight default TheNoteDivSmall ctermfg=71 guifg=#4caf50
+highlight default link TheNoteSubBlock TheNoteDivSmall
 
-" 「-」の行の右に緑の線（文字にはしない。表示だけ）
+" 前は「-」の右に緑の線を出していた（2026-12-14 の仕様で、飾りは付けない）
 function! the_note#sublines() abort
-  if !has('textprop') | return | endif
-  if empty(prop_type_get('TheNoteSubLine'))
-    call prop_type_add('TheNoteSubLine', {'highlight': 'TheNoteSubBlock'})
+  if has('textprop') && !empty(prop_type_get('TheNoteSubLine'))
+    call prop_remove({'type': 'TheNoteSubLine', 'all': 1})
   endif
-  call prop_remove({'type': 'TheNoteSubLine', 'all': 1})
-  let l:w = max([10, min([60, winwidth(0) - 10])])
-  for l:n in range(1, line('$'))
-    if getline(l:n) ==# '-'
-      call prop_add(l:n, 0, {'type': 'TheNoteSubLine', 'text': repeat('─', l:w), 'text_align': 'after'})
-    endif
-  endfor
 endfunction
 highlight default TheNoteBookmarkSign ctermfg=167 guifg=#dc6565
 highlight Conceal ctermfg=167 ctermbg=NONE guifg=#DC3838 guibg=NONE
@@ -4139,8 +4214,15 @@ function! the_note#syntax(...) abort
   syntax match TheNoteImage /!\[[^\]]*\](attachments\/[^)]*)\|<img\s[^>]*>/ containedin=ALL
   syntax match TheNoteFileTail /\](attachments\/[^)]*)/ contained conceal
   " ブロックの中の区切り（「-」だけの行）は緑の線
-  if hlexists('TheNoteSubBlock') | silent! syntax clear TheNoteSubBlock | endif
-  syntax match TheNoteSubBlock /^-$/
+  for l:g in ['TheNoteSubBlock', 'TheNoteDivBig', 'TheNoteDivSmall', 'TheNoteTagKey', 'TheNoteFromKey']
+    if hlexists(l:g) | silent! execute 'syntax clear' l:g | endif
+  endfor
+  syntax match TheNoteDivBig /^---$/
+  syntax match TheNoteDivSmall /^-$/
+  " tag: と from: の文字だけをアイコンに（リンク・表示名は隠さない）
+  let l:nerd = get(g:, 'the_note_nerd', 0)
+  execute 'syntax match TheNoteTagKey /^tag:\ze\%(\s\|$\)/ conceal cchar=' . (l:nerd ? "\uf02b" : '🏷')
+  execute 'syntax match TheNoteFromKey /^from:\ze\%(\s\|$\)/ conceal cchar=' . (l:nerd ? "\uf062" : '↑')
   call the_note#sublines()
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
@@ -4152,7 +4234,7 @@ function! the_note#syntax(...) abort
     endif
     syntax match TheNoteMarkName /^###\s\+m-[0-9a-z]\+.*$/ contains=TheNoteBook
     syntax match TheNoteBook /^###\s\+m-[0-9a-z]\+\*\=\s\=/ contained conceal
-    for [l:name, l:icon] in [['up', '🏷'], ['group', '📁'], ['parent', '⏫'], ['refparent', '⏫'], ['refgroup', '📁'], ['backlinks', '↖'], ['from', '↳'], ['context', '↳']]
+    for [l:name, l:icon] in [['up', '🏷'], ['group', '📁'], ['parent', '⏫'], ['refparent', '⏫'], ['refgroup', '📁'], ['backlinks', '↖'], ['context', '↳']]
       execute 'syntax match TheNoteRel_' . l:name . ' /^' . l:name . ':$/ conceal cchar=' . l:icon
     endfor
   endif
