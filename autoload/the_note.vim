@@ -1393,6 +1393,12 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gt <Cmd>call the_note#tag#open()<CR>
   xnoremap <buffer><silent> gt <Cmd>call the_note#tag#visual()<CR>
   nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
+  " gC: チェックボックスを付ける・外す（範囲選択なら、その行。グループのノートなら、チェック付きのグループ ⇔ 普通）
+  nnoremap <buffer><silent> gC <Cmd>call the_note#check#normal()<CR>
+  xnoremap <buffer><silent> gC <Cmd>call the_note#check#visual()<CR>
+  " Ctrl+K: ブロックの中の区切り（「-」だけの行。緑の線で出る）を入れて、その下で書く
+  nnoremap <buffer><silent> <C-k> :call the_note#subblock()<CR>
+  inoremap <buffer><silent> <C-k> <Cmd>call the_note#subblock()<CR>
   " gw / Ctrl+J: ノートの最後に --- を入れて書き始める（g- は廃止。g- は文字を小さく）。入力中 Ctrl+L: 押した行の下で分ける
   nnoremap <buffer><silent> gw :call the_note#divider_end()<CR>
   nnoremap <buffer><silent> <C-j> :call the_note#divider_end()<CR>
@@ -1424,6 +1430,7 @@ function! the_note#setup() abort
     autocmd InsertLeave,BufLeave,WinLeave,FocusLost <buffer> nested call s:autosave()
     autocmd BufUnload <buffer> call s:cancel_autosave(str2nr(expand('<abuf>')))
     autocmd FocusGained,BufEnter,CursorHold <buffer> silent! checktime
+    autocmd TextChanged,InsertLeave <buffer> silent! call the_note#sublines()
     autocmd FileChangedShell <buffer> call s:shell_changed(str2nr(expand('<abuf>')))
     autocmd FileChangedShellPost <buffer> call s:buf_internal(str2nr(expand('<abuf>')))
     autocmd FileChangedShellPost,BufEnter <buffer> if str2nr(expand('<abuf>')) == bufnr('%') | call s:hide_yaml() | call s:up_labels() | call s:fold_quiet() | endif
@@ -1466,7 +1473,8 @@ function! the_note#help() abort
         \ ['ブロック・分類', [['---', '話が変わったら入れる（ブロックの区切り）'], ['gw / Ctrl+J（入力中も）', 'ノートの最後に --- を入れて書き始める'], ['Ctrl+L', '押した行の下で分ける（空行・---・空行を入れて、その下で書く。入力中も）'], ['ga', 'カーソルの上の一番近い印（無ければブロックの名前）を付ける・変える'], ['go', 'ブロックの表示・絞り込み・選択'], ['gt', '選択した文章にタグを付ける'], ['r', 'グループ内の go で参照先を登録する'], ['C', 'グループ内の go で Markdown のチェック欄を作る・外す'], ['Space', '通常画面で Markdown のチェックを切り替える'], ['a', 'グループ内の go でグループを編集する'], ['gu', '上（from:/up: の親。日記・グループ）へ移動。複数ならポップで選ぶ（数字・↑↓・Enter）'], ['gx', '続く空行を1つに詰める（押したときだけ）']]],
         \ ['ノート・リンク', [['gn', '子ノートを作ってリンクにする（選択中は、その文字をリンクに。印の行なら印の子）'], ['gr', '題を変える（今の題を残して直す。空から打つなら Ctrl+U）'], ['gl', 'ブロックへのリンクを入れる（名前が無ければ聞く。そのまま Enter で最初の文が名前。選択中は、その文字をリンクに）'], ['一覧で', 'Enter 決める ／ → ブロックの中へ（Enter・r その行に印 ／ s 分ける） ／ b・BS 戻る ／ r 名前・印 ／ 1〜4 すべて・印・ブロック・ライン ／ o 個別ノートの中も ／ t 続けて ⇔ 1回で ／ q・Ctrl+Q 閉じる ／ ? ほかのキー']]],
         \ ['編集・表示', [['Ctrl+T', '時刻を入力'], ['Ctrl+D (挿入)', '日付を入力'], ['Ctrl+V', '貼り付け（入力中も。画像は attachments/ に保存して <img>）'], ['gp / gP', 'クリップボードから貼り付け（画像なら attachments/ に保存して <img>（幅 50%）。ブラウザの画像の URL だけなら落としてくる）'], ['gp (選択中)', '選択を、コピーしておいたリンクにする'], ['ファイルのパス', 'パスだけの行は、保存でファイルを attachments/ に取り込んでリンクにする（gp でコピーしたファイルも可）'], ['gP', '親子パネルを切替'], ['gy', 'YAML 表示切替'], ['gm', '指定のアプリで開く（:TheNoteOpenApp で決める）'], ['\+ / \- / \=', '文字サイズ調整']]],
-        \ ['AI・設定', [['gC', 'AI 接続'], [':TheNoteManual', 'AI向けマニュアル'], [':TheNoteVault', 'vault の切替'], ['gh', 'この画面']]]
+        \ ['チェック・区切り', [['gC', 'チェックボックスを付ける・外す（範囲選択でその行。グループのノートならチェック付きのグループ ⇔ 普通。チェック済みがあれば yes で外す）'], ['Ctrl+K', 'ブロックの中の区切り（「-」の行・緑の線）を入れる（入力中も）']]],
+        \ ['AI・設定', [['gh', 'ホーム（AI 接続・AI に許すこと・マニュアル・言語・vault・この画面）'], [':TheNoteManual', 'AI向けマニュアルを開く'], [':TheNoteVault', 'vault の切替']]]
         \ ]
   let l:out = []
   for [l:section, l:rows] in l:sections
@@ -3056,6 +3064,18 @@ function! the_note#divider() abort
   " ノーマルモードならノーマルのまま、入力中なら入力のまま
 endfunction
 
+" Ctrl+K: ブロックの中の区切り（「-」だけの行）。押した行の下に 空行・-・空行 を入れて、その下で書く
+" （Markdown では、すぐ上が文だと「-」が見出しの下線になるので、空行を挟む）
+function! the_note#subblock() abort
+  let l:n = line('.')
+  let l:new = (getline(l:n) =~# '^\s*$' ? [] : ['']) + ['-']
+  if l:n == line('$') || getline(l:n + 1) !~# '^\s*$'
+    call add(l:new, '')
+  endif
+  call append(l:n, l:new)
+  call cursor(l:n + len(l:new) + (l:new[-1] ==# '-' ? 1 : 0), 1)
+endfunction
+
 " g-: ノートの最後（本文の終わり。down: の前）に --- を入れて、その下で書き始める
 function! the_note#divider_end() abort
   let l:lines = s:lines()
@@ -4046,6 +4066,22 @@ highlight default link TheNoteImage TheNoteLink
 highlight default TheNoteURL ctermfg=75 cterm=NONE guifg=#5fafff gui=NONE
 highlight default TheNoteMark ctermfg=214 cterm=bold guifg=#ffaf00 gui=bold
 highlight default TheNoteMarkName ctermbg=235 guibg=#2e2626
+highlight default TheNoteSubBlock ctermfg=71 guifg=#4caf50
+
+" 「-」の行の右に緑の線（文字にはしない。表示だけ）
+function! the_note#sublines() abort
+  if !has('textprop') | return | endif
+  if empty(prop_type_get('TheNoteSubLine'))
+    call prop_type_add('TheNoteSubLine', {'highlight': 'TheNoteSubBlock'})
+  endif
+  call prop_remove({'type': 'TheNoteSubLine', 'all': 1})
+  let l:w = max([10, min([60, winwidth(0) - 10])])
+  for l:n in range(1, line('$'))
+    if getline(l:n) ==# '-'
+      call prop_add(l:n, 0, {'type': 'TheNoteSubLine', 'text': repeat('─', l:w), 'text_align': 'after'})
+    endif
+  endfor
+endfunction
 highlight Conceal ctermfg=167 ctermbg=NONE guifg=#DC3838 guibg=NONE
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
@@ -4063,6 +4099,10 @@ function! the_note#syntax(...) abort
   syntax match TheNoteFile /!\@<!\[[^\]]*\](attachments\/[^)]*)/ contains=TheNoteLinkOpen,TheNoteFileTail containedin=ALL
   syntax match TheNoteImage /!\[[^\]]*\](attachments\/[^)]*)\|<img\s[^>]*>/ containedin=ALL
   syntax match TheNoteFileTail /\](attachments\/[^)]*)/ contained conceal
+  " ブロックの中の区切り（「-」だけの行）は緑の線
+  if hlexists('TheNoteSubBlock') | silent! syntax clear TheNoteSubBlock | endif
+  syntax match TheNoteSubBlock /^-$/
+  call the_note#sublines()
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
   if s:fmt2()

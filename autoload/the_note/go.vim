@@ -19,8 +19,6 @@ let s:keys = [
       \ ['u', '戻す', ':call <SID>undo()<CR>', ''],
       \ ['<Esc>', '', ':call <SID>clear()<CR>', ''],
       \ ['m', '未分類/全部', ':call <SID>set_order(''unc'')<CR>', 'n'],
-      \ ['o', 'スレッド順', ':call <SID>set_order(''thread'')<CR>', ''],
-      \ ['s', '類似', ':call <SID>set_order(''sim'')<CR>', ''],
       \ ['r', '参照先', '<Cmd>call the_note#tag#reference()<CR>', 'g'],
       \ ['c', 'チェック', '<Cmd>call <SID>check()<CR>', 'g'],
       \ ['C', 'チェック欄', '<Cmd>call <SID>task_mode()<CR>', 'g'],
@@ -850,6 +848,11 @@ function! s:run_check(group, key) abort
     let l:out = trim(system(l:cmd . ' yes'))
   endif
   return l:out ==# 'ok'
+endfunction
+
+" gC（グループの上）からも使う
+function! the_note#go#run_check(group, key) abort
+  return s:run_check(a:group, a:key)
 endfunction
 
 function! s:check() abort

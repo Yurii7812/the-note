@@ -189,6 +189,23 @@ def run():
         write('20000101000077', '# AI向けマニュアル\n\nルール1\n')
         assert call('status', 'A'), 'マニュアルが変わったのに通った'
         assert not call('read_manual', 'A') and not call('status', 'A')
+        # AI に許すこと（gh のホーム。はじめは「書くまで」: 分類・印は断る）
+        def call2(name, args):
+            r = m.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}}, 'A')
+            return r['result']
+        r = call2('add_parents', {'id': child, 'parents': [middle]})
+        assert r.get('isError') and '許されていません' in r['content'][0]['text'], r
+        assert not call2('append_text', {'id': day, 'text': 'ok', 'explicit_user_request': True}).get('isError')
+        (p / '.the-note').mkdir(exist_ok=True)
+        (p / '.the-note' / 'settings.json').write_text('{"ai": "read"}', encoding='utf-8')
+        assert call2('append_text', {'id': day, 'text': 'ng', 'explicit_user_request': True}).get('isError')
+        assert not call2('status', {}).get('isError')
+        # マニュアルを選ぶ
+        write('20000101000078', '# 別の決まり\n\nルール2\n')
+        (p / '.the-note' / 'settings.json').write_text('{"ai": "all", "manual": "20000101000078"}', encoding='utf-8')
+        t = call2('read_manual', {})['content'][0]['text']
+        assert 'ルール2' in t and 'ルール1' not in t and 'すべて' in t, t
+        r = call2('add_parents', {'id': child, 'parents': [middle]}); assert '許されていません' not in r['content'][0]['text'], r
     print('mcp: ok')
 
 

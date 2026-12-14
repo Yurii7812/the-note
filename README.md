@@ -127,7 +127,9 @@ note:
 | `gp` / `gP` | PC のクリップボードを貼る（下・上） |
 | `Ctrl+T` | 今の時刻（`14:05 `）を入れる |
 | `Ctrl+D`（インサート） | 今日の日付（`2026-12-10`）を入れる |
-| `gC` | AI につなぐ画面（つなぐ/切る・外からも・URL のコピー・Claude Code に足すコマンド・ngrok の設定）。`:TheNoteAi` でも |
+| `gh` | ホーム: 操作ガイド・AI 接続・AI に許すこと（読むだけ／書くまで（はじめ）／すべて）・AI向けマニュアルを選ぶ・言語（今は日本語だけ）・vault |
+| `gC` | チェックボックスを付ける・外す。範囲選択ならその行、グループのノートならチェック付きのグループ ⇔ 普通。チェック済みがあると yes と打たないと外さない |
+| `Ctrl+K` | ブロックの中の区切り（「-」だけの行。緑の線で出る）を入れる。入力中も |
 | `g+` / `g-` / `g=` | 文字を大きく・小さく・最初（13）に戻す（保存する） |
 | `j` / `k` / `↑` / `↓` | 折り返した行の中も1画面行ずつ動く（挿入モードの `↑` `↓` も。日本語入力は切れない） |
 | `:TheNoteManual` | 独立したAI向けマニュアルを開く |
@@ -235,7 +237,7 @@ the-note（`the-note` コマンドで起動した Vim）が動いている間だ
 
 - このPC: `http://127.0.0.1:47733/mcp/<鍵>`　外: `https://<ngrok のドメイン>/mcp/<鍵>`
 - 設定は `~/.config/the-note/mcp.json`（`token`・`port`・`ngrok.authtoken`・`ngrok.domain`。600）。ngrok の本体は `~/.local/share/the-note/bin/ngrok`。
-- `gC`（`:TheNoteAi`）で AI につなぐ画面。`:TheNoteMcp` で動いているかと URL を出す。設定の `outside: false` で外（ngrok）につながない。`:TheNoteMcpStart` / `:TheNoteMcpStop`。
+- `gh` → 2（`:TheNoteAi`）で AI につなぐ画面。AI に許すことは `gh` → 3。「書くまで」では AI のノートと追記だけで、分類・所属・印・改名・解体・本文の書き換えの道具は断られる（道具は見えるまま）。設定は vault の `.the-note/settings.json`。`:TheNoteMcp` で動いているかと URL を出す。設定の `outside: false` で外（ngrok）につながない。`:TheNoteMcpStart` / `:TheNoteMcpStop`。
 - マニュアルの強制読み込み: `read_manual` を読んでいない接続、またはマニュアルが更新されたあとの接続では、`read_manual` 以外の道具は断られる（版の指紋で判定。接続はセッション ID、無ければ相手のアドレス＋User-Agent で見分ける。サーバーの再起動でも読み直しになる）。
 - 道具: read_manual / status / list_notes / read_note / search / add_mark（印 `### 文` を1行差し込む）/ add_mark_to_group / create_note（利用者のノートの下に作るときは `mark_before` で印 `### [題](ID.md)` にして結ぶ。本文リンクと `down:` の重複は作らない）/ add_parents / add_related / edit_ai_note / delete_ai_note / mark_done。利用者のノートは書き換えも削除もできない（印の文の1行・親・「関連 AI:」の1行を足すことと、処理済みの記録だけ）。属するノートの印はグループに載せない（載せようとすると断る）。
 

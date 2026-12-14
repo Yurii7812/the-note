@@ -1291,6 +1291,35 @@ call the_note#go#open()
 call Ok(the_note#keys#text() =~# '^GO | ' && the_note#keys#text() =~# 'Space ブロック' && the_note#keys#text() =~# '? ヘルプ$' && the_note#keys#text() !~# '折りたたみ' && empty(maparg('z', 'n')) && empty(maparg('<Right>', 'n')), '下の行: go の状態とキー（折りたたみは無い）: ' . the_note#keys#text())
 call the_note#go#open()
 call Ok(the_note#keys#text() =~# 'gj 日記', '下の行: go を抜けると通常のキー')
+call the_note#go#open()
+call Ok(empty(maparg('o', 'n')) && empty(maparg('s', 'n')) && !empty(maparg('m', 'n')), 'go: 並び替えの o・s は無い（m は残す）')
+call the_note#go#open()
+" gC: チェックボックス
+%bwipeout!
+call writefile(['# チェックの試験', '', 'やること1', '- やること2', '', '### 印'], g:the_note_dir . '/20010114000000.md')
+execute 'edit ' . fnameescape(g:the_note_dir . '/20010114000000.md')
+call the_note#setup()
+call the_note#check#range(1, line('$'))
+call Ok(getline(3) ==# '- [ ] やること1' && getline(4) ==# '- [ ] やること2' && getline(1) ==# '# チェックの試験' && getline(6) ==# '### 印', 'gC 範囲: 文の行だけチェックボックスに: ' . string(getline(1, '$')))
+call setline(3, '- [x] やること1')
+let g:the_note_yes_answer = ''
+call the_note#check#range(3, 4)
+call Ok(getline(3) ==# '- [x] やること1', 'gC: チェック済みは yes でないと外さない')
+let g:the_note_yes_answer = 'yes'
+call the_note#check#range(3, 4)
+call Ok(getline(3) ==# 'やること1' && getline(4) ==# 'やること2', 'gC: yes で外す: ' . string(getline(3, 4)))
+unlet g:the_note_yes_answer
+call Ok(maparg('gC', 'n') =~# 'check#normal' && maparg('gC', 'x') =~# 'check#visual', 'gC の割り当て')
+" Ctrl+K: ブロックの中の区切り
+call cursor(3, 1)
+call the_note#subblock()
+call Ok(getline(4, 6) == ['', '-', ''] && line('.') == 6, 'Ctrl+K: 空行・-・空行: ' . string(getline(1, '$')))
+call Ok(len(prop_list(5, {'types': ['TheNoteSubLine']})) == 1 || (the_note#sublines() is 0 && len(prop_list(5, {'types': ['TheNoteSubLine']})) == 1), '「-」の行に緑の線')
+" gh: ホーム。AI に許すことは 書くまで → すべて → 読むだけ
+call Ok(the_note#home#settings().ai ==# 'write', 'AI に許すこと: はじめは書くまで')
+call the_note#home#cycle_ai()
+call Ok(json_decode(join(readfile(g:the_note_dir . '/.the-note/settings.json'), '')).ai ==# 'all', 'AI に許すこと: 設定に保存')
+call Ok(maparg('gh', 'n') =~# 'home#open', 'gh はホーム')
 
 if empty(g:fail)
   call writefile(['ok'], $NOTES . '/../result')

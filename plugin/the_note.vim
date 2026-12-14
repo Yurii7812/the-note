@@ -25,8 +25,8 @@ augroup END
 command! TheNoteManual call the_note#manual()
 nnoremap <silent> gj :call the_note#journal()<CR>
 nnoremap <silent> gi :TheNoteIndex<CR>
-nnoremap <silent> gh :call the_note#help()<CR>
-nnoremap <silent> gC :TheNoteAi<CR>
+" gh: ホーム（設定・AI・ヘルプ）。gC はノートの中でチェックボックス（AI 接続は gh から）
+nnoremap <silent> gh :call the_note#home#open()<CR>
 nnoremap <silent> g+ :call the_note#size#font('+1')<CR>
 nnoremap <silent> g- :call the_note#size#font('-1')<CR>
 nnoremap <silent> g= :call the_note#size#font('reset')<CR>

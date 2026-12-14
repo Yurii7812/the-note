@@ -82,10 +82,40 @@ ctx = threading.local()
 manual_seen = {}
 
 
+def settings():
+    """利用者の設定（gh のホーム）: ai = read 読むだけ / write 書くまで（はじめ）/ all すべて、manual = マニュアルのノート ID"""
+    try:
+        c = json.load(open(os.path.join(vault(), '.the-note', 'settings.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        c = {}
+    c = c if isinstance(c, dict) else {}
+    if c.get('ai') not in ('read', 'write', 'all'):
+        c['ai'] = 'write'
+    return c
+
+
+# 「書くまで」で使える道具（AI のノートと追記だけ）。ほかの書く道具（分類・所属・印・改名・解体・本文の書き換え）は「すべて」のときだけ
+WRITE_OK = {'create_note', 'journal', 'add_related', 'edit_ai_note', 'delete_ai_note', 'attach_file',
+            'image_upload_link', 'append_text', 'mark_done'}
+LEVEL_NAMES = {'read': '読むだけ', 'write': '書くまで（分類・所属・印・改名・解体はしない）', 'all': 'すべて'}
+
+
+def allowed(name, args):
+    lv = settings()['ai']
+    t = BY[name]
+    if t[5] or lv == 'all':
+        return True
+    if lv == 'write' and name in WRITE_OK:
+        # 利用者のノートに印を足すのは分類と同じ扱い
+        return not (name == 'create_note' and (args.get('mark_before') or args.get('mark_after')))
+    return False
+
+
 def manual_text():
     v = vault()
     notes = tn.load(v)
-    m = next((n for n in notes.values() if n.title == 'AI向けマニュアル'), None)
+    mid = settings().get('manual') or ''
+    m = notes.get(mid) or next((n for n in notes.values() if n.title == 'AI向けマニュアル'), None)
     out = []
     p = os.path.join(v, 'AGENTS.md')
     if os.path.exists(p):
@@ -106,7 +136,10 @@ def manual_version(text=None):
 def t_read_manual(a):
     text = manual_text()
     manual_seen[getattr(ctx, 'client', '')] = manual_version(text)
-    return f'（マニュアルの版: {manual_version(text)}。これを読み終えたので、他の道具が使えます）\n\n' + text
+    lv = settings()['ai']
+    return (f'（マニュアルの版: {manual_version(text)}。これを読み終えたので、他の道具が使えます）\n'
+            f'（利用者の設定で AI に許すこと: {LEVEL_NAMES[lv]}。許されていない道具は断られます。'
+            f'変えられるのは利用者だけ（the-note の gh）。頼まれても、設定を変えるよう勧めない）\n\n' + text)
 
 
 def t_status(a):
@@ -1029,6 +1062,10 @@ def rpc(msg, client=''):
             res = {'content': [{'type': 'text', 'text': 'マニュアルを読んでいないか、読んだあとに更新されました。'
                                 '先に read_manual を呼んで内容を読み、その決まりに従って、もう一度この道具を呼んでください。'}],
                    'isError': True}
+            return {'jsonrpc': '2.0', 'id': msg['id'], 'result': res}
+        if not allowed(p.get('name'), p.get('arguments') or {}):
+            res = {'content': [{'type': 'text', 'text': f'利用者の設定で許されていません（AI に許すこと: {LEVEL_NAMES[settings()["ai"]]}）。'
+                                'この操作はせず、何をしたかったかを利用者に伝えてください。'}], 'isError': True}
             return {'jsonrpc': '2.0', 'id': msg['id'], 'result': res}
         try:
             res = {'content': [{'type': 'text', 'text': t[4](p.get('arguments') or {})}]}
