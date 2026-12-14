@@ -236,7 +236,7 @@ def _title_tags(lines, i, out, paths):
         if t.get('gid'):
             got.append(f"[{t['label']}]({t['gid']}.md)")
         else:
-            gid = resolve_path(t['path'], (paths or {}).get('rev', {}))
+            gid = 'index' if t['path'] == 'index' else resolve_path(t['path'], (paths or {}).get('rev', {}))
             if not gid:
                 break
             got.append(f"[{t['path'].rsplit('/', 1)[-1]}]({gid}.md)")
@@ -266,15 +266,36 @@ def to_internal(lines, paths=None):
         if not title_done and l.startswith('# '):
             title_done = True
             out.append(l)
-            if paths is not None and not group:
+            if paths is not None:
                 i = _title_tags(lines, i + 1, out, paths)
-                k = len(out)
-                i = _icon_block(lines, i, out)
-                if out[k:k + 1] == ['up:'] and 'up:' in out[:k]:
-                    # tag: と 🏷️ が両方あれば一つの up: に
-                    del out[k]
             else:
-                i = _icon_block(lines, i + 1, out)
+                i += 1
+            k = len(out)
+            i = _icon_block(lines, i, out)
+            if out[k:k + 1] == ['up:'] and 'up:' in out[:k]:
+                # tag: と 🏷️ が両方あれば一つの up: に
+                del out[k]
+            if group and k == len(out):
+                # 見出しの形（backlinks: と リンクの行）のまま書かれたかたまりは、そのまま
+                while i < len(lines) and lines[i].strip() and (re.match(r'^\w+:\s*$', lines[i]) or LINK.fullmatch(lines[i].strip())):
+                    out.append(lines[i])
+                    i += 1
+            if group and i + 1 < len(lines) and not lines[i].strip() \
+                    and (TAG_LINE.match(lines[i + 1]) or lines[i + 1].startswith('🏷')):
+                # 古いグループ: 関係の行と 🏷️（親）の間に空行がある → 一つにまとめる
+                extra = []
+                j = _title_tags(lines, i + 1, extra, paths) if paths is not None else i + 1
+                j = _icon_block(lines, j, extra)
+                links = [x for x in extra if x != 'up:']
+                if links and extra.count('up:') and all(x == 'up:' or LINK.search(x) for x in extra):
+                    if 'up:' in out[k - 1:] or 'up:' in out[:k]:
+                        at = out.index('up:') + 1
+                        while at < len(out) and LINK.search(out[at]):
+                            at += 1
+                        out[at:at] = links
+                    else:
+                        out[k:k] = ['up:'] + links
+                    i = j
             continue
         m = ANCHOR_RE.match(l)
         if m:
@@ -333,7 +354,7 @@ def _flush_title(block, paths):
             continue
         if cur == 'up':
             for x in LINK.finditer(l):
-                p = paths.get('fwd', {}).get(x.group(2))
+                p = 'index' if x.group(2) == 'index' else paths.get('fwd', {}).get(x.group(2))
                 up.append(tag_text(p) if p else f'tag: {x.group(0)}')
         else:
             rest.append(l)
@@ -360,7 +381,7 @@ def to_file(lines, paths=None):
             title_done = True
             out.append(l)
             j = _meta_block(lines, i + 1, HEAD_G if group else HEAD)
-            if paths is not None and not group:
+            if paths is not None:
                 out.extend(_hard_breaks(_flush_title(lines[i + 1:j], paths)))
             else:
                 out.extend(_hard_breaks(_flush_meta(lines[i + 1:j])))
@@ -418,13 +439,40 @@ def file_paths(v):
     hit = _PATHS_CACHE.get(v)
     if hit and hit[0] == key:
         return hit[1]
-    notes = {}
+    raws = {}
     for f in names:
         with open(os.path.join(v, f), encoding='utf-8') as fh:
             raw = fh.read().split('\n')
         if f == 'index.md' or is_group_lines(raw):
-            notes[f[:-3]] = Note(os.path.join(v, f), to_internal(raw))
-    fwd = group_paths(notes)
+            raws[f[:-3]] = raw
+    # グループの題の下の「tag: 親のパス」は、パスが分かってから読む（2回: 1回目は最後の名前が一つだけのものを）
+    titles = {}
+    for i, raw in raws.items():
+        t = next((l[2:].strip() for l in raw if l.startswith('# ')), '')
+        titles.setdefault(t, []).append(i)
+    rev = {'index': 'index'}
+    fwd = {}
+    for _ in range(3):
+        notes = {}
+        for i, raw in raws.items():
+            lines = list(raw)
+            for k, l in enumerate(lines):
+                m = TAG_LINE.match(l)
+                if not m or LINK.search(l):
+                    continue
+                path = parse_tag(m.group(1))['path']
+                gid = rev.get(path)
+                if not gid:
+                    c = titles.get(path.rsplit('/', 1)[-1], [])
+                    gid = c[0] if len(c) == 1 else None
+                if gid:
+                    lines[k] = f'tag: [{path.rsplit("/", 1)[-1]}]({gid}.md)'
+            notes[i] = Note(os.path.join(v, i + '.md'), to_internal(lines))
+        new = group_paths(notes)
+        if new == fwd:
+            break
+        fwd = new
+        rev = {'index': 'index', **{p: i for i, p in fwd.items()}}
     res = {'fwd': fwd, 'rev': {p: i for i, p in fwd.items()}}
     _PATHS_CACHE[v] = (key, res)
     return res
