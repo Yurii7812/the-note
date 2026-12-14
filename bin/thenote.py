@@ -185,9 +185,9 @@ ICONS = [('refparent', '⏫🔗'), ('refgroup', '📁🔗'), ('parent', '⏫'), 
          ('up', '🏷️'), ('backlinks', '↖'), ('from', '↳'), ('context', '↳')]
 ICON_OF = {k: v for k, v in ICONS if k != 'context'}
 ICON_OF['context'] = '↳'
-_ICON_RE = re.compile(r'^(⏫🔗|📁🔗|⏫|📁|🏷\ufe0f?|↖|↳)[ \t]+(.*?)\s*$')
+_ICON_RE = re.compile(r'^(⏫🔗|📁🔗|⏫|📁|🏷\ufe0f?|tag:|↖|↳)[ \t]+(.*?)\s*$')
 _NAME_OF = {'⏫🔗': 'refparent', '📁🔗': 'refgroup', '⏫': 'parent', '📁': 'group', '🏷️': 'up', '🏷': 'up',
-            '↖': 'backlinks', '↳': 'from'}
+            'tag:': 'up', '↖': 'backlinks', '↳': 'from'}
 ANCHOR_RE = re.compile(r'^<a id="(m-[0-9a-z]+)"( data-name="manual")?></a>\s*$')
 BOOK_RE = re.compile(r'^🔖(?:[ \t]+(.*?))?\s*$')
 MARK_ID = re.compile(r'^m-[0-9a-z]+$')
@@ -225,13 +225,36 @@ def _icon_block(lines, i, out):
     return i
 
 
-def to_internal(lines):
-    """ファイルの行 → 中の形"""
+def _title_tags(lines, i, out, paths):
+    """形式 3: 題のすぐ下の tag: パス（ノート全体の所属）→ up: [G](g.md)。次の行の番号"""
+    got = []
+    while i < len(lines):
+        m = TAG_LINE.match(lines[i])
+        if not m:
+            break
+        t = parse_tag(m.group(1))
+        if t.get('gid'):
+            got.append(f"[{t['label']}]({t['gid']}.md)")
+        else:
+            gid = resolve_path(t['path'], (paths or {}).get('rev', {}))
+            if not gid:
+                break
+            got.append(f"[{t['path'].rsplit('/', 1)[-1]}]({gid}.md)")
+        i += 1
+    if got:
+        out.append('up:')
+        out.extend(got)
+    return i
+
+
+def to_internal(lines, paths=None):
+    """ファイルの行 → 中の形（paths があれば形式 3: 題の下の tag: パス も読む）"""
     out, i, code = [], 0, False
     y = yaml_len(lines)
     out.extend(lines[:y])
     i = y
     title_done = False
+    group = is_group_lines(lines)
     while i < len(lines):
         l = lines[i]
         if l.lstrip().startswith('```'):
@@ -243,7 +266,15 @@ def to_internal(lines):
         if not title_done and l.startswith('# '):
             title_done = True
             out.append(l)
-            i = _icon_block(lines, i + 1, out)
+            if paths is not None and not group:
+                i = _title_tags(lines, i + 1, out, paths)
+                k = len(out)
+                i = _icon_block(lines, i, out)
+                if out[k:k + 1] == ['up:'] and 'up:' in out[:k]:
+                    # tag: と 🏷️ が両方あれば一つの up: に
+                    del out[k]
+            else:
+                i = _icon_block(lines, i + 1, out)
             continue
         m = ANCHOR_RE.match(l)
         if m:
@@ -290,8 +321,27 @@ def _hard_breaks(block):
     return [l + '  ' for l in block[:-1]] + block[-1:]
 
 
-def to_file(lines):
-    """中の形 → ファイルの行"""
+def _flush_title(block, paths):
+    """形式 3: 題の下の up: の行は tag: パス に（パスが無いグループは tag: [G](g.md)）。ほかはアイコン"""
+    up, rest, cur = [], [], None
+    for l in block:
+        m = re.match(r'^(\w+):\s*$', l)
+        if m:
+            cur = m.group(1)
+            if cur != 'up':
+                rest.append(l)
+            continue
+        if cur == 'up':
+            for x in LINK.finditer(l):
+                p = paths.get('fwd', {}).get(x.group(2))
+                up.append(tag_text(p) if p else f'tag: {x.group(0)}')
+        else:
+            rest.append(l)
+    return up + _flush_meta(rest)
+
+
+def to_file(lines, paths=None):
+    """中の形 → ファイルの行（paths があれば形式 3）"""
     out, i, code = [], 0, False
     y = yaml_len(lines)
     out.extend(lines[:y])
@@ -310,7 +360,10 @@ def to_file(lines):
             title_done = True
             out.append(l)
             j = _meta_block(lines, i + 1, HEAD_G if group else HEAD)
-            out.extend(_hard_breaks(_flush_meta(lines[i + 1:j])))
+            if paths is not None and not group:
+                out.extend(_hard_breaks(_flush_title(lines[i + 1:j], paths)))
+            else:
+                out.extend(_hard_breaks(_flush_meta(lines[i + 1:j])))
             i = j
             continue
         m = MARK.match(l)
@@ -352,11 +405,39 @@ def rename_mark_line(line, name):
     return '### ' + k.group(1) + '* ' + name if k else '### ' + name
 
 
+_PATHS_CACHE = {}
+
+
+def file_paths(v):
+    """形式 3 の読み書き用: {'fwd': グループ ID → パス, 'rev': パス → ID}（ファイルの更新時刻で覚える）"""
+    try:
+        names = sorted(f for f in os.listdir(v) if re.fullmatch(r'(\d{14}|index)\.md', f))
+        key = tuple((f, os.stat(os.path.join(v, f)).st_mtime_ns) for f in names)
+    except OSError:
+        return {'fwd': {}, 'rev': {}}
+    hit = _PATHS_CACHE.get(v)
+    if hit and hit[0] == key:
+        return hit[1]
+    notes = {}
+    for f in names:
+        with open(os.path.join(v, f), encoding='utf-8') as fh:
+            raw = fh.read().split('\n')
+        if f == 'index.md' or is_group_lines(raw):
+            notes[f[:-3]] = Note(os.path.join(v, f), to_internal(raw))
+    fwd = group_paths(notes)
+    res = {'fwd': fwd, 'rev': {p: i for i, p in fwd.items()}}
+    _PATHS_CACHE[v] = (key, res)
+    return res
+
+
 def read_note(path, fmt=None):
     with open(path, encoding='utf-8') as f:
         lines = f.read().split('\n')
+    v = os.path.dirname(path)
     if fmt is None:
-        fmt = vault_format(os.path.dirname(path))
+        fmt = vault_format(v)
+    if fmt >= 3:
+        return to_internal(lines, file_paths(v))
     return to_internal(lines) if fmt >= 2 else lines
 
 
@@ -377,10 +458,10 @@ def vault():
 
 
 class Note:
-    def __init__(self, path):
+    def __init__(self, path, lines=None):
         self.path = path
         self.id = os.path.basename(path)[:-3]
-        self.lines = read_note(path)
+        self.lines = read_note(path) if lines is None else lines
         self.yaml = {}
         self.ylen = 0
         if self.lines and self.lines[0] == '---':
@@ -488,6 +569,530 @@ def status(notes):
 
 
 
+# ---------------------------------------------------------------- ブロック（2026-12-14・形式 3）
+# 単独行の --- は大ブロック、単独行の - は小ブロックの区切り。区切りのすぐ下に
+#   <a id="b-…"></a>（ID。リンクされた・分類不要のブロックだけ）/ tag: パス(タイトル) / from: [名前](….md#…)
+# を書く。Vim・gs・MCP はみなこの parse_blocks を使う（基準を一つにする）。
+
+BID_RE = re.compile(r'^<a id="([bm]-[0-9a-z]+)"(?: data-name="manual")?></a>\s*$')
+TAG_LINE = re.compile(r'^tag:[ \t]+(\S.*?)\s*$')
+FROM_LINE = re.compile(r'^from:[ \t]+(\S.*?)\s*$')
+TITLE_MAX = 40
+
+
+def parse_tag(text):
+    """'PKM/紙(タイトル)' → {'path': 'PKM/紙', 'title': 'タイトル'}（タイトル無しは ''）。
+    古い形 '[G](g.md)' は {'path': '', 'gid': g, 'label': G}"""
+    m = LINK.fullmatch(text.strip())
+    if m:
+        return {'path': '', 'title': '', 'gid': m.group(2), 'label': m.group(1)}
+    t = text.strip()
+    k = t.find('(')
+    if k > 0 and t.endswith(')'):
+        return {'path': t[:k].strip(), 'title': t[k + 1:-1].strip()}
+    return {'path': t, 'title': ''}
+
+
+def tag_text(path, title=''):
+    return f'tag: {path}({title})' if title else f'tag: {path}'
+
+
+def is_div(line):
+    return line == '---' or line == '-'
+
+
+def _meta_run(lines, i, end):
+    """i から続く ID・tag・from の行の終わり（次の行）"""
+    while i < end and (BID_RE.match(lines[i]) or TAG_LINE.match(lines[i]) or FROM_LINE.match(lines[i])):
+        i += 1
+    return i
+
+
+def parse_blocks(lines):
+    """ブロックの一覧。各ブロック:
+    kind: 'head'（題から最初の区切りまで）/ 'big' / 'small'、start: 区切りの行（head は本文の最初の行）、
+    end: 最後の行の次、meta: (始め, 終わり)、id、tags: [{path,title,line}]、froms: [{text,line}]、
+    own: 直下の本文の行番号（子の小ブロックを除く）、parent: 親のブロックの番号（無ければ -1）"""
+    y = yaml_len(lines)
+    divs, code = [], False
+    for k in range(y, len(lines)):
+        l = lines[k]
+        if l.lstrip().startswith('```'):
+            code = not code
+            continue
+        if not code and is_div(l):
+            divs.append(k)
+    out = []
+    head = {'kind': 'head', 'start': y, 'parent': -1}
+    out.append(head)
+    for k in divs:
+        out.append({'kind': 'big' if lines[k] == '---' else 'small', 'start': k})
+    big = 0
+    for n, b in enumerate(out):
+        if b['kind'] == 'big':
+            big = n
+        elif b['kind'] == 'small':
+            b['parent'] = big
+        else:
+            b['parent'] = -1
+        if b['kind'] == 'big':
+            b['parent'] = -1
+    for n, b in enumerate(out):
+        # 終わり: 大・題は次の ---（無ければ最後）。小は次の区切り
+        nxt = len(lines)
+        for m in out[n + 1:]:
+            if b['kind'] == 'small' or m['kind'] == 'big':
+                nxt = m['start']
+                break
+        b['end'] = nxt
+        first_child = next((m['start'] for m in out[n + 1:] if m['start'] < nxt), nxt)
+        if b['kind'] == 'head':
+            i = y
+            while i < first_child and not lines[i].strip():
+                i += 1
+            if i < first_child and lines[i].startswith('# '):
+                i += 1
+            ms = i
+        else:
+            ms = b['start'] + 1
+        me = _meta_run(lines, ms, first_child)
+        b['meta'] = (ms, me)
+        b['id'] = ''
+        b['tags'], b['froms'] = [], []
+        for k in range(ms, me):
+            m = BID_RE.match(lines[k])
+            if m:
+                b['id'] = b['id'] or m.group(1)
+                continue
+            m = TAG_LINE.match(lines[k])
+            if m:
+                t = parse_tag(m.group(1))
+                t['line'] = k
+                b['tags'].append(t)
+                continue
+            b['froms'].append({'text': FROM_LINE.match(lines[k]).group(1), 'line': k})
+        b['own'] = list(range(me, first_child))
+    return out
+
+
+def own_text(lines, b):
+    return [lines[k] for k in b['own']]
+
+
+_URL = re.compile(r'(?:https?|file)://\S+')
+_MDLINK = re.compile(r'!?\[([^\]]*)\]\([^)]*\)')
+_HTML = re.compile(r'<[^>]+>')
+
+
+def auto_title(text_lines, limit=TITLE_MAX):
+    """本文の冒頭から自動のタイトル（最大 limit 文字・URL は数えない・リンクは表示文字だけ）"""
+    parts = []
+    for l in text_lines:
+        if BID_RE.match(l) or TAG_LINE.match(l) or FROM_LINE.match(l) or is_div(l):
+            continue
+        l = _MDLINK.sub(lambda m: m.group(1), l)
+        l = _URL.sub('', l)
+        l = _HTML.sub('', l)
+        if l.lstrip().startswith('```'):
+            continue
+        l = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|>\s*)', '', l).strip()
+        if l:
+            parts.append(l)
+        if sum(len(p) for p in parts) >= 10:
+            break       # 冒頭の行（短すぎれば次の行も）
+    return ' '.join(parts)[:limit].strip()
+
+
+def has_text(lines, b):
+    return any(lines[k].strip() and not BID_RE.match(lines[k]) for k in b['own'])
+
+
+def unclassified(lines, b, skipped=False):
+    """分類されていない（tag 無し・分類不要でない・本文がある）"""
+    return not b['tags'] and not skipped and has_text(lines, b)
+
+
+def block_at(blocks, k):
+    """行 k が入っている一番内側のブロックの番号"""
+    best = 0
+    for n, b in enumerate(blocks):
+        if b['start'] <= k < b['end'] and b['start'] >= blocks[best]['start']:
+            best = n
+    return best
+
+
+def find_anchor(lines, aid):
+    """ID のブロックの区切りの行（無ければ -1）"""
+    for b in parse_blocks(lines):
+        if b['id'] == aid:
+            return b['start']
+    return -1
+
+
+def new_block_id(lines, seed=''):
+    import random
+    used = '\n'.join(lines)
+    h = hashlib.sha256((seed + str(random.random())).encode()).hexdigest()
+    for k in range(0, 50):
+        bid = 'b-' + h[k:k + 6]
+        if bid not in used:
+            return bid
+    return 'b-' + h[:10]
+
+
+def ensure_id(lines, b, seed=''):
+    """ブロックに ID が無ければ区切りのすぐ下に足す。(新しい行, ID)"""
+    if b['id']:
+        return lines, b['id']
+    bid = new_block_id(lines, seed)
+    at = b['meta'][0]
+    return lines[:at] + [f'<a id="{bid}"></a>'] + lines[at:], bid
+
+
+def block_titles(lines, b):
+    """ブロックのタイトルの候補（tag のタイトル。同じ名前は1つに。無ければ []）"""
+    out = []
+    for t in b['tags']:
+        if t.get('title') and t['title'] not in out:
+            out.append(t['title'])
+    return out
+
+
+def add_tag(lines, b, path, title):
+    """区切りの直下（ID・tag・from のかたまりの tag の最後）に tag を足す。完全に同じものがあれば足さない"""
+    for t in b['tags']:
+        if t.get('path') == path and t.get('title', '') == title:
+            return lines, False
+    at = b['tags'][-1]['line'] + 1 if b['tags'] else (
+        b['meta'][0] + (1 if b['id'] else 0))
+    return lines[:at] + [tag_text(path, title)] + lines[at:], True
+
+
+def rename_tags(lines, b, picks, title):
+    """b の tags のうち picks（番号）のタイトルを title に。完全に同じ tag ができてしまうものは変えずに番号を返す
+    （黙って消したりまとめたりしない）"""
+    new = list(lines)
+    dup = []
+    have = {(u.get('path'), u.get('title', '')) for j, u in enumerate(b['tags']) if j not in picks}
+    for i in picks:
+        t = b['tags'][i]
+        if not t.get('path') or (t['path'], title) in have:
+            dup.append(i)
+            have.add((t.get('path'), t.get('title', '')))
+            continue
+        have.add((t['path'], title))
+        new[t['line']] = tag_text(t['path'], title)
+    return new, dup
+
+
+# Vim から呼ぶ形（行の番号 k は 0 から。Vim から来る数は文字なので int に）
+def block_info(lines, k):
+    bl = parse_blocks(lines)
+    return bl[block_at(bl, int(k))]
+
+
+def titles_at(lines, k):
+    return block_titles(lines, block_info(lines, k))
+
+
+def auto_at(lines, k):
+    return auto_title(own_text(lines, block_info(lines, k)))
+
+
+def add_tag_at(lines, k, path, title, seed=''):
+    new, added = add_tag(lines, block_info(lines, k), path, title)
+    return tag_ids(new, seed), added
+
+
+def rename_at(lines, k, picks, title):
+    return rename_tags(lines, block_info(lines, k), [int(x) for x in picks], title)
+
+
+def id_at(lines, k, seed=''):
+    """行 k のブロックを指す #（ID。無ければ足す）。題の所なら ''。(新しい行, ID)"""
+    b = block_info(lines, k)
+    if b['kind'] == 'head':
+        return lines, ''
+    return ensure_id(lines, b, seed)
+
+
+def add_from_at(lines, k, link):
+    """行 k のブロックの区切りの直下（tag の下）に from: を足す。同じものがあれば足さない"""
+    b = block_info(lines, k)
+    text = 'from: ' + link
+    if any(f['text'] == link for f in b['froms']):
+        return lines
+    if b['kind'] == 'head':
+        return None
+    at = b['meta'][1]
+    return lines[:at] + [text] + lines[at:]
+
+
+def land3(lines, me, sec, anchor, name=''):
+    """リンクを開いたときに止まる行（0 から。-1 は先頭）。仕様 15:
+    指す区切りがあればその中で自分への対応リンク → 無ければその区切り。指す所が無ければ、
+    相手のページ全体で自分への対応リンク（本文に書いたものを先に）→ 名前（tag のタイトル）→ 先頭"""
+    bl = parse_blocks(lines)
+    pats = ([f'({me}.md#{sec})'] if sec else []) + [f'({me}.md)', f'({me}.md#'] if me else []
+    r = head_range(lines)
+    tail = tail_start(lines)
+
+    def meta_of(k):
+        if r and r[0] <= k <= r[1]:
+            return next((t for t in range(r[0], -1, -1) if lines[t].startswith('# ')), r[0])
+        for b in bl:
+            if b['kind'] != 'head' and (b['start'] == k or b['meta'][0] <= k < b['meta'][1]):
+                return b['start']
+        return None
+
+    def find(lo, hi):
+        for body in (True, False):
+            for p in pats:
+                for k in range(lo, hi):
+                    if p in lines[k]:
+                        o = meta_of(k)
+                        if body and (o is not None or k >= tail):
+                            continue
+                        return k if o is None else o
+        return -1
+
+    if anchor:
+        at = find_anchor(lines, anchor)
+        if at >= 0:
+            b = bl[block_at(bl, at)]
+            got = find(b['start'], b['end']) if pats else -1
+            return got if got >= 0 else at
+    if pats:
+        got = find(yaml_len(lines), len(lines))
+        if got >= 0:
+            return got
+    if name:
+        for b in bl:
+            if name in block_titles(lines, b):
+                return b['start']
+    return -1
+
+
+def split_range(lines, a, b):
+    """a..b 行（0 から）を - で区切った小ブロックにする。(新しい行, 小ブロックの区切りの行)。
+    すぐ上がもう区切りなら上には入れない。下に同じブロックの文が続くなら、その前にも - を入れる"""
+    a, b = int(a), int(b)
+    lines = list(lines)
+    while b > a and not lines[b].strip():
+        b -= 1
+    nxt = b + 1
+    while nxt < len(lines) and not lines[nxt].strip():
+        nxt += 1
+    if nxt < len(lines) and not is_div(lines[nxt]):
+        lines[b + 1:b + 1] = ['', '-', '']
+    p = a - 1
+    while p >= 0 and not lines[p].strip():
+        p -= 1
+    if p >= 0 and is_div(lines[p]):
+        return lines, p
+    lines[a:a] = ['-', '']
+    if a > 0 and lines[a - 1].strip():
+        lines[a:a] = ['']
+        a += 1
+    return lines, a
+
+
+def block_label(lines, b):
+    """ブロックの表示名: 最初の tag のタイトル、無ければ本文の冒頭（自動のタイトル）"""
+    t = block_titles(lines, b)
+    return t[0] if t else auto_title(own_text(lines, b))
+
+
+def sec_links(lines, needle=None):
+    """リンクごとに [行き先のノート, 行き先の #, 書いてある所]。書いてある所は題の所なら ''、
+    ほかのブロックなら '@表示名'（バックリンクの名前になる）。ID・tag・from の行のリンクは数えない"""
+    bl = parse_blocks(lines)
+    out = []
+    r = head_range(lines)
+    tail = tail_start(lines)
+    for n, b in enumerate(bl):
+        inner = [m['start'] for m in bl[n + 1:] if b['start'] < m['start'] < b['end']]
+        for k in range(b['meta'][1], min(b['end'], tail)):
+            if (r and r[0] <= k <= r[1]) or k in inner or any(m['start'] <= k < m['end'] for m in bl[n + 1:] if m['start'] in inner):
+                continue
+            l = lines[k]
+            if needle and needle not in l:
+                continue
+            for m in LINK.finditer(l):
+                sec = '' if b['kind'] == 'head' else '@' + (block_label(lines, b) or '…')
+                out.append([m.group(2), anchor_key(m.group(3)) if m.group(3) else '', sec])
+    return out
+
+
+def group_paths(notes):
+    """グループの ID → パス（PKM/紙のPKM）。index は含めない"""
+    groups = {i: n for i, n in notes.items() if n.is_group and i != 'index'}
+
+    def path(i, seen):
+        if i in seen:
+            return None
+        g = groups[i]
+        if 'parent' in g.sections:
+            parent = next((m.group(2) for m in g.sections['parent']), None)
+        else:
+            parent = next((j for j in g.parents if j in groups or j == 'index'), None)
+        if parent not in groups:
+            return g.title
+        base = path(parent, seen | {i})
+        return f'{base}/{g.title}' if base else None
+
+    return {i: p for i in groups if (p := path(i, set()))}
+
+
+def resolve_path(path, paths_rev):
+    """パス → グループの ID。完全に同じものが無ければ、後ろが同じ（親が変わった）ものが1つだけならそれ"""
+    if path in paths_rev:
+        return paths_rev[path]
+    last = path.rsplit('/', 1)[-1]
+    hit = [i for p, i in paths_rev.items() if p.rsplit('/', 1)[-1] == last]
+    return hit[0] if len(set(hit)) == 1 else ''
+
+
+def resolve_tag(t, paths_rev):
+    """tag → グループの ID（無ければ ''）。paths_rev: パス → ID"""
+    if t.get('gid'):
+        return t['gid']
+    return resolve_path(t.get('path', ''), paths_rev)
+
+
+def _note_section(lines, name):
+    """グループの子の一覧の見出し name:（note: など）の (見出しの行, 終わり)。無ければ None"""
+    b = _back_at(lines)
+    d = _down_at(lines, b)
+    if d is None:
+        return None
+    for k in range(d, b):
+        if lines[k] == name + ':':
+            e = k + 1
+            while e < b and not TAIL.match(lines[e]) and lines[e].strip():
+                e += 1
+            return k, e
+    return None
+
+
+def block_entries(notes, paths_rev, write=True):
+    """tag の付いたブロック → {グループ ID: [(タイトル, ノート ID, ブロック ID)]}。
+    ID の無いブロックには ID を足して保存する（write）。知らないグループの tag は unknown に"""
+    entries, unknown = {}, []
+    for nid, n in notes.items():
+        if n.is_group:
+            continue
+        lines = n.lines
+        if write:
+            lines = tag_ids(lines, nid)
+        if lines is not n.lines and lines != n.lines:
+            write_lines(n.path, lines)
+            n.lines = lines
+        for b in parse_blocks(lines):
+            if b['kind'] == 'head' or not b['tags']:
+                continue
+            if not b['id']:
+                continue
+            auto = auto_title(own_text(lines, b))
+            for t in b['tags']:
+                gid = resolve_tag(t, paths_rev)
+                if not gid or gid not in notes:
+                    unknown.append((nid, t.get('path') or t.get('label', '')))
+                    continue
+                title = t.get('title') or t.get('label') if t.get('gid') else (t.get('title') or auto)
+                entries.setdefault(gid, []).append((title or auto or notes[nid].title, nid, b['id']))
+    return entries, unknown
+
+
+def tag_ids(lines, seed=''):
+    """tag の付いたブロックに ID が無ければ足した行（ブロックへのリンクに要る）"""
+    while True:
+        need = next((b for b in parse_blocks(lines) if b['kind'] != 'head' and b['tags'] and not b['id']), None)
+        if not need:
+            return lines
+        lines, _ = ensure_id(lines, need, seed)
+
+
+def sync_groups(v, notes=None):
+    """グループの note: の一覧を、ブロックの tag から作り直して書く。変えたグループの ID と知らないグループの tag"""
+    notes = notes or load(v)
+    plan, unknown = group_plan(v, notes, write_ids=True)
+    for gid, lines in plan.items():
+        write_lines(notes[gid].path, lines)
+        notes[gid].lines = lines
+    return list(plan), unknown
+
+
+def group_plan(v, notes=None, write_ids=False):
+    """グループの note: の一覧を、ブロックの tag から作り直す（正本は tag）。書かずに {グループ ID: 新しい行} を返す。
+    ブロックへのリンク（#b- / #m-）で tag に無いものは消し、あるものは名前を合わせ、無いものは最後に足す。
+    ほかの行（ノートへのリンク・手で書いた行）はそのまま"""
+    notes = notes or load(v)
+    paths = group_paths(notes)
+    rev = {p: i for i, p in paths.items()}
+    entries, unknown = block_entries(notes, rev, write_ids)
+    blockids = {}
+    for nid, n in notes.items():
+        if not n.is_group:
+            blockids[nid] = {b['id'] for b in parse_blocks(n.lines) if b['id']}
+    changed = {}
+    for gid, g in notes.items():
+        if not g.is_group:
+            continue
+        want = {}
+        for title, nid, bid in entries.get(gid, []):
+            if title not in want.setdefault((nid, bid), []):
+                want[(nid, bid)].append(title)
+        lines = list(g.lines)
+        sec = _note_section(lines, 'note')
+        body = lines[sec[0] + 1:sec[1]] if sec else []
+        # 今の行のうちブロックへのリンク: ブロックごとに、名前が合うものは残し、合わないものは残りの名前に付け替える
+        rows = {}
+        for k, l in enumerate(body):
+            m = member_link(l)
+            if m and m.group(3) and re.fullmatch(r'[bm]-[0-9a-z]+', m.group(3)) and m.group(2) in blockids:
+                rows.setdefault((m.group(2), m.group(3)), []).append((k, m.group(1)))
+        new_label, drop = {}, set()
+        for key, have in rows.items():
+            titles = list(want.get(key, []))
+            rest = []
+            for k, label in have:
+                if label in titles:
+                    titles.remove(label)
+                    new_label[k] = label
+                else:
+                    rest.append(k)
+            for k in rest:
+                if titles:
+                    new_label[k] = titles.pop(0)
+                else:
+                    drop.add(k)
+            want[key] = titles          # まだ載っていない名前
+        out = []
+        for k, l in enumerate(body):
+            if k in drop:
+                continue
+            if k in new_label:
+                x = [m for m in LINK.finditer(l)][-1]
+                out.append(l[:x.start()] + f'[{new_label[k]}]({x.group(2)}.md#{x.group(3)})' + l[x.end():])
+            else:
+                out.append(l)
+        for title, nid, bid in entries.get(gid, []):
+            if title in want.get((nid, bid), []):
+                want[(nid, bid)].remove(title)
+                out.append(f'[{title}]({nid}.md#{bid})')
+        if out == body:
+            continue
+        if sec:
+            lines[sec[0] + 1:sec[1]] = out
+        elif out:
+            at = tail_start(lines)
+            while at > 0 and not lines[at - 1].strip():
+                at -= 1
+            lines[at:at] = ['', 'note:'] + out
+        changed[gid] = lines
+    return changed, unknown
+
 
 # ---------------------------------------------------------------- 書く（AI 用）
 
@@ -528,7 +1133,11 @@ def head_lines(notes, parents, anchors=None):
 
 
 def write_lines(path, lines):
-    if path.endswith('.md') and vault_format(os.path.dirname(path)) >= 2:
+    v = os.path.dirname(path)
+    fmt = vault_format(v) if path.endswith('.md') else 0
+    if fmt >= 3:
+        lines = to_file(lines, file_paths(v))
+    elif fmt >= 2:
         lines = to_file(lines)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:

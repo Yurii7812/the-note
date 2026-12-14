@@ -44,20 +44,57 @@ function! s:fmt2() abort
   return the_note#fmt#Format(s:dir()) >= 2
 endfunction
 
+" 形式 3（区切りと tag・2026-12-14）: 読み書きの変換もブロックの解析も bin/thenote.py の一つの処理で
+function! s:fmt3() abort
+  return the_note#fmt#Format(s:dir()) >= 3
+endfunction
+
+function! s:py3() abort
+  if !exists('s:py3_ready')
+    py3 import sys, vim
+    py3 sys.path.insert(0, vim.eval("s:root()") + "/bin")
+    py3 import thenote as _tn
+    py3 _A = lambda i: vim.eval('a:%d' % i)
+    let s:py3_ready = 1
+  endif
+endfunction
+
+" Python の式を評価する。引数は式の中で _A(1)、_A(2) … で読む
+function! the_note#py(expr, ...) abort
+  call s:py3()
+  return py3eval(a:expr)
+endfunction
+
+function! s:to_int(lines) abort
+  if !s:fmt2() | return a:lines | endif
+  if !s:fmt3() | return the_note#fmt#ToInternal(a:lines) | endif
+  call s:py3()
+  let l:v = s:dir()
+  return py3eval('_tn.to_internal(vim.eval("a:lines"), _tn.file_paths(vim.eval("l:v")))')
+endfunction
+
+function! s:to_file(lines) abort
+  if !s:fmt2() | return a:lines | endif
+  if !s:fmt3() | return the_note#fmt#ToFile(a:lines) | endif
+  call s:py3()
+  let l:v = s:dir()
+  return py3eval('_tn.to_file(vim.eval("a:lines"), _tn.file_paths(vim.eval("l:v")))')
+endfunction
+
 function! s:readnote(p, ...) abort
   let l:l = a:0 ? readfile(a:p, '', a:1) : readfile(a:p)
-  return s:fmt2() ? the_note#fmt#ToInternal(l:l) : l:l
+  return s:to_int(l:l)
 endfunction
 
 function! s:writenote(lines, p) abort
-  return writefile(s:fmt2() ? the_note#fmt#ToFile(a:lines) : a:lines, a:p)
+  return writefile(s:to_file(a:lines), a:p)
 endfunction
 
 " 開いたバッファ（ファイルの形）を中の形にする（取り消しの履歴に残さない・変更なしのまま）
 function! s:buf_internal(buf) abort
   if !s:fmt2() | return | endif
   let l:raw = getbufline(a:buf, 1, '$')
-  let l:int = the_note#fmt#ToInternal(l:raw)
+  let l:int = s:to_int(l:raw)
   if l:int ==# l:raw | return | endif
   let l:mod = getbufvar(a:buf, '&modified')
   let l:ul = getbufvar(a:buf, '&undolevels')
@@ -393,6 +430,9 @@ endfunction
 
 " 本文のリンク [[行き先ID, 印のkey（無ければ ''）, リンクがある場所の上の印のkey（無ければ '']]
 function! s:sec_links(lines, ...) abort
+  if s:fmt3()
+    return the_note#py('_tn.sec_links(_A(1), _A(2) or None)', a:lines, a:0 ? a:1 : '')
+  endif
   let l:out = []
   let l:sec = ''
   " リンクも印も無い行は先に外す（長い日記で速く）。a:1 があれば、その文字を含むリンクの行だけ
@@ -933,7 +973,16 @@ function! s:rel_args(id) abort
 endfunction
 
 function! s:children(id) abort
-  return reverse(filter(s:grep('(' . a:id . '.md', 0),
+  let l:cand = s:grep('(' . a:id . '.md', 0)
+  if s:fmt3()
+    " 題の下の tag: パス（ノート全体の所属）はリンクの形でないので、パスでも探す
+    let l:v = s:dir()
+    let l:path = the_note#py('_tn.file_paths(_A(1))["fwd"].get(_A(2), "")', l:v, a:id)
+    if l:path !=# ''
+      let l:cand = uniq(sort(l:cand + s:grep('tag: ' . l:path, 1)))
+    endif
+  endif
+  return reverse(filter(l:cand,
         \ {_, c -> c !=# a:id && s:plain_child(s:read(c), a:id)}))
 endfunction
 
@@ -990,9 +1039,12 @@ endfunction
 function! s:render(lines, children, ...) abort
   let l:lines = s:has_dead(a:lines) ? s:drop_dead(a:lines) : copy(a:lines)
   let l:lines = s:rescue_tail(l:lines)
-  let l:lines = s:convert_marks(l:lines)
-  if s:fmt2() | let l:lines = the_note#fmt#RefreshNames(l:lines) | endif
-  if a:0 > 1 | let l:lines = s:put_mark_meta(l:lines, a:2) | endif
+  " 形式 3 では印（### m-）は無い。区切りのまわりの空行も変えない（区切りのすぐ下は ID・tag・from）
+  if !s:fmt3()
+    let l:lines = s:convert_marks(l:lines)
+    if s:fmt2() | let l:lines = the_note#fmt#RefreshNames(l:lines) | endif
+    if a:0 > 1 | let l:lines = s:put_mark_meta(l:lines, a:2) | endif
+  endif
   let l:backs = a:0 && type(a:1) == v:t_list ? a:1 : s:backs_in(l:lines)
   " 親や子として出ているノートは、バックリンクに重ねて出さない
   let l:grp = s:lines_group(l:lines)
@@ -1238,7 +1290,6 @@ function! s:set_buffer_lines_(buf, new) abort
     endif
   endif
   call s:fold_buf(a:buf)
-  call s:refresh_mark_signs(a:buf)
 endfunction
 
 function! s:set_buffer_mid(buf, old, i, old_end, new_mid) abort
@@ -1391,9 +1442,16 @@ function! the_note#setup() abort
   nnoremap <buffer><silent> gl :call the_note#blocks('link')<CR>
   xnoremap <buffer><silent> gl :<C-u>call the_note#link_selection()<CR>
   xnoremap <buffer><silent> gp :<C-u>call the_note#link_from_register()<CR>
-  nnoremap <buffer><silent> gt <Cmd>call the_note#tag#open()<CR>
-  xnoremap <buffer><silent> gt <Cmd>call the_note#tag#visual()<CR>
-  nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
+  if s:fmt3() && !s:is_group(expand('%:t:r'))
+    " 形式 3: 区切り（--- / -）の直下の tag を足す・タイトルを変える
+    nnoremap <buffer><silent> gt <Cmd>call the_note#blocks#tag()<CR>
+    xnoremap <buffer><silent> gt <Cmd>call the_note#blocks#tag_visual()<CR>
+    nnoremap <buffer><silent> ga <Cmd>call the_note#blocks#rename()<CR>
+  else
+    nnoremap <buffer><silent> gt <Cmd>call the_note#tag#open()<CR>
+    xnoremap <buffer><silent> gt <Cmd>call the_note#tag#visual()<CR>
+    nnoremap <buffer><silent> ga :call the_note#name_block()<CR>
+  endif
   " gC: チェックボックスを付ける・外す（範囲選択なら、その行。グループのノートなら、チェック付きのグループ ⇔ 普通）
   nnoremap <buffer><silent> gC <Cmd>call the_note#check#normal()<CR>
   xnoremap <buffer><silent> gC <Cmd>call the_note#check#visual()<CR>
@@ -1601,6 +1659,10 @@ function! s:before_write() abort
       if l:cn !=# l:cl | call s:store(l:c, l:cn) | endif
     endif
   endfor
+  if s:fmt3()
+    " tag の付いたブロックに ID が無ければ区切りのすぐ下に足す（グループからのリンクの行き先）
+    let l:old = the_note#py('_tn.tag_ids(_A(1), _A(2))', l:old, l:id)
+  else
   " 印の下の context/group を手で変えたら、相手に載せる・外す
   " 印の名前を手で変えたら、あちこちのリンク（行き先の #印 と、同じ名前の表示名）も新しい名前にする
   let l:marks = s:mark_texts(l:old)
@@ -1612,6 +1674,7 @@ function! s:before_write() abort
   let l:heads = s:mark_heads(l:old)
   call s:sync_mark_heads(l:id, get(b:, 'the_note_mark_heads', l:heads), l:heads)
   let b:the_note_mark_heads = l:heads
+  endif
   let l:relations = s:rel_args(l:id)
   let s:ctx_group = s:is_group(l:id)
   try
@@ -1653,7 +1716,24 @@ function! s:after_write() abort
     call s:retitle_links(l:id, l:old_title, l:title)
   endif
   let b:the_note_title = l:title
+  if s:fmt3() | call s:sync_tag_groups() | endif
   call the_note#panel_refresh()
+endfunction
+
+" 形式 3: グループの note: の一覧をブロックの tag から作り直す（正本は tag）。知らないグループは知らせるだけ
+function! s:sync_tag_groups() abort
+  let l:v = s:dir()
+  let l:r = the_note#py('_tn.group_plan(_A(1))', l:v)
+  for [l:gid, l:lines] in items(l:r[0])
+    call s:store(l:gid, l:lines)
+  endfor
+  let l:me = expand('%:t:r')
+  let l:unknown = uniq(sort(map(filter(copy(l:r[1]), 'v:val[0] ==# l:me'), 'v:val[1]')))
+  if !empty(l:unknown)
+    echohl WarningMsg
+    echomsg 'the-note: そのグループはありません: ' . join(l:unknown, '、')
+    echohl None
+  endif
 endfunction
 
 " 題が変わったとき: ほかのノートの [古い題](id.md) を [新しい題](id.md) に。
@@ -1890,7 +1970,6 @@ function! s:fold_quiet() abort
     call s:quiet('call s:fold_buf(' . bufnr('%') . ')')
   endif
   call s:shadow()
-  call s:refresh_mark_signs(bufnr('%'))
 endfunction
 
 function! the_note#toggle_yaml() abort
@@ -2113,7 +2192,6 @@ function! s:fold_changed() abort
     call s:fold_buf(bufnr('%'))
   endif
   call s:shadow()
-  call s:refresh_mark_signs(bufnr('%'))
 endfunction
 
 " 消した行のリンク先を取り戻せるように、直前の中身を覚えておく
@@ -2208,7 +2286,7 @@ endfunction
 
 " 前の中身 old から new への変更が、本文の文章だけか（整え直しても何も変わらないか）。
 " 変わった所（1か所）の前後の行も含めて、リンク・印・区切り・題・関係・コード・画像が無いこと
-let s:plain_bad = '](\|^\s*#\|^---$\|^\s*```\|<img\|^\s*[''"]\=\(/\|\~/\|file://\)\|^\(context\|from\|up\|group\|down\|backlinks\|note\):'
+let s:plain_bad = '](\|^\s*#\|^---$\|^-$\|^tag:\|^from:\|^<a id=\|^\s*```\|<img\|^\s*[''"]\=\(/\|\~/\|file://\)\|^\(context\|from\|up\|group\|down\|backlinks\|note\):'
 function! s:plain_edit(old, new) abort
   if a:old ==# a:new | return 1 | endif
   let l:n = min([len(a:old), len(a:new)])
@@ -2716,6 +2794,14 @@ endfunction
 
 function! s:goto_mark(anchor) abort
   let l:key = s:anchor_key(a:anchor)
+  if s:fmt3() && l:key =~# '^[bm]-[0-9a-z]\+$'
+    let l:n = search('^<a id="' . l:key . '"', 'nw')
+    if l:n > 0
+      call cursor(max([1, l:n - 1]), 1)
+      normal! zz
+      return 1
+    endif
+  endif
   for l:n in range(1, line('$'))
     let l:t = s:mark_text(s:gl(l:n))
     if l:t !=# '' && s:anchor_key(l:t) ==# l:key
@@ -2741,6 +2827,9 @@ endfunction
 "   2 リンクが指している区切り（印）  3 指している文  4 どれも無ければ先頭
 " 指している区切りがあるときは、その区切りの中にある自分へのリンクを 1 とする
 function! s:my_anchor(lines, lnum) abort
+  if s:fmt3()
+    return the_note#py('_tn.block_info(_A(1), _A(2))["id"]', a:lines, a:lnum - 1)
+  endif
   for l:j in range(a:lnum - 1, 0, -1)
     if a:lines[l:j] ==# '---' | break | endif
     let l:t = s:mark_text(a:lines[l:j])
@@ -2792,6 +2881,13 @@ function! s:owner(n) abort
 endfunction
 
 function! s:land(me, sec, anchor, name, target) abort
+  if s:fmt3()
+    let l:k = the_note#py('_tn.land3(_A(1), _A(2), _A(3), _A(4), _A(5))', s:full_lines(bufnr('%')), a:me, a:sec,
+          \ s:anchor_key(a:anchor), a:name ==# s:title(a:target) ? '' : a:name)
+    call cursor(l:k < 0 ? s:yaml_len(s:lines()) + 1 : max([1, l:k - s:yoff() + 1]), 1)
+    normal! zz
+    return
+  endif
   let l:top = s:yaml_len(s:lines()) + 1
   if a:anchor !=# '' && s:goto_mark(a:anchor)
     let l:at = s:find_back(a:me, a:sec, line('.'), s:section_end(line('.')))
@@ -3359,6 +3455,9 @@ function! s:blocks_done(ctx, rows) abort
           \ {'buf': a:ctx.buf, 'mark_id': l:id, 'mark_text': l:t, 'mark_k': l:new ? l:k : 0, 'then_blocks': l:st})
     return
   endif
+  if s:fmt3()
+    return s:link_block3(a:ctx, l:id, l:k, l:act, l:st, l:more)
+  endif
   let l:t = l:name !=# '' && s:mark_text(get(s:read(l:id), l:k - 1, '')) ==# ''
         \ ? s:put_mark(l:id, l:k, l:name) : s:block_name(l:id, l:k, 0)
   if l:t ==# '' | return | endif
@@ -3372,6 +3471,41 @@ function! s:blocks_done(ctx, rows) abort
     call s:insert_lines([s:mark_link(l:id, l:t)])
     silent! update
     call s:again(l:act, l:st, l:more)
+  endif
+endfunction
+
+" 形式 3: gs から相手のブロックへのリンク（l）か、今のブロックの from:（r。返信）を作る。
+" 名前は相手のブロックの tag のタイトル（0 個は自動・1 個はそのまま・2 個以上だけ選ぶ）。印は作らない
+function! s:link_block3(ctx, id, k, act, st, more) abort
+  let l:reply = get(a:st, 'reply', 0)
+  let a:st.reply = 0
+  let l:lines = s:read(a:id)
+  let l:t = the_note#blocks#link_title(l:lines, a:k - 1)
+  if l:t is v:none || l:t ==# '' | return | endif
+  let l:r = the_note#py('_tn.id_at(_A(1), _A(2), _A(3))', l:lines, a:k - 1, a:id)
+  if l:r[0] !=# l:lines | call s:store(a:id, l:r[0]) | endif
+  let l:link = '[' . l:t . '](' . a:id . '.md' . (l:r[1] !=# '' ? '#' . l:r[1] : '') . ')'
+  if l:reply
+    let l:full = s:full_lines(bufnr('%'))
+    let l:new = the_note#py('_tn.add_from_at(_A(1), _A(2), _A(3))', l:full, a:ctx.lnum - 1 + s:yoff(), l:link)
+    if type(l:new) != v:t_list
+      echomsg 'the-note: 返信は区切り（--- か -）の中で使います'
+      return
+    endif
+    let l:view = winsaveview()
+    call s:set_buffer(bufnr('%'), l:new)
+    call winrestview(l:view)
+    silent write
+    return
+  endif
+  if get(a:ctx, 'visual', 0)
+    let l:line = s:gl(s:sel.lnum)
+    call setline(s:sel.lnum, strpart(l:line, 0, s:sel.start) . '[' . s:sel.text . '](' . a:id . '.md' . (l:r[1] !=# '' ? '#' . l:r[1] : '') . ')' . strpart(l:line, s:sel.end))
+    silent write
+  else
+    call s:insert_lines([l:link])
+    silent! update
+    call s:again(a:act, a:st, a:more)
   endif
 endfunction
 
@@ -3967,6 +4101,20 @@ function! s:insert_lines(texts) abort
 endfunction
 
 " up: にリンクを足した中身を返す（すでにあるものは足さない。up: が無ければ題の下に作る）
+" 今のノート全体を group に所属させる（題の下の tag:）
+function! s:add_up_here(group) abort
+  let l:full = s:full_lines(bufnr('%'))
+  let l:new = s:add_ups(l:full, [a:group])
+  if l:new ==# l:full
+    echomsg 'the-note: もうそのグループに入っています'
+    return
+  endif
+  let l:view = winsaveview()
+  call s:set_buffer(bufnr('%'), l:new)
+  call winrestview(l:view)
+  silent update
+endfunction
+
 function! s:add_ups(lines, ids) abort
   let l:have = s:ups_in(a:lines)
   let l:add = filter(copy(a:ids), 'index(l:have, v:val) < 0')
@@ -4160,43 +4308,11 @@ function! the_note#sublines() abort
     call prop_remove({'type': 'TheNoteSubLine', 'all': 1})
   endif
 endfunction
-highlight default TheNoteBookmarkSign ctermfg=167 guifg=#dc6565
 highlight Conceal ctermfg=167 ctermbg=NONE guifg=#DC3838 guibg=NONE
 
-" 印は本文の文字ではなく Vim の左端の専用欄に置く。
-" 保存形式・リンクのプロパティ・カーソル・undo は変更しない。
-function! s:refresh_mark_signs(buf) abort
-  if !bufloaded(a:buf) || !s:is_note(fnamemodify(bufname(a:buf), ':p')) || !s:fmt2() || !exists('*sign_place')
-    return
-  endif
-  " Nerd Font の場合は g:the_note_mark_icon = '' などを指定できる。
-  let l:icon = get(g:, 'the_note_mark_icon', '⚑')
-  if type(l:icon) != v:t_string || l:icon ==# '' || strdisplaywidth(l:icon) > 2
-    let l:icon = '⚑'
-  endif
-  let l:state = [getbufvar(a:buf, 'changedtick'), l:icon]
-  if getbufvar(a:buf, 'the_note_mark_sign_state', []) ==# l:state | return | endif
-  call sign_define('TheNoteBookmark', {'text': l:icon, 'texthl': 'TheNoteBookmarkSign'})
-  call sign_unplace('the_note_marks', {'buffer': a:buf})
-  let l:code = ''
-  let l:n = 0
-  for l:line in getbufline(a:buf, 1, '$')
-    let l:n += 1
-    let l:fence = matchstr(l:line, '^\s*\zs\%(`\{3,}\|\~\{3,}\)')
-    if l:fence !=# ''
-      if l:code ==# ''
-        let l:code = l:fence
-      elseif l:fence[0] ==# l:code[0] && strlen(l:fence) >= strlen(l:code) && l:line =~# '^\s*\%(`\{3,}\|\~\{3,}\)\s*$'
-        let l:code = ''
-      endif
-      continue
-    endif
-    if l:code ==# '' && l:line =~# '^###\s\+m-[0-9a-z]\+\*\=\%(\s\|$\)'
-      call sign_place(0, 'the_note_marks', 'TheNoteBookmark', a:buf, {'lnum': l:n, 'priority': 20})
-    endif
-  endfor
-  call setbufvar(a:buf, 'the_note_mark_sign_state', l:state)
-endfunction
+" 画面のアイコン（Nerd Font の記号。代わりの文字は使わない）
+let s:icon = {'tag': "\uf02b", 'from': "\uf062", 'folder': "\uf07b", 'folder_open': "\uf07c",
+      \ 'parent': "\uf148", 'back': "\uf112"}
 
 " リンクは [題](ID.md) の「題」だけを青く見せる。インサートモードのときだけ、カーソルの行を全部見せる
 function! the_note#syntax(...) abort
@@ -4219,22 +4335,20 @@ function! the_note#syntax(...) abort
   endfor
   syntax match TheNoteDivBig /^---$/
   syntax match TheNoteDivSmall /^-$/
-  " tag: と from: の文字だけをアイコンに（リンク・表示名は隠さない）
-  let l:nerd = get(g:, 'the_note_nerd', 0)
-  execute 'syntax match TheNoteTagKey /^tag:\ze\%(\s\|$\)/ conceal cchar=' . (l:nerd ? "\uf02b" : '🏷')
-  execute 'syntax match TheNoteFromKey /^from:\ze\%(\s\|$\)/ conceal cchar=' . (l:nerd ? "\uf062" : '↑')
+  " tag: と from: の文字だけをアイコンに（リンク・表示名は隠さない）。アイコンは Nerd Font（タグの形・上向きの矢印）だけ
+  execute 'syntax match TheNoteTagKey /^tag:\ze\%(\s\|$\)/ conceal cchar=' . s:icon.tag
+  execute 'syntax match TheNoteFromKey /^from:\ze\%(\s\|$\)/ conceal cchar=' . s:icon.from
+  " ブロックの ID の行（区切りのすぐ下の <a id="…"></a>）は見せない
+  if hlexists('TheNoteBid') | silent! syntax clear TheNoteBid | endif
+  syntax match TheNoteBid /^<a id="[bm]-[0-9a-z]\+"\%( data-name="manual"\)\=><\/a>\s*$/ conceal
   call the_note#sublines()
   if hlexists('TheNoteMark') | silent! syntax clear TheNoteMark | endif
   syntax match TheNoteMark /^###\s\+\S.*$/ contains=TheNoteLink,TheNoteURL
   if s:fmt2()
-    " 印の ID は隠し、表示名はそのまま。アイコンは左の signcolumn に表示する。
-    if s:is_note(expand('%:p'))
-      setlocal signcolumn=yes
-      call s:refresh_mark_signs(bufnr('%'))
-    endif
     syntax match TheNoteMarkName /^###\s\+m-[0-9a-z]\+.*$/ contains=TheNoteBook
     syntax match TheNoteBook /^###\s\+m-[0-9a-z]\+\*\=\s\=/ contained conceal
-    for [l:name, l:icon] in [['up', '🏷'], ['group', '📁'], ['parent', '⏫'], ['refparent', '⏫'], ['refgroup', '📁'], ['backlinks', '↖'], ['context', '↳']]
+    for [l:name, l:icon] in [['up', s:icon.tag], ['group', s:icon.folder], ['parent', s:icon.parent], ['refparent', s:icon.parent],
+          \ ['refgroup', s:icon.folder_open], ['backlinks', s:icon.back], ['context', s:icon.from]]
       execute 'syntax match TheNoteRel_' . l:name . ' /^' . l:name . ':$/ conceal cchar=' . l:icon
     endfor
   endif
@@ -4248,7 +4362,7 @@ endfunction
 augroup the_note_syntax
   autocmd!
   autocmd FileType,Syntax * call the_note#syntax()
-  autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor=nvc | if s:fmt2() | setlocal signcolumn=yes | call s:refresh_mark_signs(bufnr('%')) | endif | endif
+  autocmd BufWinEnter *.md if s:is_note(expand('%:p')) | setlocal conceallevel=2 concealcursor=nvc | endif
 augroup END
 
 " ---------------------------------------------------------------- \a 未所属（up の無いノート）

@@ -11,6 +11,7 @@
 表示（mode）: 0 ノートだけ / 1 印だけ / 2 両方。deep: 小グループ（子の子）の中も含める。
 印は、本文の行の最後の * （** は太字なので除く）。新しいもの（ID が新しいノート・ノートの下の方）が上。
 """
+import hashlib
 import json
 import os
 import re
@@ -34,9 +35,15 @@ def save_state(p, s):
     tn.write_lines(p, [json.dumps(s, ensure_ascii=False)])
 
 
+def fmt3(n):
+    return tn.vault_format(os.path.dirname(n.path)) >= 3
+
+
 def marks_of(n):
     """[(行番号 1 から, 印の文, 周辺の文)]。印は本文の上に来て、下の本文を指す。
-    探すときの周辺は上下両方（前の印のあと〜次の印の手前）"""
+    探すときの周辺は上下両方（前の印のあと〜次の印の手前）。形式 3 は tag のタイトル（区切りの行）"""
+    if fmt3(n):
+        return [(u['k'], t, '\n'.join(l for _, l in u['lines'])) for u in blocks_of(n) for t in u.get('names', [])]
     end = tn.tail_start(n.lines)
     start = n.head[1] if n.head != (0, 0) else next(
         (k + 1 for k in range(n.ylen, end) if n.lines[k].startswith('# ')), n.ylen)
@@ -634,7 +641,9 @@ def auto_name(n, b):
 
 
 def block_key(b):
-    """ブロックを指す # の key: 名前か、名前がなければ最初の行（全部）"""
+    """ブロックを指す # の key: 名前か、名前がなければ最初の行（全部）。形式 3 はブロックの ID"""
+    if b.get('id'):
+        return b['id']
     if b['name']:
         return tn.anchor_key(b['name'])
     # 印の無いブロックの識別は最初の行のまま（代表の文は表示と名前の初期値だけ。チェック・除外の記録を変えない）
@@ -649,7 +658,7 @@ def group_blocks(notes, gid):
         if m and m.group(3) and m.group(2) in notes:
             n = notes[m.group(2)]
             key = tn.anchor_key(m.group(3))
-            b = next((b for b in units_of(n) if b['name'] and block_key(b) == key), None)
+            b = next((b for b in units_of(n) if (b['name'] or b.get('id')) and block_key(b) == key), None)
             if b:
                 out.append((n, b))
     return out
@@ -660,6 +669,8 @@ def blocks_of(n):
     lo..hi はブロックの行（0 から・hi は含まない）。名前は先頭の「### 語」（その下の関係の行は本文に入れない）"""
     if n.is_group:
         return []
+    if fmt3(n):
+        return blocks3(n)
     start, end = body_range(n)
     segs, lo = [], start
     code = False
@@ -695,6 +706,23 @@ def blocks_of(n):
             continue
         out.append({'k': nk + 1 if nk is not None else lines[0][0], 'name': name, 'lines': lines, 'lo': lo, 'hi': hi,
                     'marks': inner_marks(n, lo, hi, nk)})
+    return out
+
+
+def blocks3(n):
+    """形式 3: 区切り（--- と -）ごとの単位。name は最初の tag のタイトル、names は全部の tag のタイトル"""
+    start, end = body_range(n)
+    bl = tn.parse_blocks(n.lines)
+    out = []
+    for b in bl:
+        own = [k for k in b['own'] if start <= k < end]
+        lines = [(k + 1, n.lines[k]) for k in own if n.lines[k].strip() and not n.lines[k].startswith('# ')]
+        names = tn.block_titles(n.lines, b)
+        if not lines and not names:
+            continue
+        k = b['start'] + 1 if b['kind'] != 'head' else (lines[0][0] if lines else start + 1)
+        out.append({'k': k, 'name': names[0] if names else '', 'names': names, 'lines': lines,
+                    'lo': b['start'], 'hi': b['end'], 'marks': [], 'id': b['id'], 'kind': b['kind']})
     return out
 
 
@@ -1012,7 +1040,8 @@ def unit_lines(u):
 
 def mark_row(n, u, pos, where):
     tail = f'  {DIM}{n.title if not is_journal(n) else date_of(n.id)}{OFF}' if where else ''
-    return ('block', n.id, u['k'], f'{MARKC}🔖{OFF} {hl(one_line(u["name"]), pos)}{tail}')
+    icon = '\uf02b' if u.get('names') is not None else '🔖'
+    return ('block', n.id, u['k'], f'{MARKC}{icon}{OFF} {hl(one_line(u["name"]), pos)}{tail}')
 
 
 def around(t, pos, width=60):
@@ -1044,8 +1073,10 @@ def unit_hits(n, pos, neg, where, content, out_add, ranks):
     for u in units_of(n):
         ul = unit_lines(u)
         if u['name']:
-            if hit(u['name'], pos, neg):
-                out_add(ranks[0], 'mark', mark_row(n, u, pos, where), (n.id, u['k']), u['name'])
+            names = u.get('names') or [u['name']]
+            got = next((t for t in names if hit(t, pos, neg)), None)
+            if got is not None:
+                out_add(ranks[0], 'mark', mark_row(n, dict(u, name=got), pos, where), (n.id, u['k']), got)
             elif content and hit('\n'.join(l for _, l in ul), pos, neg):
                 out_add(ranks[1], 'mark', mark_row(n, u, pos, where), (n.id, u['k']), '')
         elif content:
@@ -1664,7 +1695,8 @@ def do_block_key(s, st, name, kind, i, line):
         # Ctrl+A で選んだものがあれば、それをまとめて（名前の無いブロックは最初の文が名前になる）
         print('accept')
         return
-    if name == 'enter' and kind == 'block' and s.get('act') in ('link', 'group') and not s.get('split'):
+    if name == 'enter' and kind == 'block' and s.get('act') in ('link', 'group') and not s.get('split') \
+            and tn.vault_format(s['vault']) < 3:
         n = tn.load(s['vault']).get(i)
         b = unit_at(n, int(line))
         if b and not b['name']:
@@ -2634,6 +2666,12 @@ def do_modal_key(s, st, name, kind, i, line):
             py = 'python3 -I ' + shlex.quote(os.path.realpath(__file__))
             print(f'execute({py} dissolve {shlex.quote(st)} {i})+{again}')
         return
+    if name == 'r' and act == 'link' and kind == 'block' and tn.vault_format(s['vault']) >= 3:
+        # 形式 3: r は返信（gs を押したブロックの from: に、選んだブロックを書く）
+        s['reply'] = True
+        save_state(st, s)
+        print('accept')
+        return
     if name == 'r':
         if kind in ('block', 'split') and kd != 'dest':
             # ライン・ブロックの中の行なら、その行に印を付ける
@@ -2737,7 +2775,7 @@ def do_modal_key(s, st, name, kind, i, line):
     notes = tn.load(s['vault'])
     n = notes.get(i)
     b = unit_at(n, int(line)) if kind == 'block' else None
-    if act == 'link' and b and not b['name']:
+    if act == 'link' and b and not b['name'] and tn.vault_format(s['vault']) < 3:
         s['name'] = auto_name(n, b)
         s['auto'] = True
     if act in ('go', 'org') and b:
@@ -3380,6 +3418,74 @@ def go_block_identity(block):
     return hashlib.sha1(text.encode()).hexdigest()
 
 
+def go_order3(path, mode=''):
+    """形式 3 の go: 区切り（--- と -）ごとの単位。cls は隠すか（mode: 'cls' 未分類だけ見せる・'skip' 分類不要だけ見せる）。
+    大ブロックと小ブロックは別々に判定する（大ブロックの tag で小ブロックを隠さない）"""
+    n = tn.Note(path)
+    v = os.path.dirname(path)
+    lines = n.lines
+    start, end = body_range(n)
+    bl = tn.parse_blocks(lines)
+    ex = load_excl(v) if mode else set()
+    groups = [p for p in n.parents if p == 'index' or os.path.exists(os.path.join(v, p + '.md'))]
+    cuts = [b['start'] for b in bl[1:] if start <= b['start'] < end]
+    segs, lo = [], start
+    for c in cuts:
+        segs.append((lo, c))
+        lo = c + 1
+    segs.append((lo, end))
+    units = []
+    for j, (lo, hi) in enumerate(segs):
+        b = bl[0] if j == 0 else next(x for x in bl if x['start'] == lo - 1)
+        key = f"{n.id}#{b['id'] or ('@head' if b['kind'] == 'head' else '')}"
+        skipped = key in ex and not key.endswith('#')
+        tagged = bool(b['tags']) or (b['kind'] == 'head' and bool(groups))
+        text = any(lines[k].strip() and not tn.BID_RE.match(lines[k]) for k in range(lo, hi)
+                   if not (tn.TAG_LINE.match(lines[k]) or tn.FROM_LINE.match(lines[k])))
+        if mode == 'skip':
+            hide = not skipped
+        elif mode:
+            hide = tagged or skipped or not text
+        else:
+            hide = False
+        units.append(dict(lo=lo, hi=hi, glue=lines[lo - 1] if j else '', k=lo + 1, thread=-1, sim=-1, cls=hide,
+                          identity=hashlib.sha1('\n'.join(lines[lo:hi]).encode()).hexdigest()))
+    return {'ylen': n.ylen, 'start': start, 'end': end, 'blocks': units}
+
+
+def go_excl3(v, items):
+    """形式 3 の x: ブロックごとに分類不要 ⇔ 戻す。ID の無いブロックには ID を付ける（題の所は @head）"""
+    keys = set()
+    for it in items:
+        i, line = it[1], int(it[2])
+        p = os.path.join(v, i + '.md')
+        if not os.path.exists(p):
+            continue
+        n = tn.Note(p)
+        lines = n.lines
+        bl = tn.parse_blocks(lines)
+        b = bl[tn.block_at(bl, line - 1)]
+        if b['kind'] == 'head':
+            keys.add(f'{i}#@head')
+            continue
+        if not b['id']:
+            lines, bid = tn.ensure_id(lines, b, i)
+            tn.write_lines(p, lines)
+        else:
+            bid = b['id']
+        keys.add(f'{i}#{bid}')
+    if not keys:
+        return 0
+    ex = load_excl(v)
+    snap = undo_snap(v)
+    remove = keys <= ex
+    try:
+        save_excl(v, ex - keys if remove else ex | keys)
+    finally:
+        undo_seal(v, os.path.basename(snap))
+    return -len(keys) if remove else len(keys)
+
+
 def go_order(path, want_cls=False):
     """このノートのブロック（--- の間）ごとに: lo, hi（0 から・ファイルの行）, k, スレッドの番号, 類似の番号（無ければ -1）。
     want_cls: 分類済み・分類不要か（cls）も（全部のノートを読むので、未分類だけを見るときだけ）"""
@@ -3481,8 +3587,12 @@ def main():
     if a and a[0] == 'go-members':
         return print(json.dumps(go_member_order(a[1]), ensure_ascii=False))
     if a and a[0] == 'go-order':
+        if tn.vault_format(os.path.dirname(a[1])) >= 3:
+            return print(json.dumps(go_order3(a[1], a[2] if len(a) > 2 else ''), ensure_ascii=False))
         return print(json.dumps(go_order(a[1], len(a) > 2 and a[2] == 'cls'), ensure_ascii=False))
     if a and a[0] == 'go-excl':
+        if tn.vault_format(a[1]) >= 3:
+            return print(go_excl3(a[1], json.loads(a[2])))
         return print(go_excl(a[1], json.loads(a[2])))
     if a and a[0] == 'org':
         return do_org(a[1:])

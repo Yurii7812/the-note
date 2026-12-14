@@ -92,10 +92,9 @@ try
   syntax on
   call the_note#syntax()
   let s:ml = search('^### ' . s:mid, 'nw')
-  call Ok(&l:signcolumn ==# 'yes', '印の有無に関わらず左端の欄を確保')
+  call Ok(&l:signcolumn !=# 'yes', '左端の欄を the-note のために出さない（2026-12-14 の仕様）')
   call Ok(synIDattr(synID(s:ml, 1, 0), 'name') ==# 'TheNoteBook' && synconcealed(s:ml, 1)[1] ==# '', '印の ID はアイコンを入れずに隠す')
-  let s:signs = sign_getplaced(bufnr('%'), {'group': 'the_note_marks'})[0].signs
-  call Ok(len(filter(copy(s:signs), 'v:val.lnum == s:ml && v:val.name ==# "TheNoteBookmark"')) == 1, '印の名前の行の左端に sign を置く')
+  call Ok(empty(sign_getplaced(bufnr('%'))[0].signs), '左端に印を置かない')
   call Ok(!&modified, '表示のためにバッファを変更しない')
   " 保存しても形は同じ（何度でも）
   let s:r1 = Raw(s:d)
