@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""vault を形式 3（区切りと tag）に移す（2026-12-14）。
+
+  the-note-format3 [--vault フォルダ]          何を変えるかを出すだけ（書かない）
+  the-note-format3 --apply [--vault フォルダ]  vault 全体を .the-note-backups/format3-日時 に写してから書く
+
+- 印（<a id="m-…"></a> と 🔖 名前）は、すぐ上が --- ならその大ブロック、ほかは - を入れた小ブロックにする。
+  ID はそのまま区切りのすぐ下に残す（今あるリンク #m-… は切れない）。
+- 印の所属（🏷️ / tag: [G](g.md)）は tag: グループのパス(印の名前) に。元（↳）は from: に。印の下の ↖（生成物）は消す。
+- 題の下の所属（ノート全体）は tag: グループのパス に。グループの親子（📁 ⏫ など）は変えない。
+- グループの backlinks の空のアンカー（[<a id…>](…)）の行は消す。
+- up/from/backlinks 以外の関係を持つ印は移さずに一覧に出す。
+- パスの分からないグループの tag は tag: [G](g.md) のまま残して一覧に出す。本文は変えない。
+- 2回目は何もしない（.the-note/format が 3）。元に戻す: バックアップの中身を vault に写し戻す。"""
+import datetime
+import os
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import thenote as tn  # noqa: E402
+
+EMPTY_ANCHOR = re.compile(r'^\s*\[<a id="[^"]*"[^\]]*\]\([^)]*\)\s*$')
+
+
+def meta_raw(lines, k):
+    """印の行 k の下の関係: {見出し: [リンクの行]}・最後の行"""
+    me = tn.meta_end(lines, k)
+    out, cur = {}, None
+    for l in lines[k + 1:me + 1]:
+        m = tn.META.match(l)
+        if m:
+            cur = m.group(1)
+            out.setdefault(cur, [])
+        elif cur:
+            out[cur].extend(x.group(0) for x in tn.LINK.finditer(l))
+    return out, me
+
+
+def convert(lines, paths, report, nid):
+    """中の形（形式 2）→ 中の形（形式 3）"""
+    out = list(lines)
+    marks = []
+    code = False
+    y = tn.yaml_len(out)
+    for k, l in enumerate(out):
+        if l.lstrip().startswith('```'):
+            code = not code
+            continue
+        if code or k < y:
+            continue
+        m = tn.MARK.match(l)
+        if m and tn.MARK_KEY.match(m.group(1)) and not tn.in_meta(out, k):
+            marks.append(k)
+    for k in reversed(marks):
+        key = tn.MARK_KEY.match(tn.MARK.match(out[k]).group(1))
+        mid, name = key.group(1), (key.group(3) or '').strip()
+        meta, me = meta_raw(out, k)
+        odd = [h for h in meta if h not in ('up', 'group', 'from', 'context', 'backlinks')]
+        if odd:
+            report.append(f'{nid}#{mid}: {"・".join(odd)} の関係があるので、この印は移さない')
+            continue
+        head = [f'<a id="{mid}"></a>']
+        for link in meta.get('up', []) + meta.get('group', []):
+            x = tn.LINK.fullmatch(link)
+            p = paths['fwd'].get(x.group(2))
+            if p:
+                head.append(tn.tag_text(p, name))
+            else:
+                head.append(f'tag: {link}')
+                report.append(f'{nid}#{mid}: グループのパスが分からない所属 {link}（そのまま残す）')
+        for link in meta.get('from', []) + meta.get('context', []):
+            head.append(f'from: {link}')
+        # すぐ上（空行を除く）が --- ならその大ブロック
+        p = k - 1
+        while p >= y and not out[p].strip():
+            p -= 1
+        after = out[me + 1:]
+        tail = [''] if after and after[0].strip() else []
+        if p >= y and out[p] == '---':
+            out[p + 1:me + 1] = head + tail
+        else:
+            pre = [] if k == 0 or not out[k - 1].strip() else ['']
+            out[k:me + 1] = pre + ['-'] + head + tail
+    return out
+
+
+def strip_empty_anchors(lines):
+    return [l for l in lines if not EMPTY_ANCHOR.match(l)]
+
+
+def body_text(file_lines):
+    """くらべる用: 本文の行（区切り・ID・tag・from・関係のアイコン・🔖・空行を除く）"""
+    out = []
+    y = tn.yaml_len(file_lines)
+    t = next((k for k in range(y, len(file_lines)) if file_lines[k].startswith('# ')), -1)
+    e = t
+    while 0 <= e + 1 < len(file_lines) and file_lines[e + 1].strip():
+        e += 1
+    for k, l in enumerate(file_lines):
+        if t <= k <= e and k != t:
+            continue        # 題のすぐ下の関係（プログラムが書く所）
+        s = l.rstrip()
+        if (not s.strip() or tn.is_div(s) or tn.BID_RE.match(s) or tn.ANCHOR_RE.match(s) or tn.BOOK_RE.match(s)
+                or tn.TAG_LINE.match(s) or tn.FROM_LINE.match(s) or tn._icon_line(s) or EMPTY_ANCHOR.match(s)):
+            continue
+        out.append(s)
+    return out
+
+
+def plan(v):
+    files = sorted(f for f in os.listdir(v) if re.fullmatch(r'(\d{14}|index)\.md', f))
+    raw = {}
+    for f in files:
+        with open(os.path.join(v, f), encoding='utf-8') as fh:
+            raw[f[:-3]] = fh.read().split('\n')
+    paths = tn.file_paths(v)
+    report, new = [], {}
+    for nid, lines in raw.items():
+        internal = tn.to_internal(lines)
+        if nid == 'index' or tn.is_group_lines(lines):
+            out = tn.to_file(strip_empty_anchors(internal))
+        else:
+            out = tn.to_file(convert(strip_empty_anchors(internal), paths, report, nid), paths)
+        if out != lines:
+            new[nid] = out
+        if body_text(out) != body_text(lines):
+            report.append(f'{nid}: 本文が変わってしまう（このノートは移さない）')
+            new.pop(nid, None)
+    return raw, new, report
+
+
+def main():
+    v = tn.vault()
+    if tn.vault_format(v) >= 3:
+        print('もう形式 3 です。何もしません。')
+        return
+    if tn.vault_format(v) < 2:
+        print('先に the-note-format2 で形式 2 に移してください。')
+        return
+    raw, new, report = plan(v)
+    print(f'変えるノート: {len(new)} 個')
+    for r in report:
+        print('  ' + r)
+    if '--apply' not in sys.argv:
+        print('（まだ書いていない。--apply で書く）')
+        return
+    bk = os.path.join(v, '.the-note-backups', 'format3-' + datetime.datetime.now().strftime('%Y%m%d%H%M%S'))
+    shutil.copytree(v, bk, ignore=shutil.ignore_patterns('.the-note-backups', '.git'))
+    for nid, lines in new.items():
+        p = os.path.join(v, nid + '.md')
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines))
+        os.replace(tmp, p)
+    with open(os.path.join(v, '.the-note', 'format'), 'w') as f:
+        f.write('3\n')
+    tn.retag_plan(v)          # 今のグループのパスを覚える（あとで名前を変えたときに tag を合わせる）
+    changed, unknown = tn.sync_groups(v)
+    print(f'書きました。バックアップ: {bk}')
+    print(f'グループの一覧を tag から作り直し: {len(changed)} 個')
+    for nid, t in unknown:
+        print(f'  知らないグループの tag: {nid} {t}')
+
+
+if __name__ == '__main__':
+    main()

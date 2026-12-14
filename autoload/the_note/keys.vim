@@ -61,17 +61,11 @@ function! s:text() abort
     return the_note#go#bar()
   endif
   if !the_note#call('is_note', expand('%:p')) | return '' | endif
-  let l:m = mode()
-  if l:m =~# '^[iR]'
-    return the_note#keys#line('入力', the_note#keys#items(s:tables.insert), '')
-  elseif l:m =~# "^[vV\<C-v>]"
-    return the_note#keys#line('選択', the_note#keys#items(s:tables.visual), '')
+  " 通常・入力・選択の間は何も出さない（本文が主。キーは ? / \? のヘルプで。2026-12-14 の仕様）
+  if mode() =~# '^n' && !empty(get(b:, 'the_note_task_members', {}))
+    return the_note#keys#line('チェック', the_note#keys#items(s:tables.check), '')
   endif
-  let l:items = the_note#keys#items(s:tables.normal)
-  if !empty(get(b:, 'the_note_task_members', {}))
-    let l:items = the_note#keys#items(s:tables.check) + l:items
-  endif
-  return the_note#keys#line('', l:items, '')
+  return ''
 endfunction
 
 " 出す・中身を今の状態に合わせる

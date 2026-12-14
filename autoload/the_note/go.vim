@@ -19,6 +19,7 @@ let s:keys = [
       \ ['u', '戻す', ':call <SID>undo()<CR>', ''],
       \ ['<Esc>', '', ':call <SID>clear()<CR>', ''],
       \ ['m', '未分類/全部', ':call <SID>set_order(''unc'')<CR>', 'n'],
+      \ ['X', '分類不要の一覧', ':call <SID>skip_view()<CR>', 'n'],
       \ ['r', '参照先', '<Cmd>call the_note#tag#reference()<CR>', 'g'],
       \ ['c', 'チェック', '<Cmd>call <SID>check()<CR>', 'g'],
       \ ['C', 'チェック欄', '<Cmd>call <SID>task_mode()<CR>', 'g'],
@@ -41,7 +42,8 @@ function! the_note#go#bar() abort
       call add(l:items, l:n . ' ' . l:k[1])
     endif
   endfor
-  return the_note#keys#line(get(b:the_note_go, 'bar', 'GO'), l:items, '? ヘルプ')
+  " 下には今の状態だけ（キーの説明は ? のヘルプで）
+  return get(b:the_note_go, 'bar', 'GO')
 endfunction
 let s:seps = ['-', '~', '---']
 let s:task_box = '^\s*[-*+]\s\+\[[ xX]\]\s\+'
@@ -83,7 +85,7 @@ endfunction
 function! s:attach() abort
   if exists('b:the_note_go') | return | endif
   let b:the_note_go = {'id': expand('%:t:r'), 'sel': [], 'tick': -1, 'stale': 0, 'lay': {},
-        \ 'opseq': undotree().seq_cur, 'thread': 0, 'sim': 0, 'unc': 1,
+        \ 'opseq': undotree().seq_cur, 'thread': 0, 'sim': 0, 'unc': 1, 'skip': 0,
         \ 'group': the_note#call('is_group', expand('%:t:r'))}
   let l:saved = {}
   for l:k in s:nkeys
@@ -168,8 +170,8 @@ endfunction
 
 function! s:status() abort
   let l:st = b:the_note_go
-  let b:the_note_go.bar = 'GO | ' . (!l:st.group && l:st.unc ? '未分類' : '全表示')
-        \ . ' | ' . s:order_name() . ' | 選択: ' . len(l:st.sel)
+  let b:the_note_go.bar = 'GO | ' . (!l:st.group && get(l:st, 'skip', 0) ? '分類不要' : !l:st.group && l:st.unc ? '未分類' : '全表示')
+        \ . (l:st.thread || l:st.sim ? ' | ' . s:order_name() : '') . (empty(l:st.sel) ? '' : ' | 選択: ' . len(l:st.sel))
   call s:show()
 endfunction
 
@@ -268,7 +270,7 @@ function! s:arrange(lay) abort
   for l:b in a:lay.blocks
     call add(l:key, l:st.thread && l:b.thread >= 0 ? 't' . l:b.thread : l:st.sim && l:b.sim >= 0 ? 's' . l:b.sim : '')
   endfor
-  let l:show = l:st.unc ? filter(range(l:n), '!a:lay.blocks[v:val].cls') : range(l:n)
+  let l:show = l:st.unc || get(l:st, 'skip', 0) ? filter(range(l:n), '!a:lay.blocks[v:val].cls') : range(l:n)
   if !l:st.thread && !l:st.sim | return [l:show, repeat(['---'], len(l:show))] | endif
   let l:perm = []
   let l:seen = {}
@@ -317,7 +319,7 @@ function! s:fresh(...) abort
   if l:st.group | return s:group_view(l:cur) | endif
   let l:time = the_note#call('buf_lines', bufnr('%'))
   try
-    let l:lay = json_decode(system(s:py() . ' go-order ' . shellescape(expand('%:p')) . (l:st.unc ? ' cls' : '')))
+    let l:lay = json_decode(system(s:py() . ' go-order ' . shellescape(expand('%:p')) . (get(l:st, 'skip', 0) ? ' skip' : l:st.unc ? ' cls' : '')))
   catch
     return 0
   endtry
@@ -326,7 +328,7 @@ function! s:fresh(...) abort
   if l:n == 0 | let l:st.lay = {} | return 0 | endif
   " 並べ方は o / s のときだけ決め直す（打っている途中で、まとまりが変わって文が動かないように）
   let l:old = l:st.lay
-  if l:st.unc || (a:0 && a:1 == 2) || empty(l:old) || len(l:old.blocks) != l:n
+  if l:st.unc || get(l:st, 'skip', 0) || (a:0 && a:1 == 2) || empty(l:old) || len(l:old.blocks) != l:n
     let [l:perm, l:syms] = s:arrange(l:lay)
   else
     let [l:perm, l:syms] = [l:old.perm, l:old.syms]
@@ -360,7 +362,8 @@ function! s:fresh(...) abort
   endfor
   call extend(l:show, l:tail ? l:time[len(l:time) - l:tail :] : [])
   let l:view = l:show ==# l:time ? {} :
-        \ {'h': l:h, 't': l:tail, 'n': len(l:heads), 'all': l:n, 'perm': l:heads, 'hidden': l:hidden, 'glue': l:glue, 'seps': l:syms}
+        \ {'h': l:h, 't': l:tail, 'n': len(l:heads), 'all': l:n, 'perm': l:heads, 'hidden': l:hidden, 'glue': l:glue,
+        \  'seps': the_note#call('fmt3') ? l:syms + ['-'] : l:syms}
   let b:the_note_go_view = {}
   if l:show !=# the_note#call('buf_lines_raw', bufnr('%'))
     call the_note#call('go_put', bufnr('%'), l:show)
@@ -435,7 +438,7 @@ endfunction
 " 直したあと（並べ替えの最中に the-note が元の順に戻したら、並べ直す）
 function! s:sync() abort
   if !exists('b:the_note_go') | return | endif
-  if b:the_note_go.stale || b:the_note_go.unc || !empty(b:the_note_go.sel) || !empty(get(b:, 'the_note_go_view', {}))
+  if b:the_note_go.stale || b:the_note_go.unc || get(b:the_note_go, 'skip', 0) || !empty(b:the_note_go.sel) || !empty(get(b:, 'the_note_go_view', {}))
     call s:fresh()
   endif
   call s:paint()
@@ -1043,6 +1046,17 @@ function! s:exclude() abort
   let b:the_note_go.sel = []
   call s:changed(l:keep)
   echo abs(l:n) . ' 件を' . (l:n > 0 ? '分類不要にしました' : '未分類に戻しました') . '（u で取り消し）'
+endfunction
+
+" X: 分類不要にした文章の一覧 ⇔ 前の表示（一覧で x を押すと分類不要を外す）
+function! s:skip_view() abort
+  let l:st = b:the_note_go
+  let l:keep = s:keep()
+  let l:st.skip = !get(l:st, 'skip', 0)
+  call s:changed(l:keep)
+  if l:st.skip && empty(filter(copy(get(l:st.lay, 'blocks', [])), '!v:val.cls'))
+    echo '分類不要にした文章はありません'
+  endif
 endfunction
 
 " u: 文字を直したばかりなら Vim の取り消し。そうでなければ go の操作（分類・不要）を取り消す

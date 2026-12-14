@@ -84,3 +84,4 @@ function! s:insert_screen_move(down) abort
 endfunction
 inoremap <silent> <Up> <Cmd>call <SID>insert_screen_move(0)<CR>
 inoremap <silent> <Down> <Cmd>call <SID>insert_screen_move(1)<CR>
+

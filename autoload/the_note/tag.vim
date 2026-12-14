@@ -335,6 +335,8 @@ function! the_note#tag#undo_seal(token) abort
 endfunction
 
 function! the_note#tag#choose_group(prompt, exclude, ...) abort
+  " 試験: g:the_note_group_answer にグループの ID を並べておく（'' は Esc）
+  if !empty(get(g:, 'the_note_group_answer', [])) | return remove(g:the_note_group_answer, 0) | endif
   return get(s:pick(a:prompt, a:exclude, 0, a:0 && a:1), 'id', '')
 endfunction
 
